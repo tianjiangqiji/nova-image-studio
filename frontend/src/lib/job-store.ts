@@ -2,6 +2,7 @@ import type { LayoutSpec } from '@/lib/layout-spec';
 import type { GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 import { makeStoredBlobRef, deleteStoredBlobs, type ImageDownloadProgressItem } from '@/lib/image-downloader';
 import { openImageDb, IMG_STORE } from '@/lib/image-db';
+import { decodeSvgSourceValue, isLikelySvgMarkup } from '@/lib/svg-preview';
 
 export type Mode = 'text-to-image' | 'image-to-image' | 'prompt-gallery';
 export type OutputSize = 'auto' | '512' | '1K' | '2K' | '4K';
@@ -112,6 +113,16 @@ export function getImageSrc(imageData: string): string {
 
   if (imageData.startsWith('IDB:')) {
     return '';
+  }
+
+  // 生成结果若直接把 SVG 源码存进 image ref，别再套 PNG 壳；
+  // 裸位图 base64 通常远大于 256KB，先卡长度避免额外的 atob 开销。
+  if (isLikelySvgMarkup(imageData)) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(imageData)}`;
+  }
+  if (imageData.length <= 256 * 1024) {
+    const svg = decodeSvgSourceValue(imageData);
+    if (svg) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   }
 
   return `data:image/png;base64,${imageData}`;

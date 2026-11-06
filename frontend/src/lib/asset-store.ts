@@ -1,5 +1,7 @@
 'use client';
 
+import { isLikelySvgMarkup } from '@/lib/svg-preview';
+
 export type AssetSourceKind =
   | 'text-to-image'
   | 'image-to-image'
@@ -183,12 +185,45 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number)
   return new Promise(resolve => canvas.toBlob(resolve, type, quality));
 }
 
+/** SVG 保留原 blob 作为缩略图，避免 canvas 栅格化后丢失矢量信息。 */
+function isSvgBlob(blob: Blob | null | undefined): boolean {
+  return Boolean(blob && /image\/svg\+xml|\bsvg\b/i.test(blob.type));
+}
+
+/** 部分来源（剪贴板、后端裸文本）给的 Blob 没有 MIME，按内容补正成 SVG。 */
+async function normalizeImageBlob(blob: Blob): Promise<Blob> {
+  if (blob.type) return blob;
+  if (typeof blob.slice !== 'function' || typeof blob.text !== 'function') return blob;
+  try {
+    const headText = await blob.slice(0, 1024).text();
+    if (isLikelySvgMarkup(headText)) {
+      return new Blob([blob], { type: 'image/svg+xml' });
+    }
+  } catch {
+    // 读取失败时按原 blob 处理。
+  }
+  return blob;
+}
+
+async function isSvgAssetBlob(asset: ImageAsset, blob: Blob | null | undefined): Promise<boolean> {
+  if (!blob) return false;
+  if (/image\/svg\+xml|\bsvg\b/i.test(asset.mimeType) || isSvgBlob(blob)) return true;
+  if (typeof blob.slice !== 'function' || typeof blob.text !== 'function') return false;
+  try {
+    return isLikelySvgMarkup(await blob.slice(0, 1024).text());
+  } catch {
+    return false;
+  }
+}
+
 async function getImageDimensionsAndThumbnail(blob: Blob): Promise<{
   width?: number;
   height?: number;
   thumbnailBlob?: Blob;
 }> {
   if (typeof document === 'undefined') return {};
+  // addImageAsset 已用 normalizeImageBlob 给无 MIME 的 SVG 补正类型。
+  if (isSvgBlob(blob)) return {};
   const url = URL.createObjectURL(blob);
   try {
     const img = await loadImageFromObjectUrl(url);
@@ -274,7 +309,7 @@ async function putAssetAndBlob(asset: AssetItem, blobRecord: AssetBlobRecord | n
 }
 
 export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAsset> {
-  const sourceBlob = input.blob;
+  const sourceBlob = await normalizeImageBlob(input.blob);
   const mimeType = sourceBlob.type || 'image/png';
   const hash = await hashBlob(sourceBlob);
   const key = hash;
@@ -479,6 +514,8 @@ export async function getAssetThumbnailBlob(asset: ImageAsset): Promise<Blob | n
   if (!db) return null;
   const record = await getFromStore<AssetBlobRecord>(db, BLOBS_STORE, asset.blobKey);
   db.close();
+  // SVG 缩略图直接复用原文件：浏览器画 <img> 时依然按路径渲染，卡片也是矢量。
+  if (await isSvgAssetBlob(asset, record?.blob)) return record?.blob || null;
   return record?.thumbnailBlob || record?.blob || null;
 }
 

@@ -51,6 +51,7 @@ import { generateAssetMetadata, type AssetMetadataSuggestion } from '@/lib/asset
 import { dispatchImageActionToast, dispatchLayoutSpecEdit, runImageAction, type ImageActionPayload } from '@/lib/image-actions';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
 import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { svgBlobToPngDataUrl } from '@/lib/svg-raster';
 import { prepareUploadImage } from '@/lib/upload-image-cache';
 import { cn } from '@/lib/utils';
 
@@ -131,6 +132,10 @@ function getZipEntryName(asset: ImageAsset): string {
 }
 
 async function prepareAssetMetadataImage(asset: ImageAsset, blob: Blob): Promise<string> {
+  // 视觉模型不接受 image/svg+xml，先把 SVG 光栅化成 1K PNG 再送模型。
+  // 位图素材仍走原来的 prepareUploadImage，避免改变缓存与压缩行为。
+  const svgPng = await svgBlobToPngDataUrl(blob, 1024);
+  if (svgPng) return svgPng;
   const prepared = await prepareUploadImage(new File([blob], getZipEntryName(asset), { type: asset.mimeType || blob.type || 'image/png' }));
   return prepared.dataUrl;
 }

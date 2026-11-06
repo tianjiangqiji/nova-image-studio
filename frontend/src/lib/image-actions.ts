@@ -5,6 +5,7 @@ import { getAgentImageBytes } from '@/lib/agent-context-store';
 import { getImageSrc, type RefImageData } from '@/lib/job-store';
 import { getStoredBlob } from '@/lib/image-downloader';
 import { getOptimizationBadge, prepareUploadImage } from '@/lib/upload-image-cache';
+import { decodeSvgSourceValue, isLikelySvgMarkup } from '@/lib/svg-preview';
 
 export interface ImageActionPayload {
   id?: string;
@@ -96,17 +97,48 @@ function stripImageRef(ref: string): string {
     return getImageSrc(ref) || ref;
   }
   if (ref.startsWith('data:') || /^https?:\/\//i.test(ref) || ref.startsWith('/')) return ref;
+  // 生成结果有时直接把 SVG 源码存进 image ref。裸 base64 位图通常远大于此阈值，
+  // 限制长度避免为了识别而对整张位图做 atob。
+  if (isLikelySvgMarkup(ref)) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(ref)}`;
+  }
+  if (ref.length <= 256 * 1024) {
+    const svg = decodeSvgSourceValue(ref);
+    if (svg) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
   return `data:image/png;base64,${ref}`;
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
-  const [header, body = ''] = dataUrl.split(',');
-  const mimeMatch = header.match(/data:([^;]+);base64/i);
+  const commaIndex = dataUrl.indexOf(',');
+  const header = commaIndex >= 0 ? dataUrl.slice(0, commaIndex) : dataUrl;
+  const body = commaIndex >= 0 ? dataUrl.slice(commaIndex + 1) : '';
+  const mimeMatch = header.match(/^data:([^;,]+)/i);
   const mimeType = mimeMatch?.[1] || 'image/png';
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type: mimeType });
+  if (/;base64/i.test(header)) {
+    const binary = atob(body);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: mimeType });
+  }
+  // 文本型 data URL（如 svgToDataUrl 生成的百分号编码 SVG）走 UTF-8 文本而非 base64。
+  const text = (() => {
+    try {
+      return decodeURIComponent(body);
+    } catch {
+      return body;
+    }
+  })();
+  return new Blob([new TextEncoder().encode(text)], { type: mimeType });
+}
+
+/** 无 MIME 但内容其实是 SVG 的 Blob 补正类型，避免下载/入库被当成 PNG。 */
+async function normalizeResolvedBlob(blob: Blob): Promise<Blob> {
+  if (blob.type) return blob;
+  if (blob.size > 256 * 1024) return blob;
+  const markup = decodeSvgSourceValue(await blob.text().catch(() => ''));
+  if (!markup || !isLikelySvgMarkup(markup)) return blob;
+  return new Blob([markup], { type: 'image/svg+xml' });
 }
 
 import { MAX_UPLOAD_SIZE_BYTES as MAX_REFERENCE_UPLOAD_SIZE_BYTES } from '@/lib/constants';
@@ -191,7 +223,7 @@ async function resolveStoredRefToBlob(payload: ImageActionPayload): Promise<Blob
   return null;
 }
 
-export async function resolveImagePayloadToBlob(payload: ImageActionPayload): Promise<Blob> {
+async function resolveImagePayloadToBlobRaw(payload: ImageActionPayload): Promise<Blob> {
   if (payload.blob) return payload.blob;
   if (payload.file) return payload.file;
   if (payload.assetId) {
@@ -214,6 +246,12 @@ export async function resolveImagePayloadToBlob(payload: ImageActionPayload): Pr
     return response.blob();
   }
   throw new Error('无法读取图片');
+}
+
+/** 对外入口：解析后统一补正 SVG 的 MIME，保证下载名/素材库/参考图走矢量路径。 */
+export async function resolveImagePayloadToBlob(payload: ImageActionPayload): Promise<Blob> {
+  const blob = await resolveImagePayloadToBlobRaw(payload);
+  return normalizeResolvedBlob(blob);
 }
 
 function getDownloadName(payload: ImageActionPayload, blob: Blob): string {

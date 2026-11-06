@@ -4,6 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ChevronLeft, ChevronRight, Copy, Download, ImagePlus, Maximize2, Pencil, Wand2, X } from 'lucide-react';
 import { runImageAction, applyAnnotatedImageAsReference, type ImageActionPayload } from '@/lib/image-actions';
 import { ImageAnnotationEditor } from '@/components/canvas/components/image-annotation-editor';
+import {
+  getSvgViewBox,
+  loadSvgMarkup,
+  scaleSvgViewBox,
+  SVG_MAX_SCALE,
+  type SvgViewBox,
+} from '@/lib/svg-preview';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
 
 function getDistance(t1: { clientX: number; clientY: number }, t2: { clientX: number; clientY: number }) {
@@ -47,7 +54,10 @@ export function HistoryImagePreview({
   const [scale, setScaleState] = useState(1);
   const [dragging, setDragging] = useState(false);
   const [showAnnotationEditor, setShowAnnotationEditor] = useState(false);
-  const imageRef = useRef<HTMLImageElement>(null);
+  const [svgState, setSvgState] = useState<{ src: string; markup: string } | null>(null);
+  const imageRef = useRef<HTMLElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const svgBaseViewBoxRef = useRef<SvgViewBox | null>(null);
   const scaleRef = useRef(1);
   const posRef = useRef({ x: 0, y: 0 });
   const draggingRef = useRef(false);
@@ -67,18 +77,48 @@ export function HistoryImagePreview({
   });
 
   const currentSrc = images[currentIndex];
+  // state 带来源，切换图片时旧 SVG 立即失效，无需在 effect 里同步清空。
+  const svgMarkup = svgState?.src === currentSrc ? svgState.markup : null;
   const isMultiple = images.length > 1;
   const currentPayload = actionPayloads?.[currentIndex];
+  const maxScale = svgMarkup ? SVG_MAX_SCALE : 10;
+  const setImageNode = useCallback((node: HTMLElement | null) => {
+    imageRef.current = node;
+  }, []);
 
   useEffect(() => {
     onIndexChange?.(currentIndex);
   }, [currentIndex, onIndexChange]);
+
+  // SVG 用内联 DOM 渲染，放大时改 viewBox 而不是拉伸已经光栅化的纹理。
+  useEffect(() => {
+    if (!currentSrc) return;
+    let cancelled = false;
+    void loadSvgMarkup(currentSrc).then((markup) => {
+      if (cancelled) return;
+      setSvgState(markup ? { src: currentSrc, markup } : null);
+    });
+    return () => { cancelled = true; };
+  }, [currentSrc]);
 
   const applyTransform = useCallback(() => {
     const image = imageRef.current;
     if (!image) return;
     const currentScale = scaleRef.current;
     const currentPos = posRef.current;
+    const box = svgBaseViewBoxRef.current;
+    if (box) {
+      const svgRoot = image.querySelector('svg');
+      if (svgRoot) {
+        const viewport = viewportRef.current;
+        svgRoot.setAttribute('viewBox', scaleSvgViewBox(box, currentScale, currentPos, {
+          width: viewport?.clientWidth || window.innerWidth,
+          height: viewport?.clientHeight || window.innerHeight,
+        }));
+        image.style.transform = 'none';
+        return;
+      }
+    }
     image.style.transform = `translate3d(${currentPos.x}px, ${currentPos.y}px, 0) scale(${currentScale})`;
   }, []);
 
@@ -109,7 +149,7 @@ export function HistoryImagePreview({
     setPos({ x: 0, y: 0 });
   }, [setScale, setPos]);
 
-  const zoomIn = useCallback(() => setScale(prev => Math.min(prev + 0.5, 10)), [setScale]);
+  const zoomIn = useCallback(() => setScale(prev => Math.min(prev + 0.5, maxScale)), [setScale, maxScale]);
   const zoomOut = useCallback(() => setScale(prev => {
     const next = prev - 0.5;
     return next <= 1 ? 1 : next;
@@ -132,8 +172,9 @@ export function HistoryImagePreview({
   useBodyScrollLock();
 
   useLayoutEffect(() => {
+    svgBaseViewBoxRef.current = svgMarkup ? getSvgViewBox(svgMarkup) : null;
     applyTransform();
-  }, [applyTransform, currentIndex]);
+  }, [applyTransform, currentIndex, svgMarkup]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -176,7 +217,7 @@ export function HistoryImagePreview({
       e.preventDefault();
       const dist = getDistance(e.touches[0], e.touches[1]);
       const ratio = dist / touchRef.current.initialDistance;
-      setScale(Math.min(Math.max(touchRef.current.initialScale * ratio, 1), 10));
+      setScale(Math.min(Math.max(touchRef.current.initialScale * ratio, 1), maxScale));
     } else if (e.touches.length === 1 && touchRef.current.isSingleTouch && scaleRef.current > 1) {
       e.preventDefault();
       const dx = e.touches[0].clientX - touchRef.current.startX;
@@ -186,7 +227,7 @@ export function HistoryImagePreview({
         y: touchRef.current.startPosY + dy,
       });
     }
-  }, [setScale, setPos]);
+  }, [setScale, setPos, maxScale]);
 
   const handleTouchEnd = useCallback(() => {
     touchRef.current.isSingleTouch = false;
@@ -282,6 +323,14 @@ export function HistoryImagePreview({
         </div>
       )}
 
+      {svgMarkup && (
+        <div className="absolute top-4 left-4 z-10 flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 backdrop-blur-sm">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <span className="text-xs font-medium">矢量 · 无损</span>
+          <span className="text-xs text-emerald-300/70">最高 {SVG_MAX_SCALE * 100}%</span>
+        </div>
+      )}
+
       <div className="absolute bottom-6 left-1/2 z-10 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full bg-black/50 px-2 py-1.5 backdrop-blur-sm">
         <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="缩小">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M8 11h6" /></svg>
@@ -331,6 +380,7 @@ export function HistoryImagePreview({
       </div>
 
       <div
+        ref={viewportRef}
         className="h-screen w-screen overflow-hidden"
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -341,15 +391,25 @@ export function HistoryImagePreview({
         onTouchEnd={handleTouchEnd}
         style={{ cursor: dragging ? 'grabbing' : 'grab', touchAction: 'none' }}
       >
-        <img
-          ref={imageRef}
-          src={currentSrc}
-          alt={alt}
-          draggable={false}
-          className="h-screen w-screen origin-center object-contain will-change-transform"
-          style={{ transition: dragging ? 'none' : 'transform 120ms ease-out' }}
-          onClick={event => event.stopPropagation()}
-        />
+        {svgMarkup ? (
+          <div
+            ref={setImageNode}
+            className="h-screen w-screen [&>svg]:block [&>svg]:h-full [&>svg]:w-full"
+            style={{ transform: 'none' }}
+            onClick={event => event.stopPropagation()}
+            dangerouslySetInnerHTML={{ __html: svgMarkup }}
+          />
+        ) : (
+          <img
+            ref={setImageNode}
+            src={currentSrc}
+            alt={alt}
+            draggable={false}
+            className="h-screen w-screen origin-center object-contain will-change-transform"
+            style={{ transition: dragging ? 'none' : 'transform 120ms ease-out' }}
+            onClick={event => event.stopPropagation()}
+          />
+        )}
       </div>
     </div>
   );

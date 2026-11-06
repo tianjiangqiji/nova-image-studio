@@ -1,3 +1,5 @@
+import { decodeSvgSourceValue, getSvgViewBox } from '@/lib/svg-preview';
+
 export interface PreparedUploadImage {
     id: string;
     name: string;
@@ -276,8 +278,49 @@ async function optimiseWithCanvasFallback(file: File, dataUrl: string): Promise<
     };
 }
 
+function getSvgUploadDimensions(markup: string): { width: number; height: number } {
+    const box = getSvgViewBox(markup);
+    if (box) return { width: Math.max(1, Math.round(box.width)), height: Math.max(1, Math.round(box.height)) };
+    const widthMatch = markup.match(/<svg\b[^>]*\bwidth\s*=\s*["']?([\d.]+)/i);
+    const heightMatch = markup.match(/<svg\b[^>]*\bheight\s*=\s*["']?([\d.]+)/i);
+    return {
+        width: Math.max(1, Math.round(Number(widthMatch?.[1]) || 512)),
+        height: Math.max(1, Math.round(Number(heightMatch?.[1]) || 512)),
+    };
+}
+
+/**
+ * SVG 任何尺寸都不走 canvas：压缩会把路径烧成位图，后续放大再也回不去。
+ * 命中时返回源码与规范化后的 data URL（统一 image/svg+xml，避免 FileReader
+ * 对无 MIME 的文件给出 application/octet-stream）。
+ */
+async function tryReadSvgUpload(file: File, dataUrl: string): Promise<{ markup: string; dataUrl: string } | null> {
+    const meta = dataUrl.slice(0, 64).toLowerCase();
+    const maybeSvg = !file.type
+        || /image\/svg\+xml|\bsvg\b/i.test(file.type)
+        || /\.svg$/i.test(file.name)
+        || meta.includes('svg');
+    if (!maybeSvg) return null;
+    let markup = decodeSvgSourceValue(dataUrl);
+    if (!markup) markup = decodeSvgSourceValue(await file.text().catch(() => ''));
+    if (!markup) return null;
+    return {
+        markup,
+        dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`,
+    };
+}
+
 async function optimizeImage(file: File): Promise<{ dataUrl: string; mimeType: string; width: number; height: number; processedSize: number }> {
     const originalDataUrl = await readFileAsDataUrl(file);
+    const svg = await tryReadSvgUpload(file, originalDataUrl);
+    if (svg) {
+        return {
+            dataUrl: svg.dataUrl,
+            mimeType: 'image/svg+xml',
+            ...getSvgUploadDimensions(svg.markup),
+            processedSize: file.size,
+        };
+    }
     const img = await loadImageFromDataUrl(originalDataUrl);
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
