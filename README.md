@@ -332,10 +332,10 @@ Injected by mounting the root `.env` at `/app/.env` (the code reads `process.cwd
 After editing:
 
 - Runtime config (rate limits, queue, gallery mode, …) takes effect within about a second
-- `PORT` / `HOSTNAME` / `NODE_ENV` / data paths require a restart
+- `PORT` / `HOSTNAME` / `NODE_ENV` / data paths require recreating/restarting the container (use `up -d` when changing `PORT` so port mappings update)
 
 ```bash
-docker compose restart
+docker compose up -d
 ```
 
 ### Upgrading

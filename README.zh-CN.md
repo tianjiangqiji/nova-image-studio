@@ -299,10 +299,10 @@ docker compose up -d
 修改后：
 
 - 限流 / 队列 / 广场模式等运行时配置：约 1 秒内自动生效
-- `PORT` / `HOSTNAME` / `NODE_ENV` / 数据路径：需重启
+- `PORT` / `HOSTNAME` / `NODE_ENV` / 数据路径：需重建/重启容器使其生效（改了 `PORT` 时必须用 `up -d` 更新端口映射）
 
 ```bash
-docker compose restart
+docker compose up -d
 ```
 
 ### 升级
