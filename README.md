@@ -348,9 +348,9 @@ mkdir -p data plugins
 # in-image plugins dir; skip this and the built-in packs disappear), then drop
 # the temp clone
 git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git tmp-plugins
-cp -r tmp-plugins/ccode tmp-plugins/orcarouter plugins/
+# copy every plugin pack (dirs starting with _ are templates, skipped by the host)
+find tmp-plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' -exec cp -r {} plugins/ \;
 rm -rf tmp-plugins
-# more community packs (sora, templates): https://github.com/tianjiangqiji/nova-studio-plugins
 
 # 4. start
 docker compose up -d
