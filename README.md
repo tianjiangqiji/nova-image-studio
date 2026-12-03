@@ -342,15 +342,13 @@ cp backend/blacklist.json blacklist.json
 cp backend/prompts.json prompts.json
 # if the repo has neither: touch blacklist.json prompts.json and fill them in
 
-# 3. create the data and plugins directories
-mkdir -p data plugins
-# fetch the official plugin packs from the plugins repo (the mount shadows the
-# in-image plugins dir; skip this and the built-in packs disappear), then drop
-# the temp clone
-git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git tmp-plugins
-# copy every plugin pack (dirs starting with _ are templates, skipped by the host)
-find tmp-plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -exec cp -r {} plugins/ \;
-rm -rf tmp-plugins
+# 3. create the data directory and fetch the plugin packs in one step:
+#    clone the plugins repo directly AS the plugins/ directory. The host
+#    silently skips files (README/LICENSE) and dirs starting with . or _
+#    (.git, .github, _template-*), so the whole repo is safe to use as-is.
+mkdir -p data
+git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git plugins
+# later updates: cd plugins && git pull && docker compose restart
 
 # 4. start
 docker compose up -d
