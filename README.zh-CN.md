@@ -309,11 +309,12 @@ cp backend/blacklist.json blacklist.json
 cp backend/prompts.json prompts.json
 # 若仓库里没有这两份文件：touch blacklist.json prompts.json 后自行填写
 
-# 3. 创建数据目录和插件目录
+# 3. 创建数据目录，并一步拉齐全部官方插件：
+#    把插件仓库直接 clone 成 plugins/ 目录即可。宿主会静默跳过文件（README/LICENSE）
+#    和 . 、 _ 开头的目录（.git、.github、_template-*），整个仓库原样使用无副作用。
 mkdir -p data
-mkdir -p plugins
-# 把内置插件复制到宿主机（挂载会覆盖镜像内插件目录，不复制的话内置插件会消失）
-cp -r backend/plugins/ccode plugins/
+git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git plugins
+# 后续更新插件：cd plugins && git pull && docker compose restart
 
 # 4. 启动服务
 docker compose up -d
