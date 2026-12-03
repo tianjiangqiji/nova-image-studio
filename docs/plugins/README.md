@@ -20,6 +20,7 @@ Nova Studio 开源版**不内置任何上游协议或商业站点**：视频工�
 | 不联网调试、验证请求体是否正确 | [testing.md](testing.md) |
 | 抄常见写法（签名、首尾帧、超分档位…） | [cookbook.md](cookbook.md) |
 | 让 AI 帮你写插件 | [LLM.md](LLM.md) ← 把这一个文件整份喂给它 |
+| 直接抄官方插件模板（内置供应商/赞助商包、视频包） | [nova-studio-plugins 仓库](https://github.com/tianjiangqiji/nova-studio-plugins)的 `_template-provider` 与 `_template-video`，含「内置自己的站点并关闭外接」教程 |
 
 ---
 
