@@ -2,12 +2,16 @@ services:
   nova-image-studio:
     image: tianjiangqiji/nova-image-studio:latest
     container_name: nova-image-studio
+    # 默认只绑宿主机回环，不对公网 IP 开放；配合 nginx/caddy 反代使用。
+    # 若要公网直连（不推荐），去掉 127.0.0.1: 前缀即可。
     ports:
-      - "${PORT:-3000}:${PORT:-3000}"
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     # 覆盖数据路径，确保落在挂载的 ./data（cwd=/app）
+    # HOSTNAME 在容器内固定 0.0.0.0：容器没有对外监听需求，
+    # 外层收口完全由上面的 127.0.0.1 端口绑定控制（.env 里的 HOSTNAME 对 Docker 部署无效）。
     environment:
       PORT: ${PORT:-3000}
-      HOSTNAME: ${HOSTNAME:-0.0.0.0}
+      HOSTNAME: 0.0.0.0
       NODE_ENV: ${NODE_ENV:-production}
       NOVA_TASK_DB: backend/data/nova-tasks.sqlite
       NOVA_IMAGE_DIR: backend/data/nova-images
