@@ -343,11 +343,14 @@ cp backend/prompts.json prompts.json
 # if the repo has neither: touch blacklist.json prompts.json and fill them in
 
 # 3. create the data and plugins directories
-mkdir -p data
-mkdir -p plugins
-# copy the built-in plugin to the host (the mount shadows the in-image plugins dir;
-# skip this and the built-in plugin disappears)
-cp -r backend/plugins/ccode plugins/
+mkdir -p data plugins
+# fetch the official plugin packs from the plugins repo (the mount shadows the
+# in-image plugins dir; skip this and the built-in packs disappear), then drop
+# the temp clone
+git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git tmp-plugins
+cp -r tmp-plugins/ccode tmp-plugins/orcarouter plugins/
+rm -rf tmp-plugins
+# more community packs (sora, templates): https://github.com/tianjiangqiji/nova-studio-plugins
 
 # 4. start
 docker compose up -d
