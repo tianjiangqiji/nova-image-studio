@@ -349,7 +349,7 @@ mkdir -p data plugins
 # the temp clone
 git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git tmp-plugins
 # copy every plugin pack (dirs starting with _ are templates, skipped by the host)
-find tmp-plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' -exec cp -r {} plugins/ \;
+find tmp-plugins -mindepth 1 -maxdepth 1 -type d ! -name '_*' ! -name '.*' -exec cp -r {} plugins/ \;
 rm -rf tmp-plugins
 
 # 4. start
