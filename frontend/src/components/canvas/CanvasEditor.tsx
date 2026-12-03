@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useModelRegistrySync } from "@/hooks/use-model-registry-sync";
 import { ArrowLeft, Check, CloudAlert, LoaderCircle } from "lucide-react";
 import { nanoid } from "nanoid";
 
@@ -361,6 +362,7 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
 }
 
 export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true }: CanvasEditorProps) {
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { locale, t: tr } = useI18n();
   const theme = canvasTheme;
   const openProject = useCanvasStore((state) => state.openProject);

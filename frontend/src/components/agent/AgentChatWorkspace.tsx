@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import {
   ArrowUp,
   Bot,
@@ -117,6 +118,7 @@ export function AgentChatWorkspace({
   onConfigureApiKey,
   onToggleSidebar,
 }: AgentChatWorkspaceProps) {
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t: tr, locale } = useI18n();
   const agent = useAgentChat(activeSessionId);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);

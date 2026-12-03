@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import { createPortal } from 'react-dom';
 import { ArrowUp, CloudUpload, FileText, ImagePlus, Info, LayoutTemplate, Loader2, Save, Sparkles, X, Zap } from 'lucide-react';
 import { AttachmentChips } from './AttachmentChips';
@@ -148,6 +149,7 @@ export function ImageGenerationWorkbench({
   layoutDraft,
   onLayoutDraftConsumed,
 }: ImageGenerationWorkbenchProps) {
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);

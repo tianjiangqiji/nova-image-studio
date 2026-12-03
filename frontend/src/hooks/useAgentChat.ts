@@ -15,6 +15,7 @@ import {
 } from '@/lib/model-capabilities';
 import type { ModelId } from '@/lib/gemini-config';
 import {
+  MODEL_REGISTRY_UPDATED_EVENT,
   getCompleteImageModels,
   getDefaultImageModel,
   getImageModelById,
@@ -271,6 +272,20 @@ export function useAgentChat(sessionId = 'default') {
   /** 镜像 imageModel state，供 runChat 回调中同步读取 */
   const imageModelRef = useRef(imageModel);
   useEffect(() => { imageModelRef.current = imageModel; }, [imageModel]);
+
+  // 订阅模型注册表更新：设置里保存/调整模型后，若当前 agent 图像模型已失效
+  // （被删除或不再完整），立即校正为可用默认值，无需刷新浏览器
+  useEffect(() => {
+    const onRegistryUpdated = () => {
+      const resolved = resolveValidAgentImageModel(imageModelRef.current);
+      if (resolved !== imageModelRef.current) {
+        imageModelRef.current = resolved;
+        setImageModelState(resolved);
+      }
+    };
+    window.addEventListener(MODEL_REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+    return () => window.removeEventListener(MODEL_REGISTRY_UPDATED_EVENT, onRegistryUpdated);
+  }, []);
 
   const getAgentTextModelConfig = useCallback(() => {
     const configured = getDefaultConfiguredTextModel('agent');

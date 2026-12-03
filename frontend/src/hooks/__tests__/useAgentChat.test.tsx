@@ -69,6 +69,7 @@ vi.mock('@/lib/model-capabilities', () => ({
   CUSTOM_IMAGE_SIZE_LIMITS: { multiple: 16, maxAspectRatio: 3, minPixels: 655360, maxPixels: 8294400 },
 }));
 vi.mock('@/lib/nova-models', () => ({
+  MODEL_REGISTRY_UPDATED_EVENT: 'nova-model-registry-updated',
   getCompleteImageModels: vi.fn(() => []),
   getDefaultImageModel: vi.fn(() => undefined),
   getImageModelById: vi.fn(() => undefined),

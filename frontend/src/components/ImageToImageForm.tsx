@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import { createPortal } from 'react-dom';
 import { AttachmentChips } from './AttachmentChips';
 import { ArrowUp, Check, Loader2, Info, Maximize, RectangleHorizontal, Thermometer, CloudUpload, Sparkles, Copy, X, Zap, ImagePlus, FileText, Save } from 'lucide-react';
@@ -115,6 +116,7 @@ export function ImageToImageForm({
   initialData,
   referenceDraft,
 }: ImageToImageFormProps) {
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);

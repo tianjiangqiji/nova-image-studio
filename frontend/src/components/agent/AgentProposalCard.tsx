@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import { Check, ImagePlus, Layers, Maximize, Pencil, RectangleHorizontal, Sparkles, Thermometer, Wand2, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -115,6 +116,7 @@ export function AgentProposalCard({
   onApprove,
   onCancel,
 }: AgentProposalCardProps) {
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t } = useI18n();
   const scopedProposal = useMemo(() => scopeAgentProposal(proposal, images), [proposal, images]);
   const scopedImages = useMemo(() => {

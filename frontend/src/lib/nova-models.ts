@@ -115,6 +115,9 @@ export interface NovaModelRegistry {
 
 const REGISTRY_KEY = 'nova-model-registry';
 
+/** 注册表更新事件：saveRegistry 派发，useModelRegistrySync 订阅（保存后免刷新） */
+export const MODEL_REGISTRY_UPDATED_EVENT = 'nova-model-registry-updated';
+
 export const BUILTIN_IMAGE_PRESETS: Record<BuiltinImagePresetId, BuiltinImagePreset> = {
   'gemini-2.5-flash-image': {
     id: 'gemini-2.5-flash-image',
@@ -661,6 +664,8 @@ export function saveRegistry(registry: NovaModelRegistry): void {
   if (typeof window === 'undefined') return;
   const normalized = hydrateRegistry(registry);
   localStorage.setItem(REGISTRY_KEY, JSON.stringify(normalized));
+  // 广播注册表更新：外部组件（useModelRegistrySync）据此重渲染，保存后无需刷新浏览器
+  window.dispatchEvent(new Event(MODEL_REGISTRY_UPDATED_EVENT));
 }
 
 export function getImageModelById(registry: NovaModelRegistry, id: string): ImageModelConfig | undefined {

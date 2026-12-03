@@ -1,6 +1,7 @@
 "use client";
 
 import { Copy, Film, Image as ImageIcon, Route, Settings2 } from "lucide-react";
+import { useModelRegistrySync } from "@/hooks/use-model-registry-sync";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -58,6 +59,7 @@ export function CanvasGenerationPreviewDialog({
   onCopy: (text: string) => void;
 }) {
   const isVideo = mode === "video";
+  useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { locale, t } = useI18n();
   const plugin = video?.plugin?.uiSchema ? localizePlugin(video.plugin, locale) : null;
   const videoModel = plugin?.uiSchema ? resolveModel(plugin.uiSchema, video?.facets ?? {}) : null;
