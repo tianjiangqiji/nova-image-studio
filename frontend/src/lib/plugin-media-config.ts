@@ -7,6 +7,7 @@
  * `mediaLimits` 覆盖，这样改 env 不用改前端。
  */
 
+import { t } from '@/lib/i18n';
 import type { MediaKind } from '@/lib/plugin-schema';
 
 export type { MediaKind };
@@ -56,7 +57,11 @@ export const DEFAULT_MEDIA_CONFIG: Record<MediaKind, MediaKindConfig> = {
 let activeConfig: Record<MediaKind, MediaKindConfig> = DEFAULT_MEDIA_CONFIG;
 
 export function getMediaConfig(kind: MediaKind): MediaKindConfig {
-  return activeConfig[kind];
+  const base = activeConfig[kind];
+  return {
+    ...base,
+    label: t(`plugins.mediaKind.${kind}`),
+  };
 }
 
 interface RawMediaLimit {
@@ -169,13 +174,23 @@ export function describeRejections(kind: MediaKind, result: FileSelectionResult)
   const config = getMediaConfig(kind);
   const parts: string[] = [];
   if (result.rejectedType.length > 0) {
-    parts.push(`${result.rejectedType.length} 个格式不支持（仅支持 ${config.extensions.join(' / ')}）`);
+    parts.push(t('plugins.mediaLimits.rejectionType', {
+      count: result.rejectedType.length,
+      exts: config.extensions.join(' / '),
+    }));
   }
   if (result.rejectedSize.length > 0) {
-    parts.push(`${result.rejectedSize.length} 个超过 ${formatBytes(config.maxBytes)}`);
+    parts.push(t('plugins.mediaLimits.rejectionSize', {
+      count: result.rejectedSize.length,
+      size: formatBytes(config.maxBytes),
+    }));
   }
   if (result.droppedOverflow.length > 0) {
-    parts.push(`${result.droppedOverflow.length} 个超出剩余名额`);
+    parts.push(t('plugins.mediaLimits.rejectionOverflow', {
+      count: result.droppedOverflow.length,
+    }));
   }
-  return parts.length > 0 ? `已忽略 ${parts.join('，')}` : null;
+  return parts.length > 0
+    ? t('plugins.mediaLimits.rejectionPrefix', { parts: parts.join(t('plugins.mediaLimits.listJoiner')) })
+    : null;
 }

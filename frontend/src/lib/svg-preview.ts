@@ -7,6 +7,8 @@
  * 净化 → 交给 viewer 内联渲染。
  */
 
+import { t } from './i18n';
+
 /** 矢量预览允许的放大上限；位图仍沿用原来的 10 倍上限。 */
 export const SVG_MAX_SCALE = 40;
 
@@ -186,13 +188,13 @@ function parseSvgDocument(markup: string): Element | null {
  * 解析失败时抛错，调用方应退回原来的 <img> 渲染。
  */
 export function sanitizeSvgMarkup(markup: string): string {
-  if (!isLikelySvgMarkup(markup)) throw new Error('不是有效的 SVG 源码');
+  if (!isLikelySvgMarkup(markup)) throw new Error(t('slice.errors.svgInvalidMarkup'));
   if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
-    throw new Error('当前环境不支持 SVG 解析');
+    throw new Error(t('slice.errors.svgParseUnsupported'));
   }
 
   const root = parseSvgDocument(markup);
-  if (!root) throw new Error('SVG 根节点缺失');
+  if (!root) throw new Error(t('slice.errors.svgMissingRoot'));
 
   const elements: Element[] = [root, ...Array.from(root.querySelectorAll('*'))];
   for (const el of elements) {
@@ -247,11 +249,11 @@ export function sanitizeSvgMarkup(markup: string): string {
 /** jsdom 与部分旧 WebView 的 Blob 没有 text()，统一走 FileReader 兼容。 */
 async function readBlobText(blob: Blob): Promise<string> {
   if (typeof blob.text === 'function') return blob.text();
-  if (typeof FileReader === 'undefined') throw new Error('当前环境不支持读取 Blob 文本');
+  if (typeof FileReader === 'undefined') throw new Error(t('slice.errors.blobTextUnsupported'));
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Blob 读取失败'));
+    reader.onerror = () => reject(reader.error ?? new Error(t('slice.errors.blobReadFailed')));
     reader.readAsText(blob);
   });
 }

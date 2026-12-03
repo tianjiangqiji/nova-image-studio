@@ -3,9 +3,9 @@
 
 import {
   AGENT_TEXT_MODEL_FALLBACK,
-  AGENT_SYSTEM_INSTRUCTIONS,
-  AGENT_CDP_SYSTEM_SUFFIX,
-  AGENT_IMAGE_DESCRIBE_PROMPT,
+  getAgentSystemInstructions,
+  getAgentCdpSystemSuffix,
+  getAgentImageDescribePrompt,
   PROPOSE_IMAGE_ACTION_TOOL,
   extractProductLinks,
   normalizeProductKey,
@@ -13,6 +13,7 @@ import {
   type AgentProposal,
   type AgentActionType,
 } from '@/lib/agent-chat-config';
+import { getLocale, t } from '@/lib/i18n';
 import { AGENT_CDP_TOOLS, isAgentCdpTool, normalizeCdpToolName } from '@/lib/agent-cdp-tools';
 import {
   normalizeGptImageBackground,
@@ -33,7 +34,7 @@ const AGENT_IMAGE_DESCRIBE_ATTEMPT_TIMEOUT_MS = 20_000;
 
 class AgentRequestTimeoutError extends Error {
   constructor(timeoutMs: number) {
-    super(`请求超过 ${Math.round(timeoutMs / 1000)} 秒未响应`);
+    super(t('agent.errors.requestTimeout', { seconds: Math.round(timeoutMs / 1000) }));
     this.name = 'AgentRequestTimeoutError';
   }
 }
@@ -78,30 +79,46 @@ export interface StreamAgentHandle {
 }
 
 function buildInstructions(catalog: AgentCatalogEntry[], modelCatalog: AgentModelCatalogEntry[], cdpEnabled = false): string {
-  let instructions = AGENT_SYSTEM_INSTRUCTIONS;
+  const locale = getLocale();
+  const isEn = locale === 'en';
+  let instructions = getAgentSystemInstructions(locale);
 
   if (modelCatalog.length > 0) {
     const modelLines = modelCatalog
-      .map(m => `- id: ${m.id}, 名称: "${m.name}", 最大分辨率: ${m.maxOutputSize}`)
+      .map(m => isEn
+        ? `- id: ${m.id}, name: "${m.name}", maxResolution: ${m.maxOutputSize}`
+        : `- id: ${m.id}, 名称: "${m.name}", 最大分辨率: ${m.maxOutputSize}`)
       .join('\n');
-    instructions += `\n\n当前可用图像模型：\n${modelLines}`;
+    instructions += isEn
+      ? `\n\nAvailable Image Models:\n${modelLines}`
+      : `\n\n当前可用图像模型：\n${modelLines}`;
   } else {
-    instructions += '\n\n当前可用图像模型：（空，请在设置中配置）';
+    instructions += isEn
+      ? '\n\nAvailable Image Models: (none — please configure in Settings)'
+      : '\n\n当前可用图像模型：（空，请在设置中配置）';
   }
 
   if (catalog.length === 0) {
-    instructions += '\n\n当前可用图片目录：（空，还没有任何图片）';
+    instructions += isEn
+      ? '\n\nCurrent Available Image Catalog: (empty — no images yet)'
+      : '\n\n当前可用图片目录：（空，还没有任何图片）';
   } else {
     const lines = catalog.map(entry => {
       const productLabel = entry.productName || entry.productKey;
-      const scope = productLabel ? `｜所属商品：${productLabel}${entry.productKey && entry.productKey !== productLabel ? `（${entry.productKey}）` : ''}` : '';
+      const scope = productLabel
+        ? isEn
+          ? ` | product: ${productLabel}${entry.productKey && entry.productKey !== productLabel ? ` (${entry.productKey})` : ''}`
+          : `｜所属商品：${productLabel}${entry.productKey && entry.productKey !== productLabel ? `（${entry.productKey}）` : ''}`
+        : '';
       return `[${entry.imgId}] ${entry.description}${scope}`;
     }).join('\n');
-    instructions += `\n\n当前可用图片目录：\n${lines}`;
+    instructions += isEn
+      ? `\n\nCurrent Available Image Catalog:\n${lines}`
+      : `\n\n当前可用图片目录：\n${lines}`;
   }
 
   if (cdpEnabled) {
-    instructions += AGENT_CDP_SYSTEM_SUFFIX;
+    instructions += getAgentCdpSystemSuffix(locale);
   }
 
   return instructions;
@@ -460,7 +477,10 @@ async function executeCdpCall(
   try {
     return await executor(call.name, args, onProgress);
   } catch (err) {
-    return `工具 ${call.name} 执行失败：${err instanceof Error ? err.message : String(err)}`;
+    return t('agent.errors.toolExecFailed', {
+      name: call.name,
+      msg: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
@@ -689,7 +709,7 @@ async function runAgentStream(
           referencedImageIds: [id],
           parallelCount: 1,
           prompt: renumber(template.prompt),
-          reason: `补足用户点名处理的 ${id}`,
+          reason: t('agent.chatLog.fillMentionReason', { id }),
         });
       }
     }
@@ -722,12 +742,12 @@ async function runAgentStream(
         prompt,
         requestedAspectRatio: ratio,
         parallelCount: count,
-        reason: `补足用户要求的 ${count} 张 ${ratio} 比例`,
+        reason: t('agent.chatLog.fillRatioReason', { count, ratio }),
       });
     }
   };
   if (cdpEnabled) {
-    callbacks.onToolActivity?.('正在连接模型，准备调用浏览器工具…\n');
+    callbacks.onToolActivity?.(t('agent.chatLog.connectModelTools'));
   }
   for (let round = 0; ; round++) {
     if (signal.aborted) return;
@@ -760,7 +780,7 @@ async function runAgentStream(
       const exchanges: Array<{ call: CapturedToolCall; result: string }> = [];
       for (const call of cdpCalls) {
         if (signal.aborted) return;
-        callbacks.onToolActivity?.(`\n[调用浏览器工具] ${normalizeCdpToolName(call.name)}\n`);
+        callbacks.onToolActivity?.(t('agent.chatLog.callBrowserTool', { name: normalizeCdpToolName(call.name) }));
         const result = await executeCdpCall(input.cdpExecutor!, call, callbacks.onToolActivity);
         exchanges.push({ call, result });
         if (result.trim()) {
@@ -813,7 +833,7 @@ async function streamAgentRound(
     throw await readHttpError(response);
   }
   if (!response.body) {
-    throw new Error('响应没有可读流');
+    throw new Error(t('agent.errors.noReadableStream'));
   }
 
   let accumulated = '';
@@ -875,7 +895,7 @@ async function requestImageDescription(
     protocol,
     model || AGENT_TEXT_MODEL_FALLBACK,
     [
-      { type: 'text', text: AGENT_IMAGE_DESCRIBE_PROMPT },
+      { type: 'text', text: getAgentImageDescribePrompt(getLocale()) },
       { type: 'image', imageDataUrl },
     ],
     { reasoningEffort: 'low' }
@@ -1023,7 +1043,7 @@ function handleAgentStreamEvent(
   if (protocol === 'openai-chat-completions') {
     const chunk = payload as ChatCompletionsEventEnvelope;
     if (rawEventType === 'error' || chunk.error?.message) {
-      throw new Error(chunk.error?.message || chunk.message || '模型返回错误');
+      throw new Error(chunk.error?.message || chunk.message || t('agent.errors.modelReturnedError'));
     }
     const choice = chunk.choices?.[0];
     if (!choice) return;
@@ -1138,7 +1158,7 @@ function handleAgentStreamEvent(
       return;
     }
     if (eventType === 'error') {
-      throw new Error(chunk.error?.message || '模型返回错误');
+      throw new Error(chunk.error?.message || t('agent.errors.modelReturnedError'));
     }
     return;
   }
@@ -1279,7 +1299,7 @@ function handleAgentStreamEvent(
     return;
   }
   if (eventType === 'error' || eventType === 'response.error') {
-    throw new Error(chunk.error?.message || chunk.message || '模型返回错误');
+    throw new Error(chunk.error?.message || chunk.message || t('agent.errors.modelReturnedError'));
   }
 }
 
@@ -1350,7 +1370,7 @@ async function runAgentRequestWithRetry<T>(
 ): Promise<T> {
   let lastError: Error | null = null;
   for (let attempt = 1; attempt <= AGENT_GPT_REQUEST_MAX_ATTEMPTS; attempt++) {
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
+    if (signal?.aborted) throw new DOMException(t('agent.chatLog.abortReason'), 'AbortError');
     try {
       return await runAttemptWithTimeout(request, signal, timeoutMs, retryHooks?.idle === true);
     } catch (err) {
@@ -1364,7 +1384,7 @@ async function runAgentRequestWithRetry<T>(
       retryHooks?.onRetry?.(attempt + 1, AGENT_GPT_REQUEST_MAX_ATTEMPTS, normalized);
     }
   }
-  throw lastError || new Error('模型请求失败');
+  throw lastError || new Error(t('agent.errors.modelRequestFailed'));
 }
 
 async function readHttpError(response: Response): Promise<Error> {
@@ -1418,7 +1438,7 @@ function isRetryableAgentError(error: unknown): boolean {
 
 function normalizeStreamError(error: unknown): Error {
   if (error instanceof AgentRequestTimeoutError) {
-    return new Error(`${error.message}，已自动重试 ${AGENT_GPT_REQUEST_MAX_ATTEMPTS} 次仍未成功`);
+    return new Error(t('agent.errors.requestFailedRetry', { message: error.message, attempts: AGENT_GPT_REQUEST_MAX_ATTEMPTS }));
   }
   if (error instanceof Error) {
     const lower = error.message.toLowerCase();
@@ -1429,7 +1449,7 @@ function normalizeStreamError(error: unknown): Error {
       || lower.includes('econnreset')
       || lower.includes('terminated')
     ) {
-      return new Error(`网络连接失败，已自动重试 ${AGENT_GPT_REQUEST_MAX_ATTEMPTS} 次仍未成功`);
+      return new Error(t('agent.errors.networkRetryFailed', { attempts: AGENT_GPT_REQUEST_MAX_ATTEMPTS }));
     }
     return error;
   }

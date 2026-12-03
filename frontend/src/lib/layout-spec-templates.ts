@@ -134,4 +134,80 @@ export function getLayoutTemplate(id: string): LayoutTemplate | undefined {
   return LAYOUT_TEMPLATES.find((template) => template.id === id);
 }
 
+const EN_LAYOUT_TEMPLATE_META: Record<
+  string,
+  {
+    title: string;
+    description: string;
+    category: string;
+    objectLabels: Record<string, string>;
+  }
+> = {
+  'ecom-center-hero': {
+    title: 'Centered Product Hero',
+    description: 'Product centered with clean margins around it; ideal for white-background hero shots.',
+    category: 'E-Commerce',
+    objectLabels: { obj_1: 'Main Product', obj_2: 'Background' },
+  },
+  'ecom-left-product-right-scene': {
+    title: 'Product Left + Scene Right',
+    description: 'Close-up product shot on the left and lifestyle usage scene on the right.',
+    category: 'E-Commerce',
+    objectLabels: { obj_1: 'Product Close-up', obj_2: 'Lifestyle Scene' },
+  },
+  'ecom-triptych-compare': {
+    title: 'Three-Panel Comparison',
+    description: 'Three horizontal columns for variant comparisons, before/after views, or multi-spec showcases.',
+    category: 'E-Commerce',
+    objectLabels: { obj_1: 'Left Item', obj_2: 'Center Item', obj_3: 'Right Item' },
+  },
+  'ecom-flatlay-topdown': {
+    title: 'Top-Down Flatlay',
+    description: 'Overhead flatlay with main product centered and accessories arranged around.',
+    category: 'E-Commerce',
+    objectLabels: { obj_1: 'Main Product', obj_2: 'Accessory 1', obj_3: 'Accessory 2', obj_4: 'Accessory 3', obj_5: 'Accessory 4' },
+  },
+  'poster-figure-product': {
+    title: 'Person + Product',
+    description: 'Person featured on the left with product and copy area on the right; great for posters.',
+    category: 'Custom',
+    objectLabels: { obj_1: 'Person', obj_2: 'Product', obj_3: 'Copy Area' },
+  },
+  'poster-whitespace-headline': {
+    title: 'Poster with Header Space',
+    description: 'Subject anchored in the lower third leaving open negative space at the top for headline & logo.',
+    category: 'Custom',
+    objectLabels: { obj_1: 'Headline Whitespace', obj_2: 'Hero Subject' },
+  },
+  'poster-three-column': {
+    title: 'Three-Column Layout',
+    description: 'Classic three-column info structure for feature lists or 3-step callouts.',
+    category: 'Custom',
+    objectLabels: { obj_1: 'Left Column', obj_2: 'Center Column', obj_3: 'Right Column' },
+  },
+};
+
+export type LocalizedLayoutTemplate = Omit<LayoutTemplate, 'category'> & { category: string };
+
+export function getLocalizedLayoutTemplates(locale: 'zh-CN' | 'en'): LocalizedLayoutTemplate[] {
+  if (locale !== 'en') return LAYOUT_TEMPLATES;
+  return LAYOUT_TEMPLATES.map((tpl) => {
+    const en = EN_LAYOUT_TEMPLATE_META[tpl.id];
+    if (!en) return tpl;
+    return {
+      ...tpl,
+      title: en.title,
+      description: en.description,
+      category: en.category,
+      spec: {
+        ...tpl.spec,
+        objects: tpl.spec.objects.map((obj) => ({
+          ...obj,
+          label: en.objectLabels[obj.id] || obj.label,
+        })),
+      },
+    };
+  });
+}
+
 export const LAYOUT_TEMPLATE_CATEGORIES: LayoutTemplateCategory[] = ['电商', '定制化'];

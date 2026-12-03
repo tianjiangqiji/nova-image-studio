@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { Zap } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
+import { useI18n } from '@/lib/i18n';
 
 export interface QuickPromptItem {
   title: string;
@@ -36,6 +37,7 @@ export function QuickPromptDialog({
   currentPrompt,
   onSelect,
 }: QuickPromptDialogProps) {
+  const { t } = useI18n();
   const [prompts, setPrompts] = useState<QuickPromptItem[]>([]);
   const [activeMode, setActiveMode] = useState(currentMode);
   const [overwriteTarget, setOverwriteTarget] = useState<QuickPromptItem | null>(null);
@@ -101,7 +103,7 @@ export function QuickPromptDialog({
         >
           <div className="mb-4 flex items-center gap-2">
             <Zap className="w-5 h-5 text-primary" />
-            <h3 className="text-lg font-semibold">快速提示词</h3>
+            <h3 className="text-lg font-semibold">{t('promptDialogs.quickTitle')}</h3>
           </div>
 
           <div className="mb-4 flex w-fit rounded-lg border border-border bg-background p-0.5">
@@ -113,7 +115,7 @@ export function QuickPromptDialog({
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
             >
-              文生图
+              {t('results.filterT2i')}
             </button>
             <button
               type="button"
@@ -123,12 +125,12 @@ export function QuickPromptDialog({
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
             >
-              图生图
+              {t('results.filterI2i')}
             </button>
           </div>
 
           {filteredPrompts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无可用模板</p>
+            <p className="text-sm text-muted-foreground">{t('promptDialogs.noTemplates')}</p>
           ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {filteredPrompts.map((item, index) => (
@@ -145,7 +147,7 @@ export function QuickPromptDialog({
 
           <div className="mt-4 flex justify-end">
             <Button variant="outline" size="sm" onClick={handleClose}>
-              关闭
+              {t('common.close')}
             </Button>
           </div>
         </div>
@@ -153,12 +155,12 @@ export function QuickPromptDialog({
 
       {overwriteTarget && (
         <ConfirmDialog
-          title="覆盖提示词"
+          title={t('promptDialogs.overwriteTemplateTitle')}
           message={
-            <p>当前输入框已有内容，是否要用「{overwriteTarget.title}」模板覆盖？</p>
+            <p>{t('promptDialogs.overwriteTemplateMessage', { title: overwriteTarget.title })}</p>
           }
-          confirmText="覆盖"
-          cancelText="取消"
+          confirmText={t('imageGen.overwriteConfirm')}
+          cancelText={t('common.cancel')}
           variant="default"
           onConfirm={handleConfirmOverwrite}
           onCancel={handleCancelOverwrite}

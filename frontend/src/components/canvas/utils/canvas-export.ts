@@ -4,8 +4,9 @@ import { getImageBlob, setImageBlob } from "../lib/image-storage";
 import { getMediaBlob, isMediaStorageKey, setMediaBlob } from "../lib/media-storage";
 import type { CanvasExportAsset, CanvasExportFile } from "../export-types";
 import type { CanvasProject } from "../stores/use-canvas-store";
+import { t } from "@/lib/i18n";
 
-export async function exportCanvasProjects(projects: CanvasProject[], fileName = "无限画布") {
+export async function exportCanvasProjects(projects: CanvasProject[], fileName = t("canvas.workspaceTitle")) {
   const zipFiles: { name: string; data: BlobPart }[] = [];
   const exportedProjects = await Promise.all(
     projects.map(async (project) => {
@@ -37,7 +38,7 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
 export async function importCanvasProjectsFromZip(file: Blob): Promise<Partial<CanvasProject>[]> {
   const zip = await readZip(file);
   const projectFile = zip.get("projects.json");
-  if (!projectFile) throw new Error("缺少 projects.json");
+  if (!projectFile) throw new Error(t("canvas.missingProjectsJson"));
   const data = JSON.parse(await projectFile.text()) as CanvasExportFile;
 
   await Promise.all(

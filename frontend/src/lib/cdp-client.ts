@@ -1,5 +1,7 @@
 // Agent 浏览器工具的前端封装：同源请求后端 /api/nova/cdp/*。
 
+import { t } from '@/lib/i18n';
+
 export interface CdpStatus {
   reachable: boolean;
   browser?: string;
@@ -58,7 +60,7 @@ async function parseCdpResponse<T>(response: Response): Promise<T> {
     const body = (typeof data === 'object' && data !== null ? data : {}) as CdpErrorBody;
     let message = typeof body.error === 'string' ? body.error : '';
     if (!message && response.status === 404) {
-      message = '浏览器自动化服务未启用（请在 backend/.env 中配置 NOVA_CDP_ENABLED=true 并重启服务）';
+      message = t('agent.errors.cdpDisabled');
     }
     message = message || `HTTP ${response.status}`;
     const code = typeof body.code === 'string' ? body.code : undefined;
@@ -106,7 +108,7 @@ export async function extractTaobaoProduct(targetId: string): Promise<TaobaoProd
     { targetId },
     EXTRACT_TIMEOUT,
   );
-  if (!data?.product) throw new CdpApiError('后端未返回商品信息');
+  if (!data?.product) throw new CdpApiError(t('agent.errors.cdpNoProduct'));
   return data.product;
 }
 
@@ -135,7 +137,7 @@ export async function openBrowserTab(url: string): Promise<{ targetId: string; u
     { url },
     EXTRACT_TIMEOUT,
   );
-  if (!data?.targetId) throw new CdpApiError('后端未返回标签页 id');
+  if (!data?.targetId) throw new CdpApiError(t('agent.errors.cdpNoTargetId'));
   return { targetId: data.targetId, url: typeof data.url === 'string' ? data.url : url };
 }
 

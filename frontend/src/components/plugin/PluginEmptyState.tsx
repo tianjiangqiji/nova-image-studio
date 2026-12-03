@@ -1,6 +1,7 @@
 'use client';
 
 import { AlertTriangle, PackageOpen } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 import type { PluginRegistrySnapshot } from '@/lib/plugin-registry-client';
 
 /**
@@ -10,6 +11,7 @@ import type { PluginRegistrySnapshot } from '@/lib/plugin-registry-client';
  * 该往哪个目录放什么，而不是一句「暂无数据」。
  */
 export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapshot }) {
+  const { t } = useI18n();
   const hasFailures = registry.failures.length > 0;
 
   return (
@@ -19,21 +21,20 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
           <PackageOpen className="size-6" />
         </div>
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-foreground">还没有安装视频插件</h3>
+          <h3 className="text-sm font-semibold text-foreground">{t('plugins.empty.noPluginTitle')}</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            视频能力由插件包提供，安装与卸载插件需要管理员在服务器上操作插件目录。重启后即可使用。
+            {t('plugins.empty.noPluginDescPrefix')}
+            <code className="font-mono">{registry.pluginsDir || 'backend/plugins/'}</code>
+            {t('plugins.empty.noPluginDescSuffix')}
           </p>
         </div>
 
         <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 p-3 text-left">
-          <p className="text-[11px] font-medium text-foreground">安装位置</p>
           <code className="block break-all rounded-lg bg-background px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
-            {registry.pluginsDir || 'backend/plugins/<插件 ID>/'}
+            {registry.pluginsDir || 'backend/plugins/<plugin-id>/'}
           </code>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            每个插件是一个目录，至少包含 <code className="font-mono">manifest.json</code>、
-            <code className="font-mono">ui.schema.json</code>、<code className="font-mono">provider.json</code> 三个文件。
-            开发方式见仓库中的 <code className="font-mono">docs/plugins/</code>。
+            <code className="font-mono">manifest.json</code> · <code className="font-mono">index.js</code> / <code className="font-mono">provider.json</code> · <code className="font-mono">ui.schema.json</code> · <code className="font-mono">docs/plugins/</code>
           </p>
         </div>
 
@@ -41,7 +42,7 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
           <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-left">
             <p className="flex items-center gap-1.5 text-[11px] font-medium text-destructive">
               <AlertTriangle className="size-3.5" />
-              有 {registry.failures.length} 个插件目录加载失败
+              {t('plugins.empty.loadFailedTitle', { count: registry.failures.length })}
             </p>
             {registry.failures.map(failure => (
               <div key={failure.id} className="space-y-0.5">
@@ -49,6 +50,7 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
                 <p className="text-[11px] leading-relaxed text-destructive/90">{failure.error}</p>
               </div>
             ))}
+            <p className="text-[11px] text-muted-foreground">{t('plugins.empty.loadFailedHint')}</p>
           </div>
         )}
       </div>

@@ -12,6 +12,7 @@ import { letterboxToSize, restoreFromLetterbox } from './slice-inpaint';
 import { getBlob, putBlob } from './slice-db';
 import { removeEdgeBackground } from './slice-transparency';
 import { vectorizeToSvg } from './slice-vectorize';
+import { t } from './i18n';
 import type { SliceAsset } from './slice-types';
 
 /** 从 Blob 解码为可绘制的位图。 */
@@ -25,7 +26,7 @@ function loadImage(blob: Blob): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('切图图片加载失败'));
+      reject(new Error(t('slice.errors.sliceLoadFailed')));
     };
     img.src = url;
   });
@@ -36,7 +37,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('切图读取失败'));
+    reader.onerror = () => reject(new Error(t('slice.errors.sliceReadFailed')));
     reader.readAsDataURL(blob);
   });
 }
@@ -44,7 +45,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 /** 取出该资产当前显示的位图；缺失时抛出可展示的错误。 */
 async function requireCurrentBlob(asset: SliceAsset): Promise<Blob> {
   const blob = await getBlob(asset.currentBlobKey);
-  if (!blob) throw new Error(`「${asset.name || '切图'}」的图片数据已丢失`);
+  if (!blob) throw new Error(t('slice.errors.sliceBlobLost', { name: asset.name || t('slice.sliceDefaultName') }));
   return blob;
 }
 
@@ -54,7 +55,7 @@ export async function runLocalTransparent(asset: SliceAsset): Promise<string> {
   const img = await loadImage(blob);
   const out = await removeEdgeBackground(img);
   const key = await putBlob(out, 'image/png');
-  if (!key) throw new Error('透明化结果写入失败');
+  if (!key) throw new Error(t('slice.errors.transparentWriteFailed'));
   return key;
 }
 
@@ -91,7 +92,7 @@ export async function runAiTransparent(params: {
   const restored = await restoreFromLetterbox(result, box, size, width, height);
 
   const key = await putBlob(restored, 'image/png');
-  if (!key) throw new Error('AI 透明结果写入失败');
+  if (!key) throw new Error(t('slice.errors.aiTransparentWriteFailed'));
   return key;
 }
 
@@ -143,7 +144,7 @@ export async function runBatchOp<T>(
     } catch (error) {
       failed.push({
         id: asset.id,
-        name: asset.name || '未命名',
+        name: asset.name || t('slice.unnamed'),
         message: error instanceof Error ? error.message : String(error),
       });
     }

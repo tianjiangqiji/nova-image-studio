@@ -12,6 +12,7 @@
 
 import { canvasToBlob } from './slice-crop';
 import { clampNumber } from './slice-geometry';
+import { t } from './i18n';
 import { buildInpaintPrompt, requestSliceInpaint } from './slice-ai-client';
 import type { SlicePlacement } from './slice-types';
 
@@ -211,7 +212,7 @@ export function loadImage(blob: Blob): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('图片加载失败'));
+      reject(new Error(t('results.imageLoadFailed')));
     };
     img.src = url;
   });
@@ -219,7 +220,7 @@ export function loadImage(blob: Blob): Promise<HTMLImageElement> {
 
 function context2d(canvas: HTMLCanvasElement, readFrequently = false): CanvasRenderingContext2D {
   const ctx = canvas.getContext('2d', readFrequently ? { willReadFrequently: true } : undefined);
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   return ctx;
 }
 

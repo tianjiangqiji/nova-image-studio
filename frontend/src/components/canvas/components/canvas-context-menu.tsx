@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ClipboardCopy, Copy, Crop, Eraser, FileText, Film, Grid3x3, Image as ImageIcon, LayoutTemplate, Maximize2, Music, PaintBucket, RefreshCw, Rotate3d, Settings2, Sparkles, Square, Text, Trash2, Type, Upload } from "lucide-react";
 
 import { CanvasNodeType, type CanvasNodeData, type ContextMenuState } from "../types";
+import { t } from "@/lib/i18n";
 
 export type CanvasContextMenuActions = {
   onGenerate: () => void;
@@ -57,59 +58,59 @@ export function CanvasContextMenu({ state, node, onClose, actions }: { state: Co
 
   const items: { label: string; icon: React.ReactNode; onClick: () => void; danger?: boolean }[] = [];
   if (state.type === "connection-create") {
-    items.push({ label: "图片", icon: <ImageIcon className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Image) });
-    items.push({ label: "视频", icon: <Film className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Video) });
-    items.push({ label: "音频", icon: <Music className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Audio) });
-    items.push({ label: "文本", icon: <FileText className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Text) });
-    items.push({ label: "注释", icon: <Square className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.TextAnnotation) });
-    items.push({ label: "编排", icon: <Settings2 className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Config) });
-    items.push({ label: "构图", icon: <LayoutTemplate className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.LayoutCard) });
+    items.push({ label: t("canvas.shortTypes.image"), icon: <ImageIcon className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Image) });
+    items.push({ label: t("canvas.shortTypes.video"), icon: <Film className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Video) });
+    items.push({ label: t("canvas.shortTypes.audio"), icon: <Music className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Audio) });
+    items.push({ label: t("canvas.shortTypes.text"), icon: <FileText className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Text) });
+    items.push({ label: t("canvas.shortTypes.annotation"), icon: <Square className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.TextAnnotation) });
+    items.push({ label: t("canvas.shortTypes.orchestrate"), icon: <Settings2 className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.Config) });
+    items.push({ label: t("canvas.shortTypes.layoutCard"), icon: <LayoutTemplate className="size-4" />, onClick: () => actions.onConnectionCreate?.(CanvasNodeType.LayoutCard) });
   } else if (state.type === "canvas") {
-    items.push({ label: "在此添加图片节点", icon: <ImageIcon className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Image) });
-    items.push({ label: "在此添加视频节点", icon: <Film className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Video) });
-    items.push({ label: "在此添加音频节点", icon: <Music className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Audio) });
-    items.push({ label: "在此添加文本节点", icon: <FileText className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Text) });
-    items.push({ label: "在此添加生成配置", icon: <Settings2 className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Config) });
-    items.push({ label: "在此添加注释", icon: <Square className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.TextAnnotation) });
-    if (actions.canPaste && actions.onPasteAt) items.push({ label: "粘贴到此处", icon: <Copy className="size-4" />, onClick: actions.onPasteAt });
+    items.push({ label: t("canvas.ctxAddImage"), icon: <ImageIcon className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Image) });
+    items.push({ label: t("canvas.ctxAddVideo"), icon: <Film className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Video) });
+    items.push({ label: t("canvas.ctxAddAudio"), icon: <Music className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Audio) });
+    items.push({ label: t("canvas.ctxAddText"), icon: <FileText className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Text) });
+    items.push({ label: t("canvas.ctxAddConfig"), icon: <Settings2 className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.Config) });
+    items.push({ label: t("canvas.ctxAddAnnotation"), icon: <Square className="size-4" />, onClick: () => actions.onAddNodeAt?.(CanvasNodeType.TextAnnotation) });
+    if (actions.canPaste && actions.onPasteAt) items.push({ label: t("canvas.ctxPasteHere"), icon: <Copy className="size-4" />, onClick: actions.onPasteAt });
   } else if (state.type === "connection") {
-    items.push({ label: "删除连线", icon: <Trash2 className="size-4" />, onClick: actions.onDeleteConnection, danger: true });
+    items.push({ label: t("canvas.ctxDeleteConnection"), icon: <Trash2 className="size-4" />, onClick: actions.onDeleteConnection, danger: true });
   } else {
-    if (canGenerate) items.push({ label: "生成", icon: <Sparkles className="size-4" />, onClick: actions.onGenerate });
+    if (canGenerate) items.push({ label: t("canvas.generateBtn"), icon: <Sparkles className="size-4" />, onClick: actions.onGenerate });
     if (isMediaNode && actions.onUploadMedia) {
       items.push({
-        label: node?.metadata?.storageKey ? "替换本地文件" : node?.type === CanvasNodeType.Audio ? "上传音频" : "上传视频",
+        label: node?.metadata?.storageKey ? t("canvas.ctxReplaceLocal") : node?.type === CanvasNodeType.Audio ? t("canvas.ctxUploadAudio") : t("canvas.ctxUploadVideo"),
         icon: <Upload className="size-4" />,
         onClick: actions.onUploadMedia,
       });
     }
     if (isImage) {
-      if (actions.onCopyImage) items.push({ label: "复制图片", icon: <ClipboardCopy className="size-4" />, onClick: actions.onCopyImage });
-      items.push({ label: "裁剪", icon: <Crop className="size-4" />, onClick: actions.onCrop });
-      items.push({ label: "分割", icon: <Grid3x3 className="size-4" />, onClick: actions.onSplit });
-      items.push({ label: "放大", icon: <Maximize2 className="size-4" />, onClick: actions.onUpscale });
-      items.push({ label: "视角", icon: <Rotate3d className="size-4" />, onClick: actions.onAngle });
-      items.push({ label: "删除图片", icon: <Eraser className="size-4" />, onClick: actions.onDeleteImageOnly });
+      if (actions.onCopyImage) items.push({ label: t("canvas.ctxCopyImage"), icon: <ClipboardCopy className="size-4" />, onClick: actions.onCopyImage });
+      items.push({ label: t("canvas.ctxCrop"), icon: <Crop className="size-4" />, onClick: actions.onCrop });
+      items.push({ label: t("canvas.ctxSplit"), icon: <Grid3x3 className="size-4" />, onClick: actions.onSplit });
+      items.push({ label: t("canvas.ctxUpscale"), icon: <Maximize2 className="size-4" />, onClick: actions.onUpscale });
+      items.push({ label: t("canvas.ctxAngle"), icon: <Rotate3d className="size-4" />, onClick: actions.onAngle });
+      items.push({ label: t("canvas.ctxDeleteImage"), icon: <Eraser className="size-4" />, onClick: actions.onDeleteImageOnly });
     }
     if (isText) {
       if (actions.onCopyText && node?.metadata?.content) {
-        items.push({ label: "复制文本", icon: <ClipboardCopy className="size-4" />, onClick: actions.onCopyText });
+        items.push({ label: t("canvas.ctxCopyText"), icon: <ClipboardCopy className="size-4" />, onClick: actions.onCopyText });
       }
       if (actions.onToggleRenderMode) {
-        items.push({ label: "切换 Markdown / 纯文本", icon: <Text className="size-4" />, onClick: actions.onToggleRenderMode });
+        items.push({ label: t("canvas.ctxToggleMarkdown"), icon: <Text className="size-4" />, onClick: actions.onToggleRenderMode });
       }
     }
     if (isAnnotation) {
       if (actions.onAnnotationChangeColor) {
-        items.push({ label: "更换背景色", icon: <PaintBucket className="size-4" />, onClick: actions.onAnnotationChangeColor });
+        items.push({ label: t("canvas.ctxChangeColor"), icon: <PaintBucket className="size-4" />, onClick: actions.onAnnotationChangeColor });
       }
       if (actions.onAnnotationChangeFontSize) {
-        items.push({ label: "调整字号", icon: <Type className="size-4" />, onClick: actions.onAnnotationChangeFontSize });
+        items.push({ label: t("canvas.ctxChangeFontSize"), icon: <Type className="size-4" />, onClick: actions.onAnnotationChangeFontSize });
       }
     }
-    if (canRetry) items.push({ label: "重新生成", icon: <RefreshCw className="size-4" />, onClick: actions.onRetry });
-    items.push({ label: "复制卡片", icon: <Copy className="size-4" />, onClick: actions.onDuplicate });
-    items.push({ label: "删除", icon: <Trash2 className="size-4" />, onClick: actions.onDelete, danger: true });
+    if (canRetry) items.push({ label: t("canvas.ctxRegenerate"), icon: <RefreshCw className="size-4" />, onClick: actions.onRetry });
+    items.push({ label: t("canvas.ctxDuplicate"), icon: <Copy className="size-4" />, onClick: actions.onDuplicate });
+    items.push({ label: t("canvas.delete"), icon: <Trash2 className="size-4" />, onClick: actions.onDelete, danger: true });
   }
 
   return createPortal(

@@ -30,12 +30,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { getIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   clearPluginJobs,
@@ -75,6 +71,7 @@ export function PluginHistoryList({
   showToast,
   onReuseParams,
 }: PluginHistoryListProps) {
+  const { locale, t } = useI18n();
   const jobs = useSyncExternalStore(
     subscribePluginJobs,
     getPluginJobsSnapshot,
@@ -128,7 +125,7 @@ export function PluginHistoryList({
               } else if (res.status === 'failed' || res.status === 'expired') {
                 updatePluginSubTask(job.id, sub.serverTaskId, {
                   status: 'failed',
-                  error: res.error || '生成失败',
+                  error: res.error || t('plugins.history.generateFailedFallback'),
                   completedAt: new Date().toISOString(),
                 });
               } else {
@@ -148,7 +145,7 @@ export function PluginHistoryList({
           const updatedJob = loadPluginJobs().find(j => j.id === job.id);
           if (updatedJob?.status === 'completed' && updatedJob.subTasks) {
             const successCount = updatedJob.subTasks.filter(st => st.status === 'completed').length;
-            showToast?.(`并发任务全部完成（成功 ${successCount}/${updatedJob.subTasks.length}）`, 'success');
+            showToast?.(t('plugins.history.subtaskAllCompleted', { success: successCount, total: updatedJob.subTasks.length }), 'success');
           }
         } else if (job.serverTaskId) {
           // 单任务模式（原有逻辑）
@@ -163,14 +160,14 @@ export function PluginHistoryList({
                 upstreamStatus: 'completed',
               });
               void ackPluginTask(job.serverTaskId);
-              showToast?.('生成成功！', 'success');
+              showToast?.(t('plugins.history.generateSuccessToast'), 'success');
             } else if (res.status === 'failed' || res.status === 'expired') {
               updatePluginJob(job.id, {
                 status: 'failed',
-                error: res.error || '生成失败',
+                error: res.error || t('plugins.history.generateFailedFallback'),
                 completedAt: new Date().toISOString(),
               });
-              showToast?.(res.error || '生成失败', 'error');
+              showToast?.(res.error || t('plugins.history.generateFailedFallback'), 'error');
             } else {
               // 本机队列状态与上游进度都可能变，逐字段比对后再写——每 5 秒无脑写一次
               // localStorage 会让整个历史列表跟着重渲染
@@ -196,7 +193,7 @@ export function PluginHistoryList({
     } finally {
       pollingRef.current = false;
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   useEffect(() => {
     if (!active) return;
@@ -214,12 +211,12 @@ export function PluginHistoryList({
     try {
       await navigator.clipboard.writeText(text);
       setter(id);
-      showToast?.(`${label}已复制到剪贴板`, 'success');
+      showToast?.(t('plugins.history.copiedToast', { label }), 'success');
       setTimeout(() => setter(null), 2000);
     } catch {
-      showToast?.('复制失败，请手动复制', 'error');
+      showToast?.(t('plugins.history.copyFailed'), 'error');
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   /**
    * 上游产物直链通常只保留数小时，且响应里没有过期时间字段，只能在用户真的要看/要下载时
@@ -279,13 +276,13 @@ export function PluginHistoryList({
         anchor.click();
         document.body.removeChild(anchor);
       }
-      showToast?.('开始下载', 'success');
+      showToast?.(t('plugins.history.downloadStarted'), 'success');
     } catch {
       window.open(asset.url, '_blank');
     } finally {
       setDownloadingId(null);
     }
-  }, [ensureUsable, showToast]);
+  }, [ensureUsable, showToast, t]);
 
   const filteredJobs = useMemo(() => jobs.filter(job => {
     if (filter === 'processing' && !isActivePluginJob(job)) return false;
@@ -317,16 +314,16 @@ export function PluginHistoryList({
             </div>
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                视频生成历史
+                {t('plugins.history.title')}
                 {activeCount > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
                     <Loader2 className="size-3 animate-spin" />
-                    {activeCount} 个进行中
+                    {t('plugins.history.activeBadge', { count: activeCount })}
                   </span>
                 )}
               </h3>
               <p className="text-xs text-muted-foreground">
-                共 {jobs.length} 条记录 · 生成后请及时下载保存到本地设备
+                {t('plugins.history.subtitle', { count: jobs.length })}
               </p>
             </div>
           </div>
@@ -336,7 +333,7 @@ export function PluginHistoryList({
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
               <Input
                 type="text"
-                placeholder="搜索提示词、模型或插件..."
+                placeholder={t('plugins.history.searchPlaceholder')}
                 value={searchQuery}
                 onChange={event => setSearchQuery(event.target.value)}
                 className="h-8 rounded-xl pl-8 pr-3 text-xs"
@@ -345,9 +342,9 @@ export function PluginHistoryList({
 
             <div className="flex items-center rounded-xl border border-border bg-muted/60 p-0.5 text-xs">
               {([
-                { value: 'all', label: '全部' },
-                { value: 'processing', label: '进行中' },
-                { value: 'completed', label: '已完成' },
+                { value: 'all', label: t('plugins.history.filterAll') },
+                { value: 'processing', label: t('plugins.history.filterProcessing') },
+                { value: 'completed', label: t('plugins.history.filterCompleted') },
               ] as const).map(option => (
                 <button
                   key={option.value}
@@ -371,10 +368,10 @@ export function PluginHistoryList({
                 size="sm"
                 onClick={() => setClearDialogOpen(true)}
                 className="h-8 rounded-xl px-2.5 text-xs text-muted-foreground hover:text-destructive"
-                title="清空所有记录"
+                title={t('plugins.history.clearAllTitle')}
               >
                 <Trash2 className="mr-1 size-3.5" />
-                清空
+                {t('plugins.history.clearAll')}
               </Button>
             )}
           </div>
@@ -387,12 +384,12 @@ export function PluginHistoryList({
                 <Video className="size-6" />
               </div>
               <h4 className="text-sm font-semibold text-foreground">
-                {jobs.length === 0 ? '暂无视频任务' : '没有匹配的记录'}
+                {jobs.length === 0 ? t('plugins.history.emptyTitle') : t('plugins.history.emptyNoMatchTitle')}
               </h4>
               <p className="mt-1 max-w-xs text-xs text-muted-foreground">
                 {jobs.length === 0
-                  ? '在左侧选择插件与参数、填写提示词，点击「开始生成」即可创建任务。'
-                  : '试试换个关键词或切换筛选条件。'}
+                  ? t('plugins.history.emptyDesc')
+                  : t('plugins.history.emptyNoMatchDesc')}
               </p>
             </div>
           ) : (
@@ -401,12 +398,13 @@ export function PluginHistoryList({
                 <JobCard
                   key={job.id}
                   job={job}
+                  locale={locale}
                   copiedId={copiedId}
                   copiedPromptId={copiedPromptId}
                   downloadingId={downloadingId}
                   probingId={probingId}
-                  onCopyLink={url => void handleCopy(url, setCopiedId, job.id, '链接')}
-                  onCopyPrompt={() => void handleCopy(job.prompt, setCopiedPromptId, job.id, '提示词')}
+                  onCopyLink={url => void handleCopy(url, setCopiedId, job.id, t('plugins.history.linkLabel'))}
+                  onCopyPrompt={() => void handleCopy(job.prompt, setCopiedPromptId, job.id, t('plugins.history.promptLabel'))}
                   onPreview={() => void handlePreview(job)}
                   onDownload={() => void handleDownload(job)}
                   onReuseParams={onReuseParams}
@@ -423,7 +421,7 @@ export function PluginHistoryList({
         <DialogContent className="flex h-[100dvh] flex-col gap-3 overflow-hidden rounded-none bg-background p-4 sm:inset-0 sm:left-0 sm:top-0 sm:h-[100dvh] sm:max-h-none sm:w-screen sm:max-w-none sm:translate-x-0 sm:translate-y-0 sm:rounded-none">
           {/* pr-12 让出右上角关闭按钮的位置 */}
           <DialogHeader className="shrink-0 pr-12">
-            <DialogTitle className="text-sm">视频预览</DialogTitle>
+            <DialogTitle className="text-sm">{t('plugins.history.previewTitle')}</DialogTitle>
             <DialogDescription className="line-clamp-2 text-xs">
               {previewJob?.prompt}
             </DialogDescription>
@@ -454,7 +452,7 @@ export function PluginHistoryList({
                       className="max-h-full max-w-full object-contain"
                     />
                     {previewMode === 'split' && (
-                      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">左</span>
+                      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">{t('plugins.history.splitLeft')}</span>
                     )}
                   </div>
                   {/* 右侧视频（分屏模式） */}
@@ -469,13 +467,13 @@ export function PluginHistoryList({
                         playsInline
                         className="max-h-full max-w-full object-contain"
                       />
-                      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">右</span>
+                      <span className="absolute left-2 top-2 rounded-md bg-black/60 px-2 py-0.5 text-[10px] text-white/80">{t('plugins.history.splitRight')}</span>
                     </div>
                   )}
                   {/* 分屏模式下若未选右侧视频，显示占位 */}
                   {previewMode === 'split' && !rightVideo && (
                     <div className="flex min-w-0 flex-1 items-center justify-center border-l border-white/10">
-                      <span className="text-sm text-white/40">请在下方选择右侧视频</span>
+                      <span className="text-sm text-white/40">{t('plugins.history.splitPickRight')}</span>
                     </div>
                   )}
                 </div>
@@ -494,7 +492,7 @@ export function PluginHistoryList({
                         setPreviewJob(previewableJobs[prevIdx]);
                       }}
                       className="h-8 rounded-xl px-2 text-xs"
-                      title="上一个视频"
+                      title={t('plugins.history.prevVideo')}
                     >
                       <ChevronLeft className="size-4" />
                     </Button>
@@ -511,7 +509,7 @@ export function PluginHistoryList({
                         setPreviewJob(previewableJobs[nextIdx]);
                       }}
                       className="h-8 rounded-xl px-2 text-xs"
-                      title="下一个视频"
+                      title={t('plugins.history.nextVideo')}
                     >
                       <ChevronRight className="size-4" />
                     </Button>
@@ -527,7 +525,7 @@ export function PluginHistoryList({
                         previewMode === 'single' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
-                      单屏
+                      {t('plugins.history.singleView')}
                     </button>
                     <button
                       type="button"
@@ -536,10 +534,10 @@ export function PluginHistoryList({
                         'rounded-md px-2.5 py-1 font-medium transition-colors',
                         previewMode === 'split' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                       )}
-                      title="分屏同时播放（两个视频均静音）"
+                      title={t('plugins.history.splitViewTitle')}
                     >
                       <VolumeX className="mr-1 inline size-3" />
-                      分屏
+                      {t('plugins.history.splitView')}
                     </button>
                   </div>
                 </div>
@@ -547,7 +545,7 @@ export function PluginHistoryList({
                 {/* 分屏模式下选择右侧视频 */}
                 {previewMode === 'split' && previewableJobs.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">右侧视频：</span>
+                    <span className="text-xs text-muted-foreground">{t('plugins.history.rightVideoLabel')}</span>
                     {previewableJobs.map((j, idx) => (
                       <button
                         key={j.id}
@@ -575,22 +573,22 @@ export function PluginHistoryList({
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-input bg-background px-3 text-xs font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground"
               >
                 <MoreHorizontal className="size-3.5" />
-                操作
+                {t('plugins.history.actions')}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => previewJob && void handleDownload(previewJob)}>
                   <Download className="mr-1.5 size-3.5" />
-                  下载视频
+                  {t('plugins.history.downloadVideo')}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => previewJob && primaryAsset(previewJob)?.url && handleCopy(primaryAsset(previewJob)!.url, setCopiedId, previewJob.id, '链接')}>
+                <DropdownMenuItem onClick={() => previewJob && primaryAsset(previewJob)?.url && handleCopy(primaryAsset(previewJob)!.url, setCopiedId, previewJob.id, t('plugins.history.linkLabel'))}>
                   {copiedId === previewJob?.id
                     ? <Check className="mr-1.5 size-3.5 text-emerald-600" />
                     : <Copy className="mr-1.5 size-3.5" />}
-                  复制链接
+                  {t('plugins.history.copyLink')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => previewJob && primaryAsset(previewJob)?.url && window.open(primaryAsset(previewJob)!.url, '_blank')}>
                   <ExternalLink className="mr-1.5 size-3.5" />
-                  新窗口打开
+                  {t('plugins.history.openInNewTab')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -602,15 +600,14 @@ export function PluginHistoryList({
       <Dialog open={Boolean(expiredJob)} onOpenChange={open => { if (!open) setExpiredJob(null); }}>
         <DialogContent className="max-w-sm rounded-2xl">
           <DialogHeader>
-            <DialogTitle>该视频链接已失效</DialogTitle>
+            <DialogTitle>{t('plugins.history.expiredTitle')}</DialogTitle>
             <DialogDescription className="text-xs">
-              上游生成的视频通常仅保留数小时，这条记录的视频已经无法访问。是否删除这条记录？
-              保留的话仍可复制提示词或重用参数。
+              {t('plugins.history.expiredDesc')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" size="sm" onClick={() => setExpiredJob(null)} className="rounded-xl">
-              保留记录
+              {t('plugins.history.keepRecord')}
             </Button>
             <Button
               variant="destructive"
@@ -618,11 +615,11 @@ export function PluginHistoryList({
               onClick={() => {
                 if (expiredJob) removePluginJob(expiredJob.id);
                 setExpiredJob(null);
-                showToast?.('已删除失效记录', 'info');
+                showToast?.(t('plugins.history.deletedExpired'), 'info');
               }}
               className="rounded-xl"
             >
-              删除记录
+              {t('plugins.history.deleteRecord')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -632,14 +629,14 @@ export function PluginHistoryList({
       <Dialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
         <DialogContent className="max-w-sm rounded-2xl">
           <DialogHeader>
-            <DialogTitle>清空所有视频记录？</DialogTitle>
+            <DialogTitle>{t('plugins.history.clearConfirmTitle')}</DialogTitle>
             <DialogDescription className="text-xs">
-              此操作将清除浏览器本地保存的所有任务与链接，已生成的视频如果未下载将无法从历史中找回。
+              {t('plugins.history.clearConfirmMessage')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">
             <Button variant="outline" size="sm" onClick={() => setClearDialogOpen(false)} className="rounded-xl">
-              取消
+              {t('common.cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -647,11 +644,11 @@ export function PluginHistoryList({
               onClick={() => {
                 clearPluginJobs();
                 setClearDialogOpen(false);
-                showToast?.('历史已清空', 'info');
+                showToast?.(t('plugins.history.clearedToast'), 'info');
               }}
               className="rounded-xl"
             >
-              确认清空
+              {t('plugins.history.confirmClear')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -661,6 +658,7 @@ export function PluginHistoryList({
 }
 interface JobCardProps {
   job: PluginJob;
+  locale: 'zh-CN' | 'en';
   copiedId: string | null;
   copiedPromptId: string | null;
   downloadingId: string | null;
@@ -679,6 +677,7 @@ interface JobCardProps {
  */
 function JobCard({
   job,
+  locale,
   copiedId,
   copiedPromptId,
   downloadingId,
@@ -690,17 +689,18 @@ function JobCard({
   onReuseParams,
   onRemove,
 }: JobCardProps) {
+  const { t } = useI18n();
   const isProcessing = isActivePluginJob(job);
   const isCompleted = job.status === 'completed';
   const isFailed = job.status === 'failed';
   const asset = primaryAsset(job);
   const statusLabel = job.status === 'uploading'
-    ? '上传素材中'
+    ? t('plugins.history.statusUploading')
     : job.status === 'queued' || job.status === '排队中'
-      ? '本机排队中'
+      ? t('plugins.history.statusLocalQueued')
       : job.upstreamStatus === 'queued'
-        ? '上游排队中'
-        : '生成中...';
+        ? t('plugins.history.statusUpstreamQueued')
+        : t('plugins.history.statusProcessing');
 
   return (
     <div className="group relative flex flex-col gap-3 rounded-xl border border-border/60 bg-muted/20 p-3.5 transition-colors hover:border-border">
@@ -715,13 +715,13 @@ function JobCard({
           {isCompleted && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
               <Check className="size-3.5" />
-              已完成
+              {t('plugins.history.statusCompleted')}
             </span>
           )}
           {isFailed && (
             <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-semibold text-destructive">
               <XCircle className="size-3.5" />
-              生成失败
+              {t('plugins.history.statusFailed')}
             </span>
           )}
 
@@ -732,11 +732,12 @@ function JobCard({
           {/* 并发子任务标记 */}
           {job.parallelCount && job.parallelCount > 1 && (
             <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-              并发 x{job.parallelCount}
+              {t('plugins.history.parallelTag', { count: job.parallelCount })}
               {job.subTasks && (() => {
                 const done = job.subTasks.filter(st => st.status === 'completed').length;
                 const failed = job.subTasks.filter(st => st.status === 'failed').length;
-                return ` (${done}成${failed > 0 ? `/${failed}败` : ''}/${job.subTasks.length})`;
+                const failedPart = failed > 0 ? t('plugins.history.parallelFailedPart', { failed }) : '';
+                return t('plugins.history.parallelStats', { done, failedPart, total: job.subTasks.length });
               })()}
             </span>
           )}
@@ -754,7 +755,7 @@ function JobCard({
             </span>
           )}
           <span className="text-[11px] text-muted-foreground/80">
-            {new Date(job.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {new Date(job.createdAt).toLocaleTimeString(getIntlLocale(locale), { hour: '2-digit', minute: '2-digit' })}
           </span>
           {/* 上传 / 生成用时：进行中每秒跳动，完成后保留 */}
           <PluginJobTimings job={job} live={isProcessing} />
@@ -769,17 +770,17 @@ function JobCard({
             size="sm"
             onClick={onCopyPrompt}
             className="absolute right-2 top-2 h-7 rounded-lg px-2 text-[11px] text-muted-foreground hover:text-foreground"
-            title="复制提示词"
+            title={t('plugins.history.copyPromptTitle')}
           >
             {copiedPromptId === job.id ? (
               <>
                 <Check className="mr-1 size-3 text-emerald-600" />
-                已复制
+                {t('common.copied')}
               </>
             ) : (
               <>
                 <Copy className="mr-1 size-3" />
-                复制
+                {t('common.copy')}
               </>
             )}
           </Button>
@@ -793,7 +794,7 @@ function JobCard({
         <div className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive">
           <XCircle className="mt-0.5 size-4 shrink-0" />
           <div className="flex-1">
-            <strong>错误信息：</strong> {job.error || '生成失败，可能是提示词触发合规过滤或服务繁忙'}
+            <strong>{t('plugins.history.errorPrefix')}</strong> {job.error || t('plugins.history.errorFallback')}
           </div>
           {/* 文件还在内存里才给重试；刷新过页面就没得重试了 */}
           {canRetry(job.id) && (
@@ -804,7 +805,7 @@ function JobCard({
               className="h-7 shrink-0 rounded-lg px-2 text-[11px]"
             >
               <RotateCw className="mr-1 size-3" />
-              重试上传
+              {t('plugins.history.retryUpload')}
             </Button>
           )}
         </div>
@@ -824,7 +825,7 @@ function JobCard({
               {probingId === job.id
                 ? <Loader2 className="mr-1.5 size-3.5 animate-spin" />
                 : <Play className="mr-1.5 size-3.5" />}
-              预览
+              {t('plugins.history.preview')}
             </Button>
 
             {/* 下载 / 复制链接 / 跳转合并为菜单 */}
@@ -834,22 +835,22 @@ function JobCard({
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-input bg-background px-3 text-xs font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
               >
                 <MoreHorizontal className="size-3.5" />
-                操作
+                {t('plugins.history.actions')}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem onClick={onDownload}>
                   <Download className="mr-1.5 size-3.5" />
-                  下载视频
+                  {t('plugins.history.downloadVideo')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onCopyLink(asset.url)}>
                   {copiedId === job.id
                     ? <Check className="mr-1.5 size-3.5 text-emerald-600" />
                     : <Copy className="mr-1.5 size-3.5" />}
-                  复制链接
+                  {t('plugins.history.copyLink')}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => window.open(asset.url, '_blank')}>
                   <ExternalLink className="mr-1.5 size-3.5" />
-                  新窗口打开
+                  {t('plugins.history.openInNewTab')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -876,6 +877,7 @@ function JobCardActions({
   onReuseParams?: (job: PluginJob) => void;
   onRemove: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-1.5">
       {onReuseParams && (
@@ -886,7 +888,7 @@ function JobCardActions({
           className="h-8 rounded-xl px-2.5 text-xs text-muted-foreground hover:text-foreground"
         >
           <RefreshCw className="mr-1 size-3" />
-          重用参数
+          {t('plugins.history.reuseParams')}
         </Button>
       )}
       <Button
@@ -894,7 +896,7 @@ function JobCardActions({
         size="sm"
         onClick={onRemove}
         className="h-8 rounded-xl px-2.5 text-xs text-muted-foreground hover:text-destructive"
-        title="删除此记录"
+        title={t('plugins.history.deleteThisTitle')}
       >
         <Trash2 className="size-3.5" />
       </Button>

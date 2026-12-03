@@ -279,6 +279,6 @@ function buildChangePreview(lines: string[], changed: AppliedEditRange[]): strin
 }
 
 /** 给系统提示词用的文件清单，形如 `index.html — 142 行` */
-export function describeReplicaFiles(files: ReplicaFiles): string {
-  return REPLICA_FILE_PATHS.map((path) => `- ${path} — ${countLines(files[path])} 行`).join('\n');
+export function describeReplicaFiles(files: ReplicaFiles, lineUnit = '行'): string {
+  return REPLICA_FILE_PATHS.map((path) => `- ${path} — ${countLines(files[path])} ${lineUnit}`).join('\n');
 }

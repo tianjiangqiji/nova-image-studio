@@ -22,6 +22,7 @@ import {
   type AgentSession,
 } from '@/lib/agent-sessions';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 export interface SessionSwitcherProps {
   activeSessionId: string;
@@ -33,6 +34,7 @@ export interface SessionSwitcherProps {
 type NameDialogState = { mode: 'create' } | { mode: 'rename'; session: AgentSession } | null;
 
 export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, onMobileOpenChange }: SessionSwitcherProps) {
+  const { t } = useI18n();
   const [sessions, setSessions] = useState<AgentSession[]>(() => listAgentSessions());
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null);
   const [deleteTarget, setDeleteTarget] = useState<AgentSession | null>(null);
@@ -125,7 +127,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
       if (switchedToDefault) {
         try { await onSessionChange(target.id); } catch { /* keep the deletion error visible */ }
       }
-      setDeleteError('删除会话失败，请重试。');
+      setDeleteError(t('agent.sessionsDeleteFailed'));
     } finally {
       setBusy(false);
     }
@@ -161,13 +163,17 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
               {isActive && (
                 <span className="size-1.5 rounded-full bg-primary shrink-0 animate-pulse" />
               )}
-              <span className="truncate">{session.name}</span>
+              <span className="truncate">
+                {session.id === 'default' && (session.name === '默认会话' || session.name === 'Default Session')
+                  ? t('agent.sessionsDefaultName')
+                  : session.name}
+              </span>
             </span>
           </button>
           <button
             type="button"
-            aria-label={`重命名会话 ${session.name}`}
-            title="重命名"
+            aria-label={t('agent.sessionsRenameAria', { name: session.name })}
+            title={t('agent.sessionsRenameTitle')}
             disabled={busy}
             onClick={() => openRenameDialog(session)}
             className={cn(
@@ -182,8 +188,8 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
           {session.id !== 'default' && (
             <button
               type="button"
-              aria-label={`删除会话 ${session.name}`}
-              title="删除"
+              aria-label={t('agent.sessionsDeleteAria', { name: session.name })}
+              title={t('common.delete')}
               disabled={busy}
               onClick={() => {
                 setDeleteError(null);
@@ -208,11 +214,11 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
     <>
       {/* 桌面端正常展示侧边栏 */}
       <aside
-        aria-label="Agent 会话"
+        aria-label={t('agent.sessionsListAria')}
         className="hidden md:flex w-52 shrink-0 flex-col self-stretch rounded-2xl border border-border bg-card/60"
       >
         <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <span className="text-sm font-medium">会话</span>
+          <span className="text-sm font-medium">{t('agent.sessionsTitle')}</span>
           <span className="text-xs text-muted-foreground">{sessions.length}</span>
         </div>
         <div className="border-b border-border p-2">
@@ -225,7 +231,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
             disabled={busy}
           >
             <Plus className="size-4" />
-            新建会话
+            {t('agent.sessionsNewBtn')}
           </Button>
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
@@ -235,7 +241,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
 
       {/* 移动端抽屉侧边栏（由 Agent 顶栏左侧按钮触发打开） */}
       {isMobileOpen && typeof document !== 'undefined' && createPortal(
-        <div className="md:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="会话侧边栏">
+        <div className="md:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label={t('agent.sessionsDrawerAria')}>
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
             onClick={() => setMobileOpenState(false)}
@@ -244,7 +250,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
             <div className="flex items-center justify-between border-b border-border/80 pb-2.5">
               <div className="flex items-center gap-2">
                 <MessageSquare className="size-4 text-primary" />
-                <span className="text-sm font-semibold">会话管理</span>
+                <span className="text-sm font-semibold">{t('agent.sessionsManageTitle')}</span>
                 <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
                   {sessions.length}
                 </span>
@@ -253,7 +259,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
                 type="button"
                 onClick={() => setMobileOpenState(false)}
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                aria-label="关闭侧边栏"
+                aria-label={t('agent.sessionsCloseDrawerAria')}
               >
                 <X className="size-4" />
               </button>
@@ -269,7 +275,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
                 disabled={busy}
               >
                 <Plus className="size-4" />
-                新建会话
+                {t('agent.sessionsNewBtn')}
               </Button>
             </div>
 
@@ -290,16 +296,16 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
         <DialogContent className="sm:max-w-sm">
           <form onSubmit={event => void handleNameSubmit(event)}>
             <DialogHeader>
-              <DialogTitle>{nameDialog?.mode === 'create' ? '新建会话' : '重命名会话'}</DialogTitle>
+              <DialogTitle>{nameDialog?.mode === 'create' ? t('agent.sessionsNewBtn') : t('agent.sessionsRenameTitle')}</DialogTitle>
               <DialogDescription>
-                会话记录分别保存在本机，仅当前会话会载入 Agent。
+                {t('agent.sessionsLocalHint')}
               </DialogDescription>
             </DialogHeader>
             <label className="mt-4 block space-y-1.5 text-sm">
-              <span>会话名称</span>
+              <span>{t('agent.sessionsNameLabel')}</span>
               <Input
                 autoFocus
-                aria-label="会话名称"
+                aria-label={t('agent.sessionsNameLabel')}
                 value={nameDraft}
                 onChange={event => setNameDraft(event.target.value)}
                 maxLength={80}
@@ -307,10 +313,10 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
             </label>
             <DialogFooter className="mt-4">
               <Button type="button" variant="outline" onClick={() => setNameDialog(null)} disabled={busy}>
-                取消
+                {t('common.cancel')}
               </Button>
               <Button type="submit" disabled={!nameDraft.trim() || busy}>
-                {nameDialog?.mode === 'create' ? '创建' : '保存'}
+                {nameDialog?.mode === 'create' ? t('agent.sessionsCreateBtn') : t('common.save')}
               </Button>
             </DialogFooter>
           </form>
@@ -325,9 +331,9 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>删除会话</DialogTitle>
+            <DialogTitle>{t('agent.sessionsDeleteTitle')}</DialogTitle>
             <DialogDescription>
-              确定删除{deleteTarget?.name}吗？该会话的聊天记录和图片将从本机清除，且无法恢复。
+              {t('agent.sessionsDeleteConfirm', { name: deleteTarget?.name ?? '' })}
             </DialogDescription>
             {deleteError && (
               <p role="alert" className="text-sm text-destructive">
@@ -337,10 +343,10 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={busy}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button variant="destructive" onClick={() => void handleDelete()} disabled={busy}>
-              删除
+              {t('common.delete')}
             </Button>
           </DialogFooter>
         </DialogContent>

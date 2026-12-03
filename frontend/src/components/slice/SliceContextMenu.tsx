@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 export interface SliceContextMenuProps {
@@ -59,6 +60,7 @@ export function SliceContextMenu({
   onRestoreTransparency,
   onDelete,
 }: SliceContextMenuProps) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement | null>(null);
 
   // 点击别处 / 按 Esc / 滚动画布都关闭
@@ -81,7 +83,7 @@ export function SliceContextMenu({
   }, [onClose]);
 
   const multi = selectedCount > 1;
-  const suffix = multi ? `（${selectedCount} 个）` : '';
+  const suffix = multi ? t('slice.ctxMultiSuffix', { count: selectedCount }) : '';
 
   const items: Array<{
     key: string;
@@ -91,21 +93,21 @@ export function SliceContextMenu({
     danger?: boolean;
     divider?: boolean;
   }> = [
-    { key: 'settings', label: '切图设置', icon: <Settings2 className="size-3.5" />, onClick: onOpenSettings },
-    { key: 'duplicate', label: `创建副本${suffix}`, icon: <Copy className="size-3.5" />, onClick: onDuplicate },
+    { key: 'settings', label: t('slice.ctxSettings'), icon: <Settings2 className="size-3.5" />, onClick: onOpenSettings },
+    { key: 'duplicate', label: t('slice.ctxDuplicate', { suffix }), icon: <Copy className="size-3.5" />, onClick: onDuplicate },
     {
       key: 'hidden',
-      label: hidden ? `显示${suffix}` : `隐藏${suffix}`,
+      label: hidden ? t('slice.ctxShow', { suffix }) : t('slice.ctxHide', { suffix }),
       icon: hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />,
       onClick: onToggleHidden,
     },
-    { key: 'front', label: '置于顶层', icon: <ArrowUpToLine className="size-3.5" />, onClick: onBringToFront, divider: true },
-    { key: 'back', label: '置于底层', icon: <ArrowDownToLine className="size-3.5" />, onClick: onSendToBack },
-    { key: 'inpaint', label: 'AI 补齐', icon: <Sparkles className="size-3.5" />, onClick: onInpaint, divider: true },
+    { key: 'front', label: t('slice.ctxFront'), icon: <ArrowUpToLine className="size-3.5" />, onClick: onBringToFront, divider: true },
+    { key: 'back', label: t('slice.ctxBack'), icon: <ArrowDownToLine className="size-3.5" />, onClick: onSendToBack },
+    { key: 'inpaint', label: t('slice.ctxInpaint'), icon: <Sparkles className="size-3.5" />, onClick: onInpaint, divider: true },
     transparent
-      ? { key: 'restore', label: `还原透明化${suffix}`, icon: <RotateCcw className="size-3.5" />, onClick: onRestoreTransparency }
-      : { key: 'transparent', label: `本地透明化${suffix}`, icon: <Grid2x2 className="size-3.5" />, onClick: onTransparent },
-    { key: 'delete', label: `删除${suffix}`, icon: <Trash2 className="size-3.5" />, onClick: onDelete, danger: true, divider: true },
+      ? { key: 'restore', label: t('slice.ctxRestoreTransparent', { suffix }), icon: <RotateCcw className="size-3.5" />, onClick: onRestoreTransparency }
+      : { key: 'transparent', label: t('slice.ctxLocalTransparent', { suffix }), icon: <Grid2x2 className="size-3.5" />, onClick: onTransparent },
+    { key: 'delete', label: t('slice.ctxDelete', { suffix }), icon: <Trash2 className="size-3.5" />, onClick: onDelete, danger: true, divider: true },
   ];
 
   // 估算尺寸做边界翻转（菜单未挂载时拿不到真实尺寸）

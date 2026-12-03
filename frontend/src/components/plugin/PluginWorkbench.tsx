@@ -5,6 +5,7 @@ import { Loader2, PackageOpen, RotateCcw, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { SchemaToolbar, SchemaIcon } from '@/components/plugin/SchemaToolbar';
 import { SchemaMediaField } from '@/components/plugin/SchemaMediaField';
@@ -34,7 +35,9 @@ import {
   facetsFromModel,
   findField,
   findModel,
+  getVideoPlugins,
   isFieldVisible,
+  localizePlugin,
   resolveModel,
   resolvedMediaFields,
   summarizeSchemaParams,
@@ -43,6 +46,7 @@ import {
   type InstalledPlugin,
   type MediaKind,
   type PluginField,
+  type VideoInstalledPlugin,
 } from '@/lib/plugin-schema';
 import { describeRejections, getMediaConfig, selectFiles } from '@/lib/plugin-media-config';
 import { compressImageToWebp } from '@/lib/image-compress';
@@ -74,7 +78,7 @@ function buildParamSummary(
 
 /** 主提示词字段：第一个 textarea。用于历史卡片的正文与搜索。 */
 function findPromptField(plugin: InstalledPlugin): PluginField | undefined {
-  return plugin.uiSchema.fields.find(field => field.type === 'textarea');
+  return plugin.uiSchema?.fields.find(field => field.type === 'textarea');
 }
 
 export function PluginWorkbench({
@@ -83,6 +87,7 @@ export function PluginWorkbench({
   showToast,
   initialJob,
 }: PluginWorkbenchProps) {
+  const { locale, t } = useI18n();
   const registry = useSyncExternalStore(
     subscribePluginRegistry,
     getPluginRegistrySnapshot,
@@ -95,7 +100,10 @@ export function PluginWorkbench({
   }, []);
 
   const [pickedPluginId, setPickedPluginId] = useState<string>('');
-  const plugins = registry.plugins;
+  const plugins = useMemo(
+    () => getVideoPlugins(registry.plugins).map(item => localizePlugin(item, locale)),
+    [locale, registry.plugins],
+  );
 
   // 当前插件在渲染期直接推导，不用 effect 同步：用户选过的优先，否则上次用过的，否则第一个。
   // 插件列表是异步到位的，用 effect 回填 state 会多渲染一帧并触发级联更新。
@@ -108,7 +116,7 @@ export function PluginWorkbench({
     return (
       <div className="flex items-center justify-center rounded-2xl border border-border bg-card p-12 text-sm text-muted-foreground">
         <Loader2 className="mr-2 size-4 animate-spin" />
-        正在读取已安装的插件…
+        {t('plugins.loadingInstalled')}
       </div>
     );
   }
@@ -135,8 +143,8 @@ export function PluginWorkbench({
 }
 
 interface PluginFormProps {
-  plugin: InstalledPlugin;
-  plugins: InstalledPlugin[];
+  plugin: VideoInstalledPlugin;
+  plugins: VideoInstalledPlugin[];
   wideMode: boolean;
   onSelectPlugin: (id: string) => void;
   onConfigureCredential?: () => void;
@@ -160,6 +168,7 @@ function PluginForm({
   showToast,
   initialJob,
 }: PluginFormProps) {
+  const { locale, t } = useI18n();
   const schema = plugin.uiSchema;
 
   const [parallelCount, setParallelCount] = useState(1);
@@ -198,7 +207,7 @@ function PluginForm({
   }, [media]);
 
   const cost = model ? estimateCost(plugin, model, fields) : null;
-  const check = checkSubmittable(schema, facets, fields, mediaCounts);
+  const check = checkSubmittable(schema, facets, fields, mediaCounts, locale);
   const promptField = findPromptField(plugin);
 
   // 「重用参数」把历史任务同步进表单。用 React 官方推荐的「渲染期按 prop 变化调整 state」
@@ -301,11 +310,11 @@ function PluginForm({
         [slot]: truncatePending([...(prev[slot] || []), ...picked], maxCount),
       }));
     } catch (error) {
-      showToast?.(error instanceof Error ? error.message : '处理素材失败', 'error');
+      showToast?.(error instanceof Error ? error.message : t('plugins.processMediaFailed'), 'error');
     } finally {
       setCompressingSlot(null);
     }
-  }, [media, showToast]);
+  }, [media, showToast, t]);
 
   /** 移除单个素材并回收它的本地预览地址 */
   const handleRemoveMedia = useCallback((slot: string, index: number) => {
@@ -330,7 +339,7 @@ function PluginForm({
   const handleSubmit = useCallback(() => {
     if (!model) return;
     if (!credential.apiKey) {
-      showToast?.(`请先在设置 → 插件里填写「${plugin.credential.label}」`, 'error');
+      showToast?.(t('plugins.missingCredentialToast', { label: plugin.credential.label }), 'error');
       onConfigureCredential?.();
       return;
     }
@@ -397,10 +406,12 @@ function PluginForm({
     setMedia({});
 
     showToast?.(
-      items.length > 0 ? `任务已创建，正在上传 ${items.length} 个素材...` : '任务已提交，正在生成中...',
+      items.length > 0
+        ? t('plugins.taskCreatedUploading', { count: items.length })
+        : t('plugins.taskSubmittedGenerating'),
       'success',
     );
-  }, [check, cost, credential, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast]);
+  }, [check, cost, credential, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
 
   const body = bodyEntries(schema);
 
@@ -436,7 +447,7 @@ function PluginForm({
           >
             <PackageOpen className="size-3.5 shrink-0" />
             <span>
-              还没有配置「{plugin.credential.label}」。点此前往设置 → 插件填写后即可提交任务。
+              {t('plugins.missingCredentialBanner', { label: plugin.credential.label })}
             </span>
           </button>
         )}
@@ -499,7 +510,7 @@ function PluginForm({
           {/* 插件没申报价格时整行不出现，留一个「预估计费：」空标签更像故障 */}
           {model && cost !== null ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>预估计费：</span>
+              <span>{t('plugins.estimatedCost')}</span>
               <PluginTotalPrice plugin={plugin} modelId={model} cost={cost} parallelCount={parallelCount} />
             </div>
           ) : (
@@ -518,19 +529,19 @@ function PluginForm({
             {compressingSlot ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
-                正在处理素材...
+                {t('plugins.processingMedia')}
               </>
             ) : (
               <>
                 <Sparkles className="mr-2 size-4" />
-                开始生成{parallelCount > 1 ? ` x${parallelCount}` : (cost !== null && cost > 0 ? ` (¥${cost.toFixed(2)})` : '')}
+                {t('plugins.startGenerate')}{parallelCount > 1 ? ` x${parallelCount}` : (cost !== null && cost > 0 ? ` (¥${cost.toFixed(2)})` : '')}
               </>
             )}
           </Button>
         </div>
 
         <p className="text-[11px] text-muted-foreground/80">
-          当前组合：{buildParamSummary(plugin, facets, fields).map(chip => chip.value).join(' · ')}
+          {t('plugins.currentCombo')}{buildParamSummary(plugin, facets, fields).map(chip => chip.value).join(' · ')}
           {model && <span className="ml-1 font-mono opacity-70">({model})</span>}
         </p>
       </div>
@@ -576,7 +587,9 @@ function TextFieldControl({
   stretch: boolean;
   onChange: (value: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const maxLength = field.maxLength || 0;
+  const separator = locale === 'zh-CN' ? '，' : ', ';
 
   return (
     <div className={cn('space-y-2', stretch && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:space-y-0 xl:gap-2')}>
@@ -599,7 +612,7 @@ function TextFieldControl({
               className="flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground"
             >
               <RotateCcw className="size-3" />
-              清空
+              {t('plugins.clearField')}
             </button>
           )}
         </div>
@@ -624,12 +637,12 @@ function TextFieldControl({
               key={index}
               type="button"
               onClick={() => {
-                const next = value ? `${value}，${preset}` : preset;
+                const next = value ? `${value}${separator}${preset}` : preset;
                 onChange(maxLength > 0 ? next.slice(0, maxLength) : next);
               }}
               className="inline-flex items-center rounded-xl border border-border/40 bg-muted/50 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              + {preset.split('，')[0]}
+              + {preset.split(/[，,]/)[0]}
             </button>
           ))}
         </div>

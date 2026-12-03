@@ -1,5 +1,7 @@
 'use client';
 
+import { t } from '@/lib/i18n';
+
 export type TextProviderProtocol =
   | 'openai-responses'
   | 'openai-chat-completions'
@@ -67,13 +69,13 @@ export function getTextProviderLabel(protocol: TextProviderProtocol): string {
 export function getTextProviderDescription(protocol: TextProviderProtocol): string {
   switch (protocol) {
     case 'openai-chat-completions':
-      return 'OpenAI 兼容 Chat Completions；不支持原生联网搜索';
+      return t('provider.textDescChat');
     case 'anthropic-messages':
-      return 'Claude Messages；支持原生联网搜索';
+      return t('provider.textDescAnthropic');
     case 'google-gemini':
-      return 'Google Gemini v1beta；支持原生 Google Search';
+      return t('provider.textDescGemini');
     case 'openai-responses':
     default:
-      return 'OpenAI Responses；支持原生联网搜索';
+      return t('provider.textDescResponses');
   }
 }

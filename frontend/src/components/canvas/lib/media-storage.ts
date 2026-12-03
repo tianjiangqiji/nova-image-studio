@@ -12,6 +12,7 @@ import localforage from "localforage";
 import { nanoid } from "nanoid";
 
 import { getMediaConfig, type MediaKind } from "@/lib/plugin-media-config";
+import { t } from "@/lib/i18n";
 
 export type StoredCanvasMedia = {
   url: string;
@@ -75,7 +76,7 @@ export async function setMediaBlob(storageKey: string, blob: Blob): Promise<stri
 /** storageKey → File（上传给插件任务时用）。 */
 export async function mediaToFile(storageKey: string, name: string, mimeType?: string): Promise<File> {
   const blob = await store.getItem<Blob>(storageKey);
-  if (!blob) throw new Error(`素材「${name}」已丢失，请重新上传`);
+  if (!blob) throw new Error(t("canvas.mediaLost", { name }));
   return new File([blob], name, { type: mimeType || blob.type || "application/octet-stream" });
 }
 

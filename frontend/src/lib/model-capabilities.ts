@@ -9,6 +9,7 @@ import {
 import { getImageModelById, loadRegistry } from '@/lib/nova-models';
 import type { AspectRatio, OutputSize, RefImageData, StoredJob, GptImageMarkup } from '@/lib/job-store';
 import type { LayoutSpec } from '@/lib/layout-spec';
+import { t } from '@/lib/i18n';
 
 export type ParallelCount = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export const PARALLEL_COUNT_VALUES: ParallelCount[] = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -65,8 +66,19 @@ function isGptImage25Or26(model: string): boolean {
 }
 
 export function getGptImageQualityOptions(model?: string): { value: GptImageQuality; label: string }[] {
-  return model && isGptImage25Or26(model)
-    ? GPT_IMAGE_EXTENDED_QUALITY_OPTIONS : GPT_IMAGE_QUALITY_OPTIONS;
+  const base: { value: GptImageQuality; label: string }[] = [
+    { value: 'auto', label: t('modelCapabilities.auto') },
+    { value: 'high', label: t('modelCapabilities.qualityHigh') },
+    { value: 'medium', label: t('modelCapabilities.qualityMedium') },
+    { value: 'low', label: t('modelCapabilities.qualityLow') },
+  ];
+  if (!model || !isGptImage25Or26(model)) return base;
+  return [
+    { value: 'auto', label: t('modelCapabilities.auto') },
+    { value: 'max', label: t('modelCapabilities.qualityMax') },
+    { value: 'xhigh', label: t('modelCapabilities.qualityXHigh') },
+    ...base.filter(option => option.value !== 'auto'),
+  ];
 }
 
 export function supportsGptImageMarkup(model: string): boolean {
@@ -79,11 +91,50 @@ export const GPT_IMAGE_STYLE_OPTIONS: { value: GptImageStyle; label: string }[] 
   { value: 'natural', label: '自然' },
 ];
 
+export function getGptImageStyleOptions(): { value: GptImageStyle; label: string }[] {
+  return [
+    { value: 'auto', label: t('modelCapabilities.auto') },
+    { value: 'vivid', label: t('modelCapabilities.styleVivid') },
+    { value: 'natural', label: t('modelCapabilities.styleNatural') },
+  ];
+}
+
 export const GPT_IMAGE_BACKGROUND_OPTIONS: { value: GptImageBackground; label: string }[] = [
   { value: 'auto', label: '自动' },
   { value: 'transparent', label: '透明' },
   { value: 'opaque', label: '不透明' },
 ];
+
+export function getGptImageBackgroundOptions(): { value: GptImageBackground; label: string }[] {
+  return [
+    { value: 'auto', label: t('modelCapabilities.auto') },
+    { value: 'transparent', label: t('modelCapabilities.bgTransparent') },
+    { value: 'opaque', label: t('modelCapabilities.bgOpaque') },
+  ];
+}
+
+const ASPECT_RATIO_LABEL_KEYS: Record<Exclude<AspectRatio, 'auto'>, string> = {
+  '1:1': 'modelCapabilities.ratioSquare',
+  '1:4': 'modelCapabilities.ratioPortrait',
+  '1:8': 'modelCapabilities.ratioPortrait',
+  '2:3': 'modelCapabilities.ratioPortrait',
+  '3:2': 'modelCapabilities.ratioLandscape',
+  '3:4': 'modelCapabilities.ratioPortrait',
+  '4:1': 'modelCapabilities.ratioLandscape',
+  '4:3': 'modelCapabilities.ratioLandscape',
+  '4:5': 'modelCapabilities.ratioPortrait',
+  '5:4': 'modelCapabilities.ratioLandscape',
+  '8:1': 'modelCapabilities.ratioLandscape',
+  '9:16': 'modelCapabilities.ratioVerticalScreen',
+  '16:9': 'modelCapabilities.ratioWidescreen',
+  '21:9': 'modelCapabilities.ratioUltrawide',
+};
+
+function localizeAspectLabel(value: AspectRatio, fallback: string): string {
+  if (value === 'auto') return t('modelCapabilities.auto');
+  const key = ASPECT_RATIO_LABEL_KEYS[value];
+  return key ? t(key) : fallback;
+}
 
 const BANANA_ASPECT_RATIOS: { value: AspectRatio; label: string; resolution: string }[] = [
   { value: '1:1', label: '正方形', resolution: '1024x1024' },
@@ -447,11 +498,11 @@ export function getValidOutputSizes(model: ModelId): OutputSize[] {
 }
 
 export function getOutputSizeLabel(size: OutputSize): string {
-  if (size === 'auto') return '自动';
+  if (size === 'auto') return t('modelCapabilities.auto');
   return size === '512' ? '0.5K' : size;
 }
 
-export function getAspectRatioOptions(model: ModelId, outputSize: OutputSize): AspectRatioOption[] {
+function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): AspectRatioOption[] {
   const presetId = getBuiltinPresetId(model);
   if (isSeedreamPreset(presetId)) {
     const requestedSize = normalizeSeedreamOutputSize(outputSize);
@@ -465,9 +516,9 @@ export function getAspectRatioOptions(model: ModelId, outputSize: OutputSize): A
 
   if (outputSize === 'auto') {
     if (!supportsAutoLayout(model)) {
-      return getAspectRatioOptions(model, '1K');
+      return getRawAspectRatioOptions(model, '1K');
     }
-    return [{ value: 'auto', label: '自动', resolution: '自动' }];
+    return [{ value: 'auto', label: t('modelCapabilities.auto'), resolution: t('modelCapabilities.auto') }];
   }
 
   if (presetId === 'gemini-2.5-flash-image') {
@@ -487,9 +538,6 @@ export function getAspectRatioOptions(model: ModelId, outputSize: OutputSize): A
       resolution: getGptImageResolution(outputSize, ar.value) || '',
     })).filter(option => isGptImage2ProResolutionSupported(option.resolution));
   }
-  if (String(presetId).startsWith('gpt-image-2')) {
-    return BANANA_ASPECT_RATIOS.map(ar => ({ ...ar, resolution: '' }));
-  }
   if (isGrokImagePreset(presetId)) {
     return GROK_IMAGE_ASPECT_RATIOS.map(ar => ({
       value: ar.value,
@@ -506,6 +554,13 @@ export function getAspectRatioOptions(model: ModelId, outputSize: OutputSize): A
   }
 
   return BANANA_ASPECT_RATIOS;
+}
+
+export function getAspectRatioOptions(model: ModelId, outputSize: OutputSize): AspectRatioOption[] {
+  return getRawAspectRatioOptions(model, outputSize).map(ar => ({
+    ...ar,
+    label: localizeAspectLabel(ar.value, ar.label),
+  }));
 }
 
 export function detectClosestAspectRatio(width: number, height: number, options: AspectRatioOption[]): AspectRatio {

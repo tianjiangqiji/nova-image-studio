@@ -9,12 +9,235 @@ const { buildContext, assertUrlAllowed, isLocallyScopedHost } = require('../plug
 const { verifyPlugin } = require('../plugin-runtime/verify');
 const registry = require('../plugin-runtime/registry');
 
-const H3 = 'ccode-h3';
+const H3 = 'sample-h3';
+
+const SAMPLE_DECLARATIVE_MANIFEST = {
+  apiVersion: 1,
+  id: H3,
+  name: 'MiniMax H3（声明式示例）',
+  version: '1.0.0',
+  kind: 'video',
+  description: '声明式模板测试夹具',
+  credential: {
+    source: 'client',
+    label: 'API Key',
+    defaultBaseUrl: 'https://pro.ccode.vip',
+  },
+  permissions: {
+    hosts: ['pro.ccode.vip'],
+  },
+  media: {
+    images: { maxCount: 9 },
+    videos: { maxCount: 3 },
+    audios: { maxCount: 3 },
+  },
+  models: [
+    { id: 'minimax-h3-original-768p', name: 'H3 原版 768P', shortName: 'H3 768P', price: { unit: 'per-second', amount: 0.15, currency: 'CNY' } },
+    { id: 'minimax-h3-original-1080p', name: 'H3 原版 1080P', shortName: 'H3 1080P', price: { unit: 'per-second', amount: 0.2, currency: 'CNY' } },
+    { id: 'minimax-h3-original-cf-2k', name: 'H3 原版 2K', shortName: 'H3 2K', price: { unit: 'per-second', amount: 0.23, currency: 'CNY' } },
+    { id: 'minimax-h3-original-cf-4k', name: 'H3 原版 4K', shortName: 'H3 4K', price: { unit: 'per-second', amount: 0.29, currency: 'CNY' } },
+    { id: 'minimax-h3-comic-768p', name: 'H3 漫画 768P', shortName: 'H3 漫画 768P', price: { unit: 'per-second', amount: 0.19, currency: 'CNY' } },
+    { id: 'minimax-h3-comic-cf-2k', name: 'H3 漫画 2K', shortName: 'H3 漫画 2K', price: { unit: 'per-second', amount: 0.27, currency: 'CNY' } },
+    { id: 'minimax-h3-comic-cf-4k', name: 'H3 漫画 4K', shortName: 'H3 漫画 4K', price: { unit: 'per-second', amount: 0.33, currency: 'CNY' } },
+    { id: 'minimax-h3-quantized-768p', name: 'H3 量化 768P', shortName: 'H3 量化 768P', price: { unit: 'per-second', amount: 0.08, currency: 'CNY' } },
+  ],
+};
+
+const SAMPLE_DECLARATIVE_UI_SCHEMA = {
+  apiVersion: 1,
+  priceQuantityField: 'seconds',
+  layout: {
+    toolbar: ['$model', 'mode', '$resolution', 'aspectRatio', 'seconds'],
+    body: ['firstFrame', 'lastFrame', 'multiImage', 'multiVideo', 'multiAudio', 'prompt'],
+  },
+  modelSelector: {
+    label: '模型与档位',
+    familyLabel: 'MiniMax H3',
+    facets: [
+      { key: 'tier', label: '档位', control: 'list' },
+      { key: 'resolution', label: '分辨率', control: 'list', hideWhenSingle: true },
+    ],
+    facetOptions: {
+      tier: [
+        { value: 'standard', label: 'Standard', fullLabel: '原版' },
+        { value: 'comic', label: 'Comic', fullLabel: '漫画版' },
+        { value: 'lite', label: 'Lite', fullLabel: '量化版' },
+      ],
+      resolution: [
+        { value: '768P', label: '768P' },
+        { value: '1080P', label: '1080P' },
+        { value: '2K', label: '2K' },
+        { value: '4K', label: '4K' },
+      ],
+    },
+    variants: [
+      { model: 'minimax-h3-original-768p', tier: 'standard', resolution: '768P' },
+      { model: 'minimax-h3-original-1080p', tier: 'standard', resolution: '1080P' },
+      { model: 'minimax-h3-original-cf-2k', tier: 'standard', resolution: '2K' },
+      { model: 'minimax-h3-original-cf-4k', tier: 'standard', resolution: '4K' },
+      { model: 'minimax-h3-comic-768p', tier: 'comic', resolution: '768P' },
+      { model: 'minimax-h3-comic-cf-2k', tier: 'comic', resolution: '2K' },
+      { model: 'minimax-h3-comic-cf-4k', tier: 'comic', resolution: '4K' },
+      { model: 'minimax-h3-quantized-768p', tier: 'lite', resolution: '768P' },
+    ],
+  },
+  fields: [
+    {
+      key: 'mode',
+      type: 'select',
+      label: '生成模式',
+      default: 'multi-reference',
+      options: [
+        { value: 'multi-reference', label: '全能参考' },
+        { value: 'first-last-frame', label: '首尾帧', availableWhen: { tier: ['standard', 'comic'] } },
+      ],
+    },
+    {
+      key: 'aspectRatio',
+      type: 'select-grid',
+      label: '画面比例',
+      default: '9:16',
+      options: ['16:9', '9:16', '1:1', '2:3', '3:2', '3:4', '4:3', '21:9'].map(v => ({ value: v, label: v })),
+    },
+    {
+      key: 'seconds',
+      type: 'select-grid',
+      label: '视频时长',
+      default: 4,
+      options: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(v => ({ value: v, label: String(v) })),
+    },
+    {
+      key: 'firstFrame',
+      type: 'media',
+      kind: 'images',
+      style: 'frame',
+      label: '首帧',
+      required: true,
+      showIf: { mode: ['first-last-frame'] },
+      maxCount: { byFacet: 'tier', values: { standard: 1, comic: 1 }, default: 0 },
+    },
+    {
+      key: 'lastFrame',
+      type: 'media',
+      kind: 'images',
+      style: 'frame',
+      label: '尾帧',
+      showIf: { mode: ['first-last-frame'] },
+      maxCount: { byFacet: 'tier', values: { standard: 1, comic: 1 }, default: 0 },
+    },
+    {
+      key: 'multiImage',
+      type: 'media',
+      kind: 'images',
+      style: 'thumbnail',
+      label: '参考图片',
+      requiredIf: { resolution: ['2K', '4K'] },
+      showIf: { mode: ['multi-reference'] },
+      maxCount: { byFacet: 'tier', values: { standard: 9, comic: 9, lite: 4 }, default: 0 },
+    },
+    {
+      key: 'multiVideo',
+      type: 'media',
+      kind: 'videos',
+      style: 'chip',
+      label: '参考视频',
+      showIf: { mode: ['multi-reference'] },
+      maxCount: { byFacet: 'tier', values: { standard: 3, comic: 3 }, default: 0 },
+    },
+    {
+      key: 'multiAudio',
+      type: 'media',
+      kind: 'audios',
+      style: 'chip',
+      label: '参考音频',
+      showIf: { mode: ['multi-reference'] },
+      maxCount: { byFacet: 'tier', values: { standard: 3, comic: 3 }, default: 0 },
+    },
+    {
+      key: 'prompt',
+      type: 'textarea',
+      label: '提示词描述',
+      required: true,
+      maxLength: 5000,
+    },
+  ],
+};
+
+const SAMPLE_DECLARATIVE_PROVIDER = {
+  apiVersion: 1,
+  submit: {
+    method: 'POST',
+    url: '{{baseUrl}}/v1/videos',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer {{apiKey}}' },
+    body: {
+      model: '{{model}}',
+      prompt: '{{fields.prompt}}',
+      seconds: '{{string fields.seconds}}',
+      aspect_ratio: '{{fields.aspectRatio}}',
+      size: { $switch: '{{facet.resolution}}', $cases: { '2K': '2K', '4K': '4K' } },
+      workflow_id: { $switch: '{{fields.mode}}', $cases: { 'first-last-frame': 'fl2v' } },
+      images: {
+        $switch: '{{fields.mode}}',
+        $cases: {
+          'first-last-frame': '{{concat media.firstFrame media.lastFrame}}',
+          'multi-reference': '{{media.multiImage}}',
+        },
+      },
+      reference_videos: '{{media.multiVideo}}',
+      reference_audios: '{{media.multiAudio}}',
+    },
+    extract: { taskId: ['id', 'task_id', 'data.id'] },
+    error: { from: ['error.message', 'error', 'message'] },
+  },
+  poll: {
+    method: 'GET',
+    url: '{{baseUrl}}/v1/videos/{{upstreamTaskId}}',
+    headers: { Authorization: 'Bearer {{apiKey}}' },
+    status: {
+      from: ['status', 'state'],
+      completed: ['completed', 'success', 'succeeded', 'done'],
+      failed: ['failed', 'fail', 'error'],
+      queued: ['queued', 'pending'],
+      processing: ['processing', 'running'],
+    },
+    progress: { from: ['progress'], scale: '0-100' },
+    result: {
+      assets: [
+        {
+          kind: 'video',
+          mime: 'video/mp4',
+          url: ['video_url', 'url'],
+          durationSec: ['duration', 'seconds'],
+          fallbackUrl: '{{baseUrl}}/v1/videos/{{upstreamTaskId}}/content',
+        },
+      ],
+    },
+    error: { from: ['error.message', 'error', 'message'] },
+  },
+};
+
+let _cachedSamplePlugin = null;
 
 function h3Plugin() {
-  const plugin = registry.getPlugin(H3);
-  assert.ok(plugin, `插件 ${H3} 应能加载成功。加载失败原因: ${JSON.stringify(registry.listFailures())}`);
-  return plugin;
+  if (!_cachedSamplePlugin) {
+    const check = validatePluginPackage({
+      manifest: SAMPLE_DECLARATIVE_MANIFEST,
+      uiSchema: SAMPLE_DECLARATIVE_UI_SCHEMA,
+      provider: SAMPLE_DECLARATIVE_PROVIDER,
+      dirName: H3,
+    });
+    assert.equal(check.ok, true, check.message);
+    _cachedSamplePlugin = {
+      id: SAMPLE_DECLARATIVE_MANIFEST.id,
+      manifest: SAMPLE_DECLARATIVE_MANIFEST,
+      capabilities: check.capabilities,
+      capabilitySet: new Set(check.capabilities),
+      uiSchema: check.uiSchema,
+      provider: SAMPLE_DECLARATIVE_PROVIDER,
+      allowedHosts: new Set(SAMPLE_DECLARATIVE_MANIFEST.permissions.hosts.map(h => h.toLowerCase())),
+    };
+  }
+  return _cachedSamplePlugin;
 }
 
 // ===== 模板求值 =====
@@ -115,7 +338,7 @@ test('产物归一化：URL 改写与 fallback', () => {
 });
 
 test('没有 rewriteHosts 时产物地址原样保留', () => {
-  // ccode-h3 刻意不做域名改写：产物用上游返回的原生地址
+  // 未配置域名改写时产物应沿用上游返回的原生地址
   const plugin = h3Plugin();
   assert.equal(plugin.provider.poll.result.rewriteHosts, undefined);
   const normalized = normalizeResult(
@@ -167,9 +390,9 @@ test('variants 引用未申报的模型会被拦下', () => {
   assert.match(result.message, /未在 manifest\.models 中申报/);
 });
 
-// ===== 注册表 + H3 插件包 =====
+// ===== 注册表 + 声明式插件校验 =====
 
-test('ccode-h3 插件通过全部校验并被加载', () => {
+test('声明式视频插件通过全部校验并能识别允许主机', () => {
   const plugin = h3Plugin();
   assert.equal(plugin.manifest.models.length, 8);
   assert.equal(plugin.uiSchema.modelSelector.variants.length, 8);
@@ -454,3 +677,244 @@ test('所有已安装插件的 fixtures 全部通过', () => {
 test('没有加载失败的插件目录', () => {
   assert.deepEqual(registry.listFailures(), []);
 });
+
+// ===== 多能力插件 / 赞助商供应商包 =====
+
+test('纯文本/图像赞助商插件无需 ui.schema.json 与 provider.json 即可通过校验', () => {
+  const result = validatePluginPackage({
+    dirName: 'sponsor-demo',
+    manifest: {
+      apiVersion: 1,
+      id: 'sponsor-demo',
+      name: 'Demo Sponsor API',
+      version: '1.0.0',
+      kind: 'provider',
+      capabilities: ['text', 'image'],
+      description: '示例赞助商平台',
+      credential: {
+        source: 'client',
+        label: 'API Key',
+        defaultBaseUrl: 'https://api.sponsor-demo.test',
+      },
+      permissions: {
+        hosts: ['api.sponsor-demo.test'],
+      },
+      sponsor: {
+        badge: '赞助商',
+        summary: '覆盖主流大模型',
+        highlights: ['支持支付宝 / Visa'],
+        perks: { title: '优惠码', code: 'NOVA10', url: 'https://sponsor-demo.test/promo' },
+        links: [{ label: '官网', url: 'https://sponsor-demo.test' }],
+      },
+      provider: {
+        defaultKind: 'openai-compatible',
+        listProtocol: 'openai',
+        presetModels: [
+          { modelId: 'gpt-6.2', name: 'GPT 6.2', uses: ['text'], textProtocol: 'openai-responses' },
+        ],
+        modelRules: [
+          { match: '^claude-', uses: ['text'], textProtocol: 'anthropic-messages' },
+        ],
+      },
+    },
+  });
+  assert.equal(result.ok, true, result.message);
+  assert.deepEqual(result.capabilities, ['text', 'image']);
+  assert.equal(result.uiSchema, null);
+});
+
+test('文本/图像插件缺少 defaultBaseUrl、主机未申报或 modelRules 正则无效时被拦截', () => {
+  const missingUrl = validatePluginPackage({
+    dirName: 'bad-sponsor',
+    manifest: {
+      apiVersion: 1,
+      id: 'bad-sponsor',
+      name: 'Bad Sponsor',
+      version: '1.0.0',
+      capabilities: ['text'],
+      credential: { source: 'client', label: 'API Key' },
+      permissions: { hosts: ['api.bad.test'] },
+    },
+  });
+  assert.equal(missingUrl.ok, false);
+  assert.match(missingUrl.message, /defaultBaseUrl/);
+
+  const badRule = validatePluginPackage({
+    dirName: 'bad-regex',
+    manifest: {
+      apiVersion: 1,
+      id: 'bad-regex',
+      name: 'Bad Regex',
+      version: '1.0.0',
+      capabilities: ['image'],
+      credential: { source: 'client', label: 'Key', defaultBaseUrl: 'https://other.bad.test' },
+      permissions: { hosts: ['api.bad.test'] },
+      provider: {
+        modelRules: [{ match: '[unclosed', uses: ['image'] }],
+      },
+    },
+  });
+  assert.equal(badRule.ok, false);
+  assert.match(badRule.message, /permissions\.hosts/);
+  assert.match(badRule.message, /正则表达式/);
+});
+
+test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 25 个视频模型', () => {
+  const plugin = registry.getPlugin('ccode');
+  assert.ok(plugin, `ccode 应加载成功: ${JSON.stringify(registry.listFailures())}`);
+  assert.deepEqual(plugin.capabilities, ['text', 'image', 'video']);
+  assert.equal(plugin.manifest.models.length, 25);
+
+  const desc = registry.describeForClient(plugin);
+  assert.equal(desc.name, 'Ccode API');
+  assert.equal(desc.credential.defaultBaseUrl, 'https://api.ccode.vip');
+  assert.equal(desc.credential.baseUrlEditable, false);
+  assert.deepEqual(desc.capabilities, ['text', 'image', 'video']);
+  assert.ok(desc.sponsor?.badge);
+  assert.ok(desc.provider?.presetModels?.length > 0);
+  assert.equal(registry.isHostAllowedForCapability('https://api.ccode.vip/v1/chat/completions', 'text'), true);
+  assert.equal(registry.isHostAllowedForCapability('https://api.unknown.test/v1/chat/completions', 'text'), false);
+});
+
+test('内置供应商默认禁止修改 Base URL，仅在 manifest 显式开启时允许', () => {
+  assert.equal(
+    registry.resolveCredentialBaseUrlEditable({
+      credential: { source: 'client', label: 'Key', defaultBaseUrl: 'https://api.sponsor.test' },
+    }),
+    false,
+  );
+  assert.equal(
+    registry.resolveCredentialBaseUrlEditable({
+      credential: {
+        source: 'client',
+        label: 'Key',
+        defaultBaseUrl: 'https://api.sponsor.test',
+        baseUrlEditable: true,
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    registry.resolveCredentialBaseUrlEditable({
+      credential: { source: 'client', label: 'Key' },
+    }),
+    true,
+  );
+  assert.equal(
+    registry.resolveCredentialBaseUrlEditable({
+      credential: { source: 'client', label: 'Key', baseUrlEditable: false },
+    }),
+    false,
+  );
+
+  const invalidEditable = validatePluginPackage({
+    dirName: 'bad-url-editable',
+    manifest: {
+      apiVersion: 1,
+      id: 'bad-url-editable',
+      name: 'Bad Url Editable',
+      version: '1.0.0',
+      capabilities: ['text'],
+      credential: {
+        source: 'client',
+        label: 'Key',
+        defaultBaseUrl: 'https://api.sponsor.test',
+        baseUrlEditable: 'yes',
+      },
+      permissions: { hosts: ['api.sponsor.test'] },
+    },
+  });
+  assert.equal(invalidEditable.ok, false);
+  assert.match(invalidEditable.message, /baseUrlEditable/);
+});
+
+test('内置 orcarouter 单文件供应商插件加载并路由 text/image 能力', () => {
+  const plugin = registry.getPlugin('orcarouter');
+  assert.ok(plugin, `orcarouter 应加载成功: ${JSON.stringify(registry.listFailures())}`);
+  assert.deepEqual(plugin.capabilities, ['text', 'image']);
+
+  const desc = registry.describeForClient(plugin);
+  assert.equal(desc.name, 'OrcaRouter');
+  assert.equal(desc.credential.defaultBaseUrl, 'https://api.orcarouter.ai/v1');
+  assert.equal(desc.credential.baseUrlEditable, false);
+  assert.match(desc.credential.helpUrl, /ref_e5d3f1237deee083dd71/);
+  assert.deepEqual(desc.capabilities, ['text', 'image']);
+  assert.ok(desc.sponsor?.badge);
+  assert.ok(desc.provider?.presetModels?.length > 0);
+  assert.ok(desc.provider?.modelRules?.length > 0);
+  assert.equal(registry.isHostAllowedForCapability('https://api.orcarouter.ai/v1/chat/completions', 'text'), true);
+  assert.equal(registry.isHostAllowedForCapability('https://api.orcarouter.ai/v1/models', 'image'), true);
+  assert.equal(registry.isHostAllowedForCapability('https://api.orcarouter.ai/v1/videos', 'video'), false);
+});
+
+// ===== 插件多语言包（locales/*.json） =====
+
+test('内置 ccode 与 orcarouter 插件加载 locales/en.json 并下发给前端', () => {
+  const ccode = registry.getPlugin('ccode');
+  assert.ok(ccode.locales?.en, 'ccode 应加载 locales/en.json');
+  assert.equal(ccode.locales.en.sponsor?.badge, 'Nova Official');
+  assert.ok(ccode.locales.en.models?.['seedance-2.5-pro-480p']);
+  const ccodeDesc = registry.describeForClient(ccode);
+  assert.equal(ccodeDesc.locales?.en?.credential?.label, 'Video API Key');
+  assert.equal(ccodeDesc.locales?.en?.uiSchema?.fields?.seconds?.suffix, 's');
+
+  const orca = registry.getPlugin('orcarouter');
+  assert.ok(orca.locales?.en, 'orcarouter 应加载 locales/en.json');
+  assert.equal(orca.locales.en.sponsor?.badge, 'Sponsor');
+  assert.equal(
+    orca.locales.en.provider?.presetModels?.['orcarouter/free']?.name,
+    'OrcaRouter Free (Free Route)',
+  );
+  const orcaDesc = registry.describeForClient(orca);
+  assert.ok(orcaDesc.locales?.en?.provider?.presetModels);
+});
+
+test('validatePluginPackage 校验 locales 语言标签与内部结构', () => {
+  const plugin = h3Plugin();
+  const valid = validatePluginPackage({
+    manifest: plugin.manifest,
+    uiSchema: plugin.uiSchema,
+    provider: plugin.provider,
+    dirName: H3,
+    locales: {
+      en: {
+        name: 'MiniMax H3',
+        description: 'English translation',
+        credential: { label: 'API Key' },
+        sponsor: { badge: 'Official', highlights: ['Fast'] },
+        provider: { presetModels: { 'demo-1': { name: 'Demo 1' } } },
+        models: { 'minimax-h3-original-768p': { name: 'H3 768P' } },
+        uiSchema: { fields: { prompt: { label: 'Prompt' } } },
+      },
+    },
+  });
+  assert.equal(valid.ok, true, valid.message);
+
+  const invalid = validatePluginPackage({
+    manifest: plugin.manifest,
+    uiSchema: plugin.uiSchema,
+    provider: plugin.provider,
+    dirName: H3,
+    locales: {
+      bad_tag: { name: 'Invalid Tag' },
+      en: {
+        name: '   ',
+        credential: [],
+        sponsor: { highlights: 'not-array' },
+        provider: { presetModels: [] },
+        models: [],
+        uiSchema: 'bad',
+      },
+    },
+  });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.message, /locales\/bad_tag\.json/);
+  assert.match(invalid.message, /locales\/en\.json\.name/);
+  assert.match(invalid.message, /locales\/en\.json\.credential/);
+  assert.match(invalid.message, /locales\/en\.json\.sponsor\.highlights/);
+  assert.match(invalid.message, /locales\/en\.json\.provider\.presetModels/);
+  assert.match(invalid.message, /locales\/en\.json\.models/);
+  assert.match(invalid.message, /locales\/en\.json\.uiSchema/);
+});
+
+

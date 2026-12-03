@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
 
 export function ConfirmDialog({
   title,
   message,
-  confirmText = '确认',
-  cancelText = '取消',
+  confirmText,
+  cancelText,
   onConfirm,
   onCancel,
   variant = 'destructive',
@@ -23,6 +24,9 @@ export function ConfirmDialog({
   variant?: 'destructive' | 'default';
   hideCancel?: boolean;
 }) {
+  const { t } = useI18n();
+  const resolvedConfirmText = confirmText ?? t('confirmDialog.defaultConfirm');
+  const resolvedCancelText = cancelText ?? t('confirmDialog.defaultCancel');
   const [isClosing, setIsClosing] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
@@ -65,11 +69,11 @@ export function ConfirmDialog({
         <div className="flex justify-end gap-2 pt-2">
           {!hideCancel && (
             <Button variant="outline" size="sm" onClick={handleClose}>
-              {cancelText}
+              {resolvedCancelText}
             </Button>
           )}
           <Button variant={variant} size="sm" onClick={handleConfirm}>
-            {confirmText}
+            {resolvedConfirmText}
           </Button>
         </div>
       </div>

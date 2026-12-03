@@ -5,6 +5,7 @@ import { Copy, Download, ImagePlus, Maximize2, Pencil, Wand2, X } from "lucide-r
 
 import { Button } from "@/components/ui/button";
 import { ImageAnnotationEditor } from "@/components/canvas/components/image-annotation-editor";
+import { useI18n } from "@/lib/i18n";
 import { applyAnnotatedImageAsReference, runImageAction, type ImageActionPayload } from "@/lib/image-actions";
 import {
   getSvgViewBox,
@@ -25,6 +26,7 @@ interface FullscreenImageViewerProps {
  * 全屏图片查看器（rAF 批量变换 + 复制/素材库/图生图参考）。
  */
 export function FullscreenImageViewer({ src, title, onClose, actionPayload }: FullscreenImageViewerProps) {
+  const { t } = useI18n();
   const imageRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const svgBaseViewBoxRef = useRef<SvgViewBox | null>(null);
@@ -143,9 +145,9 @@ export function FullscreenImageViewer({ src, title, onClose, actionPayload }: Fu
     void applyAnnotatedImageAsReference(annotatedDataUrl, prompt).then(() => {
       onClose();
     }).catch((err) => {
-      console.error('标注图片发送失败:', err);
+      console.error(t("results.annotatedSendFailed"), err);
     });
-  }, [onClose]);
+  }, [onClose, t]);
 
   if (showAnnotationEditor) {
     return (
@@ -167,50 +169,50 @@ export function FullscreenImageViewer({ src, title, onClose, actionPayload }: Fu
       {/* 顶部标题栏 */}
       <div className="absolute top-0 left-0 right-0 z-20 flex h-12 items-center justify-between border-b border-border bg-background/95 backdrop-blur-sm px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{title || "图片查看"}</span>
+          <span className="truncate text-sm font-medium text-foreground">{title || t("canvas.viewerTitle")}</span>
           {svgMarkup && (
             <span className="flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-700 dark:text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              <span className="text-xs font-medium">矢量 · 无损</span>
-              <span className="text-xs opacity-70">最高 {SVG_MAX_SCALE * 100}%</span>
+              <span className="text-xs font-medium">{t("results.vectorLossless")}</span>
+              <span className="text-xs opacity-70">{t("results.maxZoomPercent", { percent: SVG_MAX_SCALE * 100 })}</span>
             </span>
           )}
         </div>
-        <Button variant="ghost" size="icon" onClick={onClose} title="关闭">
+        <Button variant="ghost" size="icon" onClick={onClose} title={t("common.close")}>
           <X className="h-5 w-5" />
         </Button>
       </div>
 
       {/* 底部缩放控件 */}
       <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-background/90 px-2 py-1.5 shadow-lg ring-1 ring-border backdrop-blur-sm">
-        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="缩小">
+        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.zoomOut")}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M8 11h6" /></svg>
         </button>
         <span className="min-w-[44px] text-center text-xs tabular-nums text-muted-foreground">{Math.round(scaleState * 100)}%</span>
-        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="放大">
+        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.zoomIn")}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" /></svg>
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="重置视图">
+        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.resetView")}>
           <Maximize2 className="w-4 h-4" />
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <button onClick={() => setShowAnnotationEditor(true)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="画笔标注编辑">
+        <button onClick={() => setShowAnnotationEditor(true)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.brushAnnotateEdit")}>
           <Pencil className="w-4 h-4" />
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <button onClick={() => { if (actionPayload) void runImageAction('download', actionPayload); }} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="下载">
+        <button onClick={() => { if (actionPayload) void runImageAction('download', actionPayload); }} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.download")}>
           <Download className="w-4 h-4" />
         </button>
         {actionPayload && (
           <>
-            <button onClick={() => void runImageAction('copy', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="复制图片">
+            <button onClick={() => void runImageAction('copy', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.copyImage")}>
               <Copy className="w-4 h-4" />
             </button>
-            <button onClick={() => void runImageAction('add-to-assets', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="添加到素材库">
+            <button onClick={() => void runImageAction('add-to-assets', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.addToAssets")}>
               <ImagePlus className="w-4 h-4" />
             </button>
-            <button onClick={() => void runImageAction('use-as-reference', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="作为图生图参考">
+            <button onClick={() => void runImageAction('use-as-reference', actionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t("results.useAsReference")}>
               <Wand2 className="w-4 h-4" />
             </button>
           </>

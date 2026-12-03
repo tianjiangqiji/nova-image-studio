@@ -8,6 +8,7 @@ import {
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
+import { getLocale, t } from '@/lib/i18n';
 
 const OPTIMIZE_MODEL = 'gpt-5.4-mini';
 const OPTIMIZE_TIMEOUT_MS = 30_000;
@@ -143,6 +144,84 @@ const SYSTEM_PROMPTS: Record<PromptOptimizeMode, string> = {
 {"version":1,"aspectRatio":"16:9","objects":[{"id":"obj_1","label":"蓝色机器人","box":{"x":0.08,"y":0.12,"w":0.22,"h":0.55}},{"id":"obj_2","label":"橙色方块","box":{"x":0.4,"y":0.55,"w":0.15,"h":0.17}}]}`,
 };
 
+const SYSTEM_PROMPTS_EN: Record<PromptOptimizeMode, string> = {
+  'text-to-image': `You are an expert AI image prompt engineer.
+Refine the user's brief description into a clear, vivid text-to-image prompt.
+Rules:
+- Preserve the user's core intent and subject
+- Enrich visual details (appearance, materials, pose, expression)
+- Specify appropriate artistic style (photography, illustration, painterly, etc.)
+- Add lighting, color palette, mood, composition, and camera angle details
+- Write in concise, natural English matching the user's intent
+- Output only the refined prompt with no explanations, prefixes, or extra text.`,
+  'image-to-image': `You are an expert AI image-editing prompt engineer.
+Combine the reference image and the user's instructions into a precise image-to-image prompt.
+Rules:
+- Observe the reference image's subject, style, palette, and composition
+- Incorporate the user's requested edits accurately
+- Explicitly preserve elements the user wants to keep unchanged
+- Write in concise, natural English with no extraneous commentary
+- Output only the refined prompt with no explanations or prefixes.`,
+  gif: `You are an expert animated sprite-sheet prompt engineer.
+Optimize the prompt and reference context for generating a 3×4 (12-frame) animated grid.
+Rules:
+- Fit clean 1:1 square frames
+- Emphasize smooth frame-to-frame motion continuity across all 12 frames
+- Describe a rhythmic, bounded loopable action (e.g. blinking, nodding, turning) where frame 12 transitions cleanly back to frame 1
+- Write in concise, natural English with no extra commentary
+- Output only the refined prompt.`,
+  'native-gif': `You are an expert animated GIF prompt engineer.
+Refine the user's prompt into a direct animated GIF generation prompt.
+Rules:
+- Preserve intent, subject traits, and style
+- Describe complete, continuous motion with clear pacing, direction, and camera movement
+- Keep subject appearance, lighting, and setting consistent across motion
+- Respect user-requested aspect ratio, duration, loop count, and seamless looping
+- Target a playable GIF animation, not a grid/sprite sheet
+- Output only the refined prompt.`,
+  agent: `You are a prompt clarity editor.
+Refine the user's natural-language instructions to be clearer, sharper, and easier to follow.
+Rules:
+- Fix typos and awkward phrasing while preserving the original meaning and tone
+- Clarify ambiguous details without overriding user intent
+- Use the provided conversation context as background only; focus on refining the user's draft
+- Output only the refined text with no explanations or prefixes.`,
+  'canvas-prompt-gallery-import': `You adapt Prompt Gallery templates for an Infinite Canvas workflow.
+Adapt the template prompt for a canvas workflow where reference images provide pose/composition/style and user-uploaded character/OC nodes provide the character identity.
+Rules:
+- Remove/rewrite image-index references like "image 1", "image 2", "图1", "图2"
+- State that user-uploaded character/OC references supply character identity while template references only supply pose, action, composition, background, lighting, and style
+- Soften conflicting appearance/hair/outfit descriptions from template examples
+- Do not mix identities across multiple template references
+- Write in concise, natural English
+- Output only the adapted prompt.`,
+  'canvas-prompt-gallery-config': `You optimize generation config-node prompts on an Infinite Canvas.
+Rules:
+- Preserve EVERY @[node:...] mention token verbatim — never remove, rename, reorder, or invent tokens
+- Do not describe specific visual details of the user-uploaded character image; refer to the target character reference token directly
+- Clarify that template references guide pose/composition/style while the target character reference defines identity
+- Keep key scene structure, action, props, and constraints intact
+- Write in concise, natural English
+- Output only the refined prompt.`,
+  'layout-spec': `You are an expert visual layout designer.
+Convert the user's scene intent into a valid LayoutSpec JSON object.
+
+Coordinate system:
+- Normalized [0, 1] space with origin at top-left.
+- x / y are top-left corner, w / h are width/height in [0, 1].
+- Enforce x + w <= 1 and y + h <= 1.
+
+Output requirements:
+- Output ONLY a single JSON object (no explanations, headers, or markdown code fences).
+- Top-level fields: version (1), aspectRatio (e.g. "1:1", "16:9", "3:4"), objects (array).
+- Each object: id ("obj_1", ...), label (concise object name), box ({x, y, w, h}).
+- Keep 2–6 meaningful objects; background surfaces can be listed with large bounding boxes.
+- Do not output relations; they are derived automatically.
+
+Example:
+{"version":1,"aspectRatio":"16:9","objects":[{"id":"obj_1","label":"blue robot","box":{"x":0.08,"y":0.12,"w":0.22,"h":0.55}},{"id":"obj_2","label":"orange cube","box":{"x":0.4,"y":0.55,"w":0.15,"h":0.17}}]}`,
+};
+
 export function streamPromptOptimize(
   input: StreamPromptOptimizeInput,
   callbacks: StreamPromptOptimizeCallbacks,
@@ -187,7 +266,7 @@ async function runWithRetry(
       }
     }
   }
-  throw lastError || new Error('优化请求失败');
+  throw lastError || new Error(t('imageGen.optimizeFailedFallback'));
 }
 
 async function runAttempt(
@@ -201,12 +280,14 @@ async function runAttempt(
   const actualModel = configured?.modelId || input.model || OPTIMIZE_MODEL;
   const actualBaseUrl = configured?.baseUrl || baseUrl;
   const signal = controller.signal;
+  const isEn = getLocale() === 'en';
+  const promptSet = isEn ? SYSTEM_PROMPTS_EN : SYSTEM_PROMPTS;
 
-  let userText = `${SYSTEM_PROMPTS[input.mode]}\n\n---\n\n`;
+  let userText = `${promptSet[input.mode]}\n\n---\n\n`;
   if (input.context) {
     userText += `${input.context}\n\n---\n\n`;
   }
-  userText += `用户输入：\n${input.prompt}`;
+  userText += `${isEn ? 'User input:' : '用户输入：'}\n${input.prompt}`;
 
   const parts = [
     { type: 'text' as const, text: userText },
@@ -222,7 +303,7 @@ async function runAttempt(
 
   const timeoutId = window.setTimeout(() => {
     if (!signal.aborted) {
-      controller.abort(new DOMException('优化请求超时', 'TimeoutError'));
+      controller.abort(new DOMException(t('imageGen.optimizeTimeoutFallback'), 'TimeoutError'));
     }
   }, OPTIMIZE_TIMEOUT_MS);
 
@@ -245,7 +326,7 @@ async function runAttempt(
       throw await readHttpError(response);
     }
     if (!response.body) {
-      throw new Error('响应没有可读流');
+      throw new Error(t('imageGen.optimizeNoStreamFallback'));
     }
 
     let accumulated = '';
@@ -319,7 +400,7 @@ function normalizeError(error: unknown): Error {
       || lower.includes('network')
       || lower.includes('load failed')
     ) {
-      return new Error('网络连接失败，请检查网络后重试');
+      return new Error(t('imageGen.optimizeNetworkFallback'));
     }
     return error;
   }

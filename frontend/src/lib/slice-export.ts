@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate';
 
 import { readZip } from '@/components/canvas/lib/zip';
 import { downloadBlob } from './backup-utils';
+import { t } from './i18n';
 import { getBlob, putBlob } from './slice-db';
 import { getSliceRadii } from './slice-geometry';
 import {
@@ -125,7 +126,7 @@ function buildManifestAsset(
 async function buildSlicePackageFiles(workspace: SliceWorkspaceDraft): Promise<PackageFiles> {
   const visibleAssets = workspace.assets.filter((asset) => !asset.hidden);
   if (visibleAssets.length === 0) {
-    throw new Error('当前没有已完成的切图，无法导出');
+    throw new Error(t('slice.noSlicesToExport'));
   }
 
   const files: Record<string, Uint8Array> = {};
@@ -134,11 +135,11 @@ async function buildSlicePackageFiles(workspace: SliceWorkspaceDraft): Promise<P
 
   for (const [index, asset] of visibleAssets.entries()) {
     if (asset.source === 'ai-background' && !asset.aiCompleted) {
-      throw new Error(`AI 背景“${asset.name || index + 1}”生成未完成，无法导出`);
+      throw new Error(t('slice.errors.exportIncompleteAiBg', { name: asset.name || index + 1 }));
     }
     const blob = await getBlob(asset.currentBlobKey);
     if (!blob) {
-      throw new Error(`切图“${asset.name || index + 1}”数据缺失，请重新切图后再导出`);
+      throw new Error(t('slice.errors.exportMissingSlice', { name: asset.name || index + 1 }));
     }
     const safeName = uniqueFilename(sanitizeFilename(asset.name || '', index + 1), takenNames);
     const filename = `assets/${safeName}.png`;
@@ -185,15 +186,15 @@ export async function exportFullPackage(
 ): Promise<void> {
   const replicaFiles = resolveReplicaFiles(workspace);
   if (!replicaFiles?.['index.html'].trim()) {
-    throw new Error('网页复刻尚未成功生成，无法导出完整包');
+    throw new Error(t('slice.errors.exportReplicaIncomplete'));
   }
   const visibleAssetCount = workspace.assets.filter((asset) => !asset.hidden).length;
   if (hydratedAssets.length !== visibleAssetCount) {
-    throw new Error('部分切图数据缺失，疑似 AI 切图失败，请修复后再导出');
+    throw new Error(t('slice.missingSliceData'));
   }
   const { files, manifest } = await buildSlicePackageFiles(workspace);
   const sourceBlob = await getBlob(workspace.sourceImageBlobKey);
-  if (!sourceBlob) throw new Error('源图数据缺失，无法导出完整包');
+  if (!sourceBlob) throw new Error(t('slice.errors.exportSourceMissing'));
 
   const sourceExtension = getImageExtension(sourceBlob.type || 'image/png');
   files[`source.${sourceExtension}`] = new Uint8Array(await sourceBlob.arrayBuffer());
@@ -267,7 +268,7 @@ function readPlacement(value: unknown): SliceAsset['placement'] {
     height: Number(placement.height),
   };
   if (![result.x, result.y, result.width, result.height].every(Number.isFinite) || result.width <= 0 || result.height <= 0) {
-    throw new Error('切图包包含无效的切图坐标');
+    throw new Error(t('slice.errors.importInvalidCoords'));
   }
   return result;
 }
@@ -276,12 +277,12 @@ async function composeSourceBlob(
   screen: SliceScreen,
   assets: Array<{ blob: Blob; placement: SliceAsset['placement'] }>,
 ): Promise<Blob> {
-  if (typeof document === 'undefined') throw new Error('当前环境无法重建切图包源图');
+  if (typeof document === 'undefined') throw new Error(t('slice.errors.importRebuildUnsupported'));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(screen.width));
   canvas.height = Math.max(1, Math.round(screen.height));
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('当前环境无法重建切图包源图');
+  if (!context) throw new Error(t('slice.errors.importRebuildUnsupported'));
   context.clearRect(0, 0, canvas.width, canvas.height);
 
   for (const item of assets) {
@@ -290,7 +291,7 @@ async function composeSourceBlob(
       const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const element = new Image();
         element.onload = () => resolve(element);
-        element.onerror = () => reject(new Error('切图包中的图片无法读取'));
+        element.onerror = () => reject(new Error(t('slice.errors.importImageUnreadable')));
         element.src = url;
       });
       const p = item.placement;
@@ -303,7 +304,7 @@ async function composeSourceBlob(
   return await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
-      else reject(new Error('无法生成切图包预览图'));
+      else reject(new Error(t('slice.errors.importPreviewFailed')));
     }, 'image/png');
   });
 }
@@ -315,21 +316,21 @@ async function composeSourceBlob(
 export async function importSliceWorkspacePackage(file: Blob): Promise<ImportedSlicePackage> {
   const entries = await readZip(file);
   const manifestBlob = findZipEntry(entries, 'manifest.json');
-  if (!manifestBlob) throw new Error('缺少 manifest.json，不是 UI 设计模式切图包');
+  if (!manifestBlob) throw new Error(t('slice.errors.importMissingManifest'));
 
   let manifest: Partial<SliceManifest>;
   try {
     manifest = JSON.parse(await manifestBlob.text()) as Partial<SliceManifest>;
   } catch {
-    throw new Error('切图包的 manifest.json 无法解析');
+    throw new Error(t('slice.errors.importBadManifest'));
   }
 
   const rawScreen = (manifest.screen && typeof manifest.screen === 'object' ? manifest.screen : {}) as Partial<SliceScreen>;
   if (!isFinitePositive(rawScreen.width) || !isFinitePositive(rawScreen.height) || !Array.isArray(manifest.assets)) {
-    throw new Error('切图包的屏幕尺寸或资产列表无效');
+    throw new Error(t('slice.errors.importBadAssets'));
   }
   const screen: SliceScreen = { width: Math.round(rawScreen.width), height: Math.round(rawScreen.height) };
-  if (manifest.assets.length === 0) throw new Error('切图包没有可用切图资产');
+  if (manifest.assets.length === 0) throw new Error(t('slice.errors.importNoAssets'));
 
   const importedAssets: SliceAsset[] = [];
   const composeAssets: Array<{ blob: Blob; placement: SliceAsset['placement'] }> = [];
@@ -337,10 +338,10 @@ export async function importSliceWorkspacePackage(file: Blob): Promise<ImportedS
     const raw = (rawValue && typeof rawValue === 'object' ? rawValue : {}) as Partial<SliceManifestAsset>;
     const filename = typeof raw.filename === 'string' ? raw.filename : '';
     const entry = filename ? findZipEntry(entries, filename) : null;
-    if (!entry) throw new Error(`切图包缺少资产文件：${filename || index + 1}`);
+    if (!entry) throw new Error(t('slice.errors.importMissingAssetFile', { name: filename || index + 1 }));
     const blob = await cloneZipBlob(entry, filename);
     const key = await putBlob(blob, blob.type || 'image/png');
-    if (!key) throw new Error(`切图包资产“${filename || index + 1}”保存失败`);
+    if (!key) throw new Error(t('slice.errors.importSaveAssetFailed', { name: filename || index + 1 }));
     const placement = readPlacement(raw.placement);
     const radii = raw.radii && typeof raw.radii === 'object' ? raw.radii as SliceRadii : undefined;
     const source = raw.source === 'ai-asset' || raw.source === 'ai-background' ? raw.source : 'manual';
@@ -358,7 +359,7 @@ export async function importSliceWorkspacePackage(file: Blob): Promise<ImportedS
 
     importedAssets.push({
       id: typeof raw.id === 'string' && raw.id ? raw.id : `imported-${index + 1}`,
-      name: typeof raw.name === 'string' && raw.name ? raw.name : `导入切图 ${index + 1}`,
+      name: typeof raw.name === 'string' && raw.name ? raw.name : t('slice.importedSlicePrefix', { index: index + 1 }),
       type: 'other',
       placement,
       radius: Number.isFinite(raw.radius) ? Number(raw.radius) : 0,
@@ -384,7 +385,7 @@ export async function importSliceWorkspacePackage(file: Blob): Promise<ImportedS
     ? await cloneZipBlob(sourceEntry.blob, sourceEntry.name)
     : await composeSourceBlob(screen, composeAssets);
 
-  let note = '导入的 UI 设计';
+  let note = t('slice.importedNote');
   let replicaFiles: ReplicaFiles | null = null;
   const workspaceBlob = findZipEntry(entries, 'workspace.json');
   if (workspaceBlob) {

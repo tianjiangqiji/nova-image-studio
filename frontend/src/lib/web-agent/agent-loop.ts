@@ -17,6 +17,7 @@ import { readNovaAgentStream, type NovaAgentPhase } from '@/lib/nova-agent-strea
 import { collectHydratedAssets } from '@/lib/slice-reconstruct';
 import { getBlob } from '@/lib/slice-db';
 import { requireSliceTextModel, type SliceTextModel } from '@/lib/slice-model-config';
+import { t } from '@/lib/i18n';
 import type { SliceWorkspaceDraft, WebAgentMessage } from '@/lib/slice-types';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import {
@@ -157,7 +158,7 @@ export async function runWebAgentTurn(params: {
   ];
 
   for (let step = 0; step < MAX_AGENT_STEPS; step += 1) {
-    if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
+    if (signal?.aborted) throw new DOMException(t('webReplica.agentCancelled'), 'AbortError');
 
     // 每步复查：上一步的工具结果可能刚把上下文顶过阈值
     if (lastUsage && contextLevel(lastUsage.inputTokens) === 'blocked') {
@@ -194,7 +195,7 @@ export async function runWebAgentTurn(params: {
 
     const incompleteReason = getNovaAgentIncompleteReason(streamResult.finalPayload);
     if (incompleteReason === 'max_output_tokens') {
-      throw new Error('模型输出超出长度上限，请把改动拆小一些再试');
+      throw new Error(t('webReplica.agentLengthLimit'));
     }
 
     const assistantMessage: WebAgentMessage = {
@@ -381,10 +382,10 @@ async function readWebAgentHttpError(response: Response): Promise<Error> {
 /** 循环因上下文塞满而中止时，给用户的说明文案 */
 export function describeStopReason(reason: WebAgentStopReason): string | null {
   if (reason === 'context-full') {
-    return `上下文已达 ${Math.round(CONTEXT_REFUSE_TOKENS / 1000)}K 上限，本轮提前结束。请点「清理对话」后继续。`;
+    return t('webReplica.agentContextStop', { limit: Math.round(CONTEXT_REFUSE_TOKENS / 1000) });
   }
   if (reason === 'max-steps') {
-    return `已连续执行 ${MAX_AGENT_STEPS} 步仍未完成，先停下来。可以把要求拆得更具体一些再试。`;
+    return t('webReplica.agentStepStop', { steps: MAX_AGENT_STEPS });
   }
   return null;
 }

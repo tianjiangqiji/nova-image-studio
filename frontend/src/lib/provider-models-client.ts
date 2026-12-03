@@ -1,3 +1,4 @@
+import { t } from '@/lib/i18n';
 import { parseUpstreamModelList } from '@/lib/provider-registry';
 
 export async function fetchUpstreamModels(input: {
@@ -23,7 +24,7 @@ export async function fetchUpstreamModels(input: {
 }
 
 function readProxyError(detail: string, status: number): string {
-  const fallback = `读取模型列表失败（${status}）`;
+  const fallback = t('provider.fetchProxyFailed', { status });
   const raw = String(detail || '').trim();
   if (!raw) return fallback;
   try {

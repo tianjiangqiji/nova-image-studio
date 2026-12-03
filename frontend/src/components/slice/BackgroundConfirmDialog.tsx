@@ -7,6 +7,7 @@ import { nanoid } from 'nanoid';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { t, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { putBlob } from '@/lib/slice-db';
 import { type DecompositionResult } from '@/lib/slice-ai-client';
@@ -56,14 +57,14 @@ const REVIEW_HISTORY_LIMIT = 100;
 function toReviewModel(candidates: DecompositionResult['backgrounds']): ReviewBackground[] {
   return candidates.map((bg) => ({
     id: bg.id,
-    name: bg.name || '背景',
+    name: bg.name || t('slice.bgConfirm.bgDefault'),
     bbox: { ...bg.bbox },
     reason: bg.reason,
     bakedVisuals: bg.bakedVisuals ?? [],
     enabled: true,
     overlays: bg.overlays.map((o) => ({
       id: o.id,
-      name: o.name || '覆盖层',
+      name: o.name || t('slice.bgConfirm.overlayDefault'),
       kind: o.kind,
       bbox: { ...o.bbox },
       remove: o.kind === 'code-overlay',
@@ -118,6 +119,7 @@ export function BackgroundConfirmDialog({
   showToast,
   onGenerated,
 }: BackgroundConfirmDialogProps) {
+  const { t: tr } = useI18n();
   const [items, setItems] = useState<ReviewBackground[]>(() => toReviewModel(candidates));
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
@@ -329,18 +331,18 @@ export function BackgroundConfirmDialog({
   // ===== 生成 =====
   const handleGenerate = async () => {
     if (!hasSliceImageModel()) {
-      showToast('背景补齐需要一个 OpenAI 协议的图片模型，请先在设置中添加', 'error');
+      showToast(tr('slice.bgConfirm.needModel'), 'error');
       onConfigureApiKey();
       return;
     }
     const sourceImg = getSourceImg();
     if (!sourceImg) {
-      showToast('源图尚未加载完成，请稍后重试', 'error');
+      showToast(tr('slice.bgConfirm.sourceNotLoaded'), 'error');
       return;
     }
     const targets = items.filter((b) => b.enabled && b.overlays.some((o) => o.remove));
     if (targets.length === 0) {
-      showToast('请至少启用一个背景，并保留至少一个移除区域', 'info');
+      showToast(tr('slice.bgConfirm.needOneActive'), 'info');
       return;
     }
 
@@ -391,10 +393,10 @@ export function BackgroundConfirmDialog({
 
         // 产出两个资产供用户取舍，不替用户挑
         if (compositeKey) {
-          created.push(makeBackgroundAsset(`${bg.name}_局部合成`, bbox, compositeKey, bg, groupId, 'composite'));
+          created.push(makeBackgroundAsset(`${bg.name}_${tr('slice.variants.composite')}`, bbox, compositeKey, bg, groupId, 'composite'));
         }
         if (rawKey) {
-          created.push(makeBackgroundAsset(`${bg.name}_AI原图`, bbox, rawKey, bg, groupId, 'raw'));
+          created.push(makeBackgroundAsset(`${bg.name}_${tr('slice.variants.raw')}`, bbox, rawKey, bg, groupId, 'raw'));
         }
       }
 
@@ -402,26 +404,26 @@ export function BackgroundConfirmDialog({
         onGenerated(created);
         showToast(
           controller.signal.aborted
-            ? `已取消，保留已完成的 ${created.length / 2} 个背景`
-            : `已生成 ${created.length / 2} 个背景（各含局部合成与 AI 原图）`,
+            ? tr('slice.bgConfirm.cancelledPartial', { count: created.length / 2 })
+            : tr('slice.bgConfirm.generatedToast', { count: created.length / 2 }),
           'success',
         );
         onOpenChange(false);
       } else if (!controller.signal.aborted) {
-        showToast('未生成任何背景切图', 'info');
+        showToast(tr('slice.bgConfirm.noneGenerated'), 'info');
       }
     } catch (err) {
       if (controller.signal.aborted) {
         // 用户主动取消：已完成的部分照样保留
         if (created.length > 0) {
           onGenerated(created);
-          showToast(`已取消，保留已完成的 ${created.length / 2} 个背景`, 'info');
+          showToast(tr('slice.bgConfirm.cancelledPartial', { count: created.length / 2 }), 'info');
           onOpenChange(false);
         } else {
-          showToast('已取消背景生成', 'info');
+          showToast(tr('slice.bgConfirm.cancelled'), 'info');
         }
       } else {
-        showToast(err instanceof Error ? err.message : '背景生成失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('slice.bgConfirm.failed'), 'error');
       }
     } finally {
       abortRef.current = null;
@@ -444,11 +446,11 @@ export function BackgroundConfirmDialog({
         onKeyDown={handleKeyDown}
       >
         <DialogHeader>
-          <DialogTitle>背景确认</DialogTitle>
+          <DialogTitle>{tr('slice.bgConfirm.title')}</DialogTitle>
         </DialogHeader>
 
         {items.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">没有可用的背景候选</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">{tr('slice.bgConfirm.empty')}</p>
         ) : (
           <div className="flex min-h-0 flex-1 gap-3">
             {/* 画布 */}
@@ -464,7 +466,7 @@ export function BackgroundConfirmDialog({
                   {sourceImageUrl && (
                     <img
                       src={sourceImageUrl}
-                      alt="源图"
+                      alt={tr('slice.editor.sourceAlt')}
                       className="pointer-events-none block"
                       style={{ width: naturalSize.width, height: naturalSize.height, maxWidth: 'none' }}
                       draggable={false}
@@ -536,7 +538,7 @@ export function BackgroundConfirmDialog({
                             height: ov.bbox.height,
                             cursor: 'move',
                           }}
-                          title={`${ov.name}（${ov.kind === 'code-overlay' ? '代码层' : '位图层'}）`}
+                          title={`${ov.name} (${ov.kind === 'code-overlay' ? tr('slice.bgConfirm.codeLayer') : tr('slice.bgConfirm.bitmapLayer')})`}
                           onPointerDown={(e) => {
                             if (e.button !== 0 || generating) return;
                             e.stopPropagation();
@@ -578,26 +580,26 @@ export function BackgroundConfirmDialog({
 
                 {/* 视图控制 */}
                 <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md border border-border bg-background/95 p-1 shadow-sm">
-                  <Button size="icon-sm" variant="ghost" onClick={() => zoomBy(1 / 1.2)} title="缩小">
+                  <Button size="icon-sm" variant="ghost" onClick={() => zoomBy(1 / 1.2)} title={tr('slice.editor.zoomOut')}>
                     <ZoomOut className="size-4" />
                   </Button>
                   <span className="w-11 text-center text-xs tabular-nums text-muted-foreground">
                     {Math.round(zoom * 100)}%
                   </span>
-                  <Button size="icon-sm" variant="ghost" onClick={() => zoomBy(1.2)} title="放大">
+                  <Button size="icon-sm" variant="ghost" onClick={() => zoomBy(1.2)} title={tr('slice.editor.zoomIn')}>
                     <ZoomIn className="size-4" />
                   </Button>
-                  <Button size="icon-sm" variant="ghost" onClick={fitToScreen} title="适应">
+                  <Button size="icon-sm" variant="ghost" onClick={fitToScreen} title={tr('slice.bgConfirm.fit')}>
                     <Maximize className="size-4" />
                   </Button>
                 </div>
 
                 {/* 弹窗内独立撤销/重做 */}
                 <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-border bg-background/95 p-1 shadow-sm">
-                  <Button size="icon-sm" variant="ghost" onClick={undo} disabled={past.length === 0} title="撤销 (Ctrl+Z)">
+                  <Button size="icon-sm" variant="ghost" onClick={undo} disabled={past.length === 0} title={tr('slice.editor.undoTitle')}>
                     <Undo2 className="size-4" />
                   </Button>
-                  <Button size="icon-sm" variant="ghost" onClick={redo} disabled={future.length === 0} title="重做 (Ctrl+Shift+Z)">
+                  <Button size="icon-sm" variant="ghost" onClick={redo} disabled={future.length === 0} title={tr('slice.editor.redoTitle')}>
                     <Redo2 className="size-4" />
                   </Button>
                 </div>
@@ -612,10 +614,10 @@ export function BackgroundConfirmDialog({
                   disabled={activeIndex === 0}
                 >
                   <ChevronLeft className="size-4" />
-                  上一个
+                  {tr('slice.bgConfirm.prev')}
                 </Button>
                 <span className="text-xs text-muted-foreground">
-                  背景 {activeIndex + 1} / {items.length}
+                  {tr('slice.bgConfirm.bgIndex', { current: activeIndex + 1, total: items.length })}
                 </span>
                 <Button
                   variant="outline"
@@ -623,7 +625,7 @@ export function BackgroundConfirmDialog({
                   onClick={() => { setActiveIndex((i) => Math.min(items.length - 1, i + 1)); setSelectedOverlayId(null); }}
                   disabled={activeIndex >= items.length - 1}
                 >
-                  下一个
+                  {tr('slice.bgConfirm.next')}
                   <ChevronRight className="size-4" />
                 </Button>
               </div>
@@ -639,7 +641,7 @@ export function BackgroundConfirmDialog({
                       checked={active.enabled}
                       onChange={() => commit((d) => { const b = d[activeIndex]; if (b) b.enabled = !b.enabled; })}
                     />
-                    启用此背景
+                    {tr('slice.bgConfirm.enableBg')}
                   </label>
 
                   {active.reason && (
@@ -651,7 +653,7 @@ export function BackgroundConfirmDialog({
                   {active.bakedVisuals.length > 0 && (
                     <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1.5">
                       <p className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
-                        保留（会写进补齐提示词）
+                        {tr('slice.bgConfirm.keepHint')}
                       </p>
                       <ul className="mt-1 space-y-0.5 text-[10px] text-muted-foreground">
                         {active.bakedVisuals.map((v, i) => (
@@ -665,7 +667,7 @@ export function BackgroundConfirmDialog({
                     {(['x', 'y', 'width', 'height'] as const).map((field) => (
                       <label key={field} className="block space-y-1">
                         <span className="text-xs text-muted-foreground">
-                          {field === 'width' ? '宽度' : field === 'height' ? '高度' : field.toUpperCase()}
+                          {field === 'width' ? tr('slice.props.widthLabel') : field === 'height' ? tr('slice.props.heightLabel') : field.toUpperCase()}
                         </span>
                         <Input
                           type="number"
@@ -685,7 +687,7 @@ export function BackgroundConfirmDialog({
 
                   <div>
                     <p className="mb-1 text-xs font-medium text-muted-foreground">
-                      移除区域（{active.overlays.filter((o) => o.remove).length}/{active.overlays.length}）
+                      {tr('slice.bgConfirm.removeRegions', { checked: active.overlays.filter((o) => o.remove).length, total: active.overlays.length })}
                     </p>
                     <ul className="space-y-0.5">
                       {active.overlays.map((ov) => (
@@ -711,7 +713,7 @@ export function BackgroundConfirmDialog({
                             />
                             <span className="min-w-0 flex-1 truncate">{ov.name}</span>
                             <span className="shrink-0 rounded bg-muted px-1 text-[9px] text-muted-foreground">
-                              {ov.kind === 'code-overlay' ? '代码层' : '位图层'}
+                              {ov.kind === 'code-overlay' ? tr('slice.bgConfirm.codeLayer') : tr('slice.bgConfirm.bitmapLayer')}
                             </span>
                           </button>
                         </li>
@@ -727,23 +729,23 @@ export function BackgroundConfirmDialog({
         <DialogFooter className="items-center sm:justify-between">
           <span className="text-xs text-muted-foreground">
             {generating && progress
-              ? `正在生成 ${progress.done + 1} / ${progress.total}…`
-              : `将生成 ${enabledCount} 个完整背景，共移除 ${removeCount} 个区域`}
+              ? tr('slice.bgConfirm.generatingProgress', { current: progress.done + 1, total: progress.total })
+              : tr('slice.bgConfirm.summaryPlan', { enabled: enabledCount, removed: removeCount })}
           </span>
           <div className="flex gap-2">
             {generating ? (
               <Button variant="outline" onClick={() => abortRef.current?.abort()}>
                 <X className="size-4" />
-                取消
+                {tr('common.cancel')}
               </Button>
             ) : (
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                关闭
+                {tr('common.close')}
               </Button>
             )}
             <Button onClick={handleGenerate} disabled={generating || enabledCount === 0}>
               {generating ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              {generating ? '生成中…' : '生成完整背景'}
+              {generating ? tr('slice.bgConfirm.generating') : tr('slice.bgConfirm.generateFullBg')}
             </Button>
           </div>
         </DialogFooter>

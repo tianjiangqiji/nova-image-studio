@@ -17,6 +17,7 @@ import { getSliceRadii } from '@/lib/slice-geometry';
 import type { SliceWorkspaceDraft } from '@/lib/slice-types';
 import type { ReplicaFilePath, ReplicaFiles } from '@/lib/web-agent/vfs';
 import { downloadBlob } from '@/lib/backup-utils';
+import { getLocale, t } from '@/lib/i18n';
 import { zipSync, strToU8 } from 'fflate';
 
 // ===== 类型 =====
@@ -66,8 +67,8 @@ export function collectReferenceAssetDescriptors(
     .filter((a) => !a.hidden)
     .map((a) => {
       const id = String(a.id || '').trim();
-      if (!id) throw new Error(`切图「${a.name || '未命名'}」缺少 id，无法生成网页复刻`);
-      if (seen.has(id)) throw new Error(`切图 id 重复：${id}，无法生成网页复刻`);
+      if (!id) throw new Error(t('slice.errors.missingIdForReplica', { name: a.name || t('slice.unnamed') }));
+      if (seen.has(id)) throw new Error(t('slice.errors.duplicateIdForReplica', { id }));
       seen.add(id);
       const radii = getSliceRadii(a, workspace.screen);
       return {
@@ -693,12 +694,12 @@ export function sanitizeReplicaFiles(
     files: {
       'index.html': html,
       'styles.css': cssParts.filter((part) => part.trim()).join('\n\n'),
-      'script.js': String(files['script.js'] || '').trim() || '// 本页暂无交互逻辑',
+      'script.js': String(files['script.js'] || '').trim() || (getLocale() === 'en' ? '// No interactive logic on this page' : '// 本页暂无交互逻辑'),
     },
     referenceAnchorCount: seen.size,
     missingReferenceAnchorCount: missingAssets.length,
     qualityWarnings: missingAssets.length
-      ? [`模型遗漏 ${missingAssets.length} 个切图锚点，已按人工坐标补入。`]
+      ? [t('slice.errors.missingAnchorsNote', { count: missingAssets.length })]
       : [],
   };
 }
@@ -784,7 +785,7 @@ export function resolveReplicaFiles(
     return {
       'index.html': parts.html,
       'styles.css': parts.css,
-      'script.js': parts.script || '// 本页暂无交互逻辑',
+      'script.js': parts.script || (getLocale() === 'en' ? '// No interactive logic on this page' : '// 本页暂无交互逻辑'),
     };
   }
 
@@ -886,18 +887,18 @@ export async function requestReplicaGeneration(params: {
 
   const incompleteReason = getNovaAgentIncompleteReason(streamResult.finalPayload);
   if (incompleteReason === 'max_output_tokens') {
-    throw new Error('模型输出超出长度上限，网页代码不完整，请降低推理强度或重试');
+    throw new Error(t('slice.errors.replicaLengthLimit'));
   }
   if (incompleteReason || !streamResult.complete) {
-    throw new Error('模型流式响应提前结束，网页代码不完整，请重试');
+    throw new Error(t('slice.errors.replicaStreamEarlyEnd'));
   }
   if (!streamResult.text.trim()) {
-    throw new Error('模型没有返回网页内容，请重试或更换文本模型');
+    throw new Error(t('slice.errors.replicaEmpty'));
   }
 
   const parsed = parseMultiFileOutput(streamResult.text);
   if (!parsed['index.html'].trim()) {
-    throw new Error('模型返回的内容里没有 index.html，请重试');
+    throw new Error(t('slice.errors.replicaNoHtml'));
   }
 
   const sanitized = sanitizeReplicaFiles(parsed, referenceAssets, {
@@ -1058,7 +1059,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('Blob 转 dataUrl 失败'));
+    reader.onerror = () => reject(new Error(t('slice.errors.blobToDataUrlFailed')));
     reader.readAsDataURL(blob);
   });
 }

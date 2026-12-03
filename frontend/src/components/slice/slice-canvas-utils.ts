@@ -2,6 +2,7 @@
 // 供 SliceEditor、BackgroundConfirmDialog、SliceInpaintEditor 共用。
 // 裁剪与圆角渲染的权威实现在 lib/slice-crop.ts（含版本守卫），此处只保留编辑器专用的辅助函数。
 
+import { t } from '@/lib/i18n';
 import { canvasToBlob, renderSliceBlob } from '@/lib/slice-crop';
 import type { SlicePlacement } from '@/lib/slice-types';
 
@@ -13,7 +14,7 @@ export function imageElementToDataUrl(img: HTMLImageElement): string {
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   ctx.drawImage(img, 0, 0);
   return canvas.toDataURL('image/png');
 }
@@ -38,7 +39,7 @@ export function createInpaintMaskBlob(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return Promise.reject(new Error('Canvas 2D 上下文不可用'));
+  if (!ctx) return Promise.reject(new Error(t('slice.errors.canvas2dUnavailable')));
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, w, h);
   ctx.fillStyle = '#fff';
@@ -65,7 +66,7 @@ export function loadImageElement(blob: Blob): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('图片加载失败'));
+      reject(new Error(t('results.imageLoadFailed')));
     };
     img.src = url;
   });

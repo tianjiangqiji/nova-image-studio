@@ -8,6 +8,7 @@ import {
   type CanvasPromptRoute,
 } from "../lib/canvas-prompt-routes";
 import { getGenerationResourceNodes } from "../utils/canvas-resource-references";
+import { t } from "@/lib/i18n";
 
 export type NodeGenerationContext = {
   prompt: string;
@@ -105,7 +106,7 @@ function buildRouteGenerationContext(
               selectedImages.push(input);
             }
           } else {
-            label = `文本${additionalTextBlocks.length + 1}`;
+            label = t("canvas.textRefLabel", { index: additionalTextBlocks.length + 1 });
             if (!selectedAdditionalTextIds.has(input.nodeId)) {
               selectedAdditionalTextIds.add(input.nodeId);
               additionalTextBlocks.push(`【${label}】\n${input.text || ""}`);
@@ -243,7 +244,7 @@ function readNodeTextInput(node: CanvasNodeData) {
 
 function generationLabel(type: NodeGenerationInput["type"], index: number) {
   if (type === "image") return imageReferenceLabel(index);
-  return `文本${index + 1}`;
+  return t("canvas.textRefLabel", { index: index + 1 });
 }
 
 function readReferenceImage(node: CanvasNodeData): ReferenceImage | null {

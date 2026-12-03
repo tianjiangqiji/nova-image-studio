@@ -4,6 +4,7 @@ import { Copy, Download, Eye, ImagePlus, Wand2 } from 'lucide-react';
 import type React from 'react';
 import { runImageAction, type ImageActionPayload } from '@/lib/image-actions';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 interface ImageHoverActionsProps {
   payload: ImageActionPayload;
@@ -61,6 +62,7 @@ export function ImageHoverActions({
   extraActions,
   className,
 }: ImageHoverActionsProps) {
+  const { t } = useI18n();
   return (
     <div
       className={cn(
@@ -71,7 +73,7 @@ export function ImageHoverActions({
     >
       {showPreview && onPreview && (
         <ActionButton
-          title="看大图"
+          title={t('results.viewLarge')}
           compact={compact}
           onClick={event => {
             stop(event);
@@ -83,7 +85,7 @@ export function ImageHoverActions({
       )}
       {showAddToAssets && (
         <ActionButton
-          title="添加到素材库"
+          title={t('results.addToAssets')}
           compact={compact}
           onClick={event => {
             stop(event);
@@ -95,7 +97,7 @@ export function ImageHoverActions({
       )}
       {showDownload && (
         <ActionButton
-          title="下载"
+          title={t('results.download')}
           compact={compact}
           onClick={event => {
             stop(event);
@@ -107,7 +109,7 @@ export function ImageHoverActions({
       )}
       {showCopy && (
         <ActionButton
-          title="复制图片"
+          title={t('results.copyImage')}
           compact={compact}
           onClick={event => {
             stop(event);
@@ -119,7 +121,7 @@ export function ImageHoverActions({
       )}
       {showUseAsReference && (
         <ActionButton
-          title="作为图生图参考"
+          title={t('results.useAsReference')}
           compact={compact}
           onClick={event => {
             stop(event);

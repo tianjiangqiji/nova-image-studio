@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { validatePluginPackage } = require('./validate');
+const { validatePluginPackage, resolveManifestCapabilities } = require('./validate');
 
 const DEFAULT_PLUGINS_DIR = path.join(__dirname, '..', 'plugins');
 
@@ -25,18 +25,34 @@ function getPluginsDir() {
   return process.env.NOVA_PLUGINS_DIR || DEFAULT_PLUGINS_DIR;
 }
 
-const REQUIRED_FILES = ['manifest.json', 'ui.schema.json', 'provider.json'];
-
 /** @type {{ loadedAt: number, plugins: Map<string, object>, failures: Array<object> } | null} */
 let cache = null;
 
-function readJsonFile(filePath) {
+function readJsonFile(filePath, displayName = path.basename(filePath)) {
   const raw = fs.readFileSync(filePath, 'utf8');
   try {
     return JSON.parse(raw);
   } catch (error) {
-    throw new Error(`${path.basename(filePath)} 不是合法的 JSON：${error.message}`, { cause: error });
+    throw new Error(`${displayName} 不是合法的 JSON：${error.message}`, { cause: error });
   }
+}
+
+function loadPluginLocales(dir) {
+  const localesDir = path.join(dir, 'locales');
+  if (!fs.existsSync(localesDir)) return {};
+  const stat = fs.statSync(localesDir);
+  if (!stat.isDirectory()) {
+    throw new Error('locales 必须是目录');
+  }
+  const locales = {};
+  const files = fs.readdirSync(localesDir)
+    .filter(name => name.endsWith('.json'))
+    .sort((a, b) => a.localeCompare(b));
+  for (const file of files) {
+    const localeKey = path.basename(file, '.json');
+    locales[localeKey] = readJsonFile(path.join(localesDir, file), `locales/${file}`);
+  }
+  return locales;
 }
 
 function loadOnePlugin(dirName) {
@@ -61,12 +77,15 @@ function loadOnePlugin(dirName) {
     }
   }
 
+  const capabilities = resolveManifestCapabilities(manifest);
+  const hasVideo = capabilities.includes('video');
+
   const providerPath = path.join(dir, 'provider.json');
   const hasProvider = fs.existsSync(providerPath);
   let provider = null;
   if (hasProvider) {
     provider = readJsonFile(providerPath);
-  } else if (!hasScriptDriver && manifest.mode !== 'script') {
+  } else if (hasVideo && !hasScriptDriver && manifest.mode !== 'script') {
     throw new Error('缺少必需文件 provider.json 或 index.js');
   }
 
@@ -76,6 +95,8 @@ function loadOnePlugin(dirName) {
     uiSchema = readJsonFile(uiSchemaPath);
   }
 
+  const locales = loadPluginLocales(dir);
+
   const result = validatePluginPackage({
     manifest,
     uiSchema,
@@ -83,6 +104,7 @@ function loadOnePlugin(dirName) {
     dirName,
     driver,
     hasScriptDriver,
+    locales,
   });
   if (!result.ok) throw new Error(result.message);
 
@@ -90,9 +112,12 @@ function loadOnePlugin(dirName) {
     id: manifest.id,
     dir,
     manifest,
-    uiSchema: result.uiSchema || uiSchema,
+    capabilities,
+    capabilitySet: new Set(capabilities),
+    uiSchema: result.uiSchema || uiSchema || null,
     provider,
     driver,
+    locales,
     // 主机白名单预先小写化，请求前逐个比对
     allowedHosts: new Set(manifest.permissions.hosts.map(host => String(host).toLowerCase())),
   };
@@ -124,7 +149,8 @@ function scan() {
         continue;
       }
       plugins.set(plugin.id, plugin);
-      console.log(`[plugin-registry] 已加载插件 ${plugin.id}@${plugin.manifest.version}（${plugin.manifest.models.length} 个模型）`);
+      const modelCount = Array.isArray(plugin.manifest.models) ? plugin.manifest.models.length : 0;
+      console.log(`[plugin-registry] 已加载插件 ${plugin.id}@${plugin.manifest.version}（能力 ${plugin.capabilities.join('/')}，视频模型 ${modelCount} 个）`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       failures.push({ id: entry.name, error: message });
@@ -159,36 +185,56 @@ function getPlugin(pluginId) {
   return ensureLoaded().plugins.get(String(pluginId || '')) || null;
 }
 
+function resolveCredentialBaseUrlEditable(manifest) {
+  const defaultBaseUrl = manifest?.credential?.defaultBaseUrl;
+  const hasDefaultBaseUrl = typeof defaultBaseUrl === 'string' && defaultBaseUrl.trim() !== '';
+  if (manifest?.credential?.baseUrlEditable !== undefined) {
+    return Boolean(manifest.credential.baseUrlEditable);
+  }
+  return !hasDefaultBaseUrl;
+}
+
 /**
  * 前端需要的插件描述。刻意不下发 provider.json——请求模板对界面没有用处，
  * 少一份下发就少一处泄漏上游细节的地方。
  */
 function describeForClient(plugin) {
-  const { manifest, uiSchema } = plugin;
+  const { manifest, uiSchema, capabilities } = plugin;
+  const fallbackKind = capabilities.includes('video')
+    ? 'video'
+    : (capabilities.length === 1 ? capabilities[0] : 'provider');
   return {
     id: manifest.id,
     name: manifest.name,
     version: manifest.version,
-    kind: manifest.kind,
+    kind: manifest.kind || fallbackKind,
+    capabilities,
     description: manifest.description || '',
     author: manifest.author || '',
     homepage: manifest.homepage || '',
-    outputs: Array.isArray(manifest.outputs) ? manifest.outputs : ['video'],
+    outputs: Array.isArray(manifest.outputs) ? manifest.outputs : capabilities,
     credential: {
       source: manifest.credential.source,
       label: manifest.credential.label,
       defaultBaseUrl: manifest.credential.defaultBaseUrl || '',
+      baseUrlEditable: resolveCredentialBaseUrlEditable(manifest),
       helpUrl: manifest.credential.helpUrl || '',
     },
+    permissions: {
+      hosts: manifest.permissions.hosts.map(host => String(host).toLowerCase()),
+    },
+    ...(manifest.sponsor ? { sponsor: manifest.sponsor } : {}),
+    ...(manifest.provider ? { provider: manifest.provider } : {}),
     media: manifest.media || {},
-    models: manifest.models.map(model => ({
+    models: (Array.isArray(manifest.models) ? manifest.models : []).map(model => ({
       id: model.id,
       name: model.name,
       shortName: model.shortName || model.name,
       description: model.description || '',
       price: model.price || null,
     })),
-    uiSchema,
+    uiSchema: uiSchema || null,
+    ...(plugin.locales && Object.keys(plugin.locales).length > 0 ? { locales: plugin.locales } : {}),
   };
 }
 
@@ -213,13 +259,32 @@ function isHostAllowed(plugin, url) {
   }
 }
 
+/** 检查指定 URL 是否属于某个支持对应能力的已加载插件允许的主机。 */
+function isHostAllowedForCapability(url, capabilityOrList) {
+  let hostname;
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const required = Array.isArray(capabilityOrList) ? capabilityOrList : [capabilityOrList];
+  const state = ensureLoaded();
+  for (const plugin of state.plugins.values()) {
+    if (!required.some(cap => plugin.capabilitySet.has(cap))) continue;
+    if (plugin.allowedHosts.has(hostname)) return true;
+  }
+  return false;
+}
+
 module.exports = {
   getPluginsDir,
   listPlugins,
   listFailures,
   getPlugin,
   reload,
+  resolveCredentialBaseUrlEditable,
   describeForClient,
   describeRegistryForClient,
   isHostAllowed,
+  isHostAllowedForCapability,
 };

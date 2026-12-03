@@ -8,6 +8,7 @@
 
 import type { FacetValues, FieldValues } from '@/lib/plugin-schema';
 import type { PluginAsset } from '@/lib/plugin-task-client';
+import { t } from '@/lib/i18n';
 
 export type PluginJobStatus = 'uploading' | 'queued' | '排队中' | 'processing' | 'completed' | 'failed';
 
@@ -194,7 +195,7 @@ export function updatePluginSubTask(
 
     if (allFailed) {
       status = 'failed';
-      error = subTasks.find(st => st.error)?.error || '全部并发任务失败';
+      error = subTasks.find(st => st.error)?.error || t('errors.allConcurrentTasksFailed');
       completedAt = new Date().toISOString();
     } else if (allDone) {
       status = 'completed';

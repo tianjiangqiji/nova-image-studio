@@ -1,10 +1,8 @@
-# 视频插件开发文档
+# 插件与内置供应商开发文档
 
-Nova Studio 开源版**不内置任何视频上游协议**。视频 tab、任务队列、历史记录、素材上传、
-表单渲染都由宿主提供；「向谁发什么请求、怎么轮询、结果在哪、表单长什么样」全部写在插件包里。
+Nova Studio 开源版**不内置任何上游协议或商业站点**：视频工作台、任务队列、历史记录、素材上传、内置供应商卡片与表单渲染都由宿主提供；插件包支持**纯文本/图像单文件供应商（只写 `manifest.json`）**、**极简 JS 驱动（`manifest.json` + `index.js`）**以及**经典三 JSON 声明式**三种形态。
 
-一个插件就是一个目录，管理员把它放进服务器的插件文件夹即安装。插件是纯 JSON 数据，
-v1 不包含任何可执行代码。
+一个插件就是一个目录，管理员把它放进 `backend/plugins/` 即完成安装。只有包含 `video` 能力的插件才会在「设置 → 插件」出现视频密钥输入框；仅含 `text` / `image` 能力的供应商只在「设置 → 模型配置 → 内置供应商」呈现。
 
 ---
 
@@ -14,6 +12,7 @@ v1 不包含任何可执行代码。
 | --- | --- |
 | 10 分钟做出第一个能跑的插件 | [quickstart.md](quickstart.md) |
 | 查 manifest.json 的字段 | [manifest.md](manifest.md) |
+| 给插件做多语言翻译（`locales/*.json`） | [manifest.md](manifest.md#插件多语言localeslocalejson) |
 | 查表单描述（ui.schema.json） | [ui-schema.md](ui-schema.md) |
 | 查请求模板（provider.json） | [provider.md](provider.md) |
 | 搞清楚任务从提交到出片经过什么 | [lifecycle.md](lifecycle.md) |
@@ -26,18 +25,35 @@ v1 不包含任何可执行代码。
 
 ## 插件包长什么样
 
-```
-backend/plugins/my-plugin/
-  manifest.json     身份、模型清单、申报价、凭据、出网白名单、素材配额
-  ui.schema.json    表单描述（宿主用自己的组件渲染，你不写任何前端代码）
-  provider.json     上游请求模板 + 轮询规则 + 结果取值路径
-  README.md         可选，给用户看的说明
-```
+按能力支持三种包结构（`manifest.id` 必须与目录名一致）：
 
-三个 JSON 都是必需的，且 `manifest.id` 必须与目录名一致。
+```
+# 1. 纯供应商 / 赞助商包（仅 text / image，无需写任何 JS 或 ui.schema）
+backend/plugins/my-provider/
+  manifest.json     身份、defaultBaseUrl、baseUrlEditable、sponsor、provider 预设规则
+  locales/          可选：插件独立多语言包（如 en.json / zh-CN.json）
+
+# 2. 极简 JS 驱动包（推荐：视频或 text + image + video 三合一）
+backend/plugins/my-plugin/
+  manifest.json     身份、capabilities、模型清单、凭据、出网白名单、素材配额
+  index.js          纯函数驱动：buildSubmit / parseSubmitResponse / buildQuery / parseTaskResult
+  ui.schema.json    可选：不写则自动合成，也可手动提供精细表单
+  locales/          可选：插件独立多语言包（如 en.json / zh-CN.json）
+  fixtures/         可选：离线契约测试
+
+# 3. 经典三 JSON 声明式（兼容）
+backend/plugins/my-declarative-plugin/
+  manifest.json
+  ui.schema.json    表单描述（宿主用自己的组件渲染，不写任何前端代码）
+  provider.json     上游请求模板 + 轮询规则 + 结果取值路径
+  locales/          可选：插件独立多语言包（如 en.json / zh-CN.json）
+  README.md         可选
+```
 
 目录名以 `.` 或 `_` 开头的会被跳过——想临时停用一个插件，把 `my-plugin` 改名成
 `_my-plugin` 即可，不用删。
+
+> **URL 锁定策略**：声明了 `credential.defaultBaseUrl` 时，默认禁止修改 Base URL（`credential.baseUrlEditable` 默认 `false`），除非显式设为 `true`；管理员也可通过 `NOVA_LOCK_PROVIDERS=true` 在运行时全局锁定所有内置供应商。
 
 ---
 
@@ -94,6 +110,6 @@ localStorage，提交任务时随请求转发，只在发上游请求那一瞬�
 
 ## 参考实现
 
-`backend/plugins/ccode-h3/` 是随仓库分发的完整示例（MiniMax H3 系列，8 个模型，
-三个档位、四档分辨率、首尾帧、参考图/视频/音频、超分档位强制带图）。
-它覆盖了协议里几乎所有特性，遇到不确定的写法先去那里找一遍。
+- `backend/plugins/ccode/` 是随仓库分发的完整三合一示例（Ccode API）：包含文本/图像模型预设与正则分类规则，Seedance 2 / Seedance 2.5 / MiniMax H3 共 25 个视频模型、自定义 `ui.schema.json`、JS 驱动 `index.js`、`fixtures/`，以及完整英文语言包 `locales/en.json`。
+- `backend/plugins/orcarouter/` 演示了纯文本/图像单文件供应商包如何搭配 `locales/en.json` 提供多语言展示。
+- 纯声明式三 JSON 模板可参阅 [nova-studio-plugins/_example-video](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_example-video)。

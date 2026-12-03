@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import { canvasTheme } from "../lib/canvas-theme";
 import { CanvasTooltip } from "./canvas-ui";
+import { useI18n } from "@/lib/i18n";
 
 type CanvasZoomControlsProps = {
   scale: number;
@@ -19,19 +20,20 @@ type CanvasZoomControlsProps = {
 };
 
 export function CanvasZoomControls({ scale, onScaleChange, onReset, isMiniMapOpen, onToggleMiniMap }: CanvasZoomControlsProps) {
+  const { t } = useI18n();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const theme = canvasTheme;
 
   return (
     <div className="absolute bottom-5 left-5 z-50 animate-in duration-200 fade-in-0 slide-in-from-bottom-2" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
       <div className="flex h-14 items-center gap-1 rounded-xl border border-border bg-card/95 px-2 shadow-lg backdrop-blur transition-shadow duration-200 hover:shadow-xl">
-        <CanvasTooltip label={isMiniMapOpen ? "关闭小地图" : "打开小地图"}>
-          <Button variant={isMiniMapOpen ? "secondary" : "ghost"} size="icon-sm" onClick={onToggleMiniMap} aria-label={isMiniMapOpen ? "关闭小地图" : "打开小地图"}>
+        <CanvasTooltip label={isMiniMapOpen ? t("canvas.zoomControls.closeMiniMap") : t("canvas.zoomControls.openMiniMap")}>
+          <Button variant={isMiniMapOpen ? "secondary" : "ghost"} size="icon-sm" onClick={onToggleMiniMap} aria-label={isMiniMapOpen ? t("canvas.zoomControls.closeMiniMap") : t("canvas.zoomControls.openMiniMap")}>
             <Compass className="size-4" />
           </Button>
         </CanvasTooltip>
-        <CanvasTooltip label="重置视图">
-          <Button variant="ghost" size="icon-sm" onClick={onReset} aria-label="重置视图">
+        <CanvasTooltip label={t("canvas.zoomControls.resetView")}>
+          <Button variant="ghost" size="icon-sm" onClick={onReset} aria-label={t("canvas.zoomControls.resetView")}>
             <Focus className="size-4" />
           </Button>
         </CanvasTooltip>
@@ -44,11 +46,11 @@ export function CanvasZoomControls({ scale, onScaleChange, onReset, isMiniMapOpe
           className="w-24"
           style={{ accentColor: theme.node.activeStroke }}
           onChange={(event) => onScaleChange(Number(event.target.value) / 100)}
-          aria-label="放大/缩小画布"
+          aria-label={t("canvas.zoomControls.zoomAria")}
         />
         <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">{Math.round(scale * 100)}%</span>
-        <CanvasTooltip label="快捷键">
-          <Button variant={shortcutsOpen ? "secondary" : "ghost"} size="icon-sm" onClick={() => setShortcutsOpen(true)} aria-label="快捷键">
+        <CanvasTooltip label={t("canvas.zoomControls.shortcuts")}>
+          <Button variant={shortcutsOpen ? "secondary" : "ghost"} size="icon-sm" onClick={() => setShortcutsOpen(true)} aria-label={t("canvas.zoomControls.shortcuts")}>
             <HelpCircle className="size-4" />
           </Button>
         </CanvasTooltip>
@@ -56,23 +58,23 @@ export function CanvasZoomControls({ scale, onScaleChange, onReset, isMiniMapOpe
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>快捷键</DialogTitle>
+            <DialogTitle>{t("canvas.zoomControls.shortcuts")}</DialogTitle>
           </DialogHeader>
           <div className={cn("space-y-3 border-t border-border pt-4 text-sm")}>
-            <Shortcut label="选择模式 + 空白拖动" value="框选节点" />
-            <Shortcut label="抓手模式 + 空白拖动" value="平移视图" />
-            <Shortcut label="空格 + 拖动" value="临时平移视图" />
-            <Shortcut label="鼠标中键拖动" value="平移视图" />
-            <Shortcut label="滚轮" value="缩放画布" />
-            <Shortcut label="Shift / Ctrl / Cmd + 点击" value="追加选择节点" />
-            <Shortcut label="Ctrl / Cmd + C / V" value="复制 / 粘贴节点" />
-            <Shortcut label="Ctrl / Cmd + Z" value="撤销" />
-            <Shortcut label="Ctrl / Cmd + Shift + Z" value="重做" />
-            <Shortcut label="Ctrl / Cmd + F" value="搜索并定位节点" />
-            <Shortcut label="Delete / Backspace" value="删除选中" />
-            <Shortcut label="双击节点标题" value="原位编辑标题" />
-            <Shortcut label="Enter / 失焦" value="保存标题" />
-            <Shortcut label="Escape" value="取消标题修改" />
+            <Shortcut label={t("canvas.zoomControls.s1Label")} value={t("canvas.zoomControls.s1Value")} />
+            <Shortcut label={t("canvas.zoomControls.s2Label")} value={t("canvas.zoomControls.s2Value")} />
+            <Shortcut label={t("canvas.zoomControls.s3Label")} value={t("canvas.zoomControls.s3Value")} />
+            <Shortcut label={t("canvas.zoomControls.s4Label")} value={t("canvas.zoomControls.s4Value")} />
+            <Shortcut label={t("canvas.zoomControls.s5Label")} value={t("canvas.zoomControls.s5Value")} />
+            <Shortcut label={t("canvas.zoomControls.s6Label")} value={t("canvas.zoomControls.s6Value")} />
+            <Shortcut label={t("canvas.zoomControls.s7Label")} value={t("canvas.zoomControls.s7Value")} />
+            <Shortcut label={t("canvas.zoomControls.s8Label")} value={t("canvas.zoomControls.s8Value")} />
+            <Shortcut label={t("canvas.zoomControls.s9Label")} value={t("canvas.zoomControls.s9Value")} />
+            <Shortcut label={t("canvas.zoomControls.s10Label")} value={t("canvas.zoomControls.s10Value")} />
+            <Shortcut label={t("canvas.zoomControls.s11Label")} value={t("canvas.zoomControls.s11Value")} />
+            <Shortcut label={t("canvas.zoomControls.s12Label")} value={t("canvas.zoomControls.s12Value")} />
+            <Shortcut label={t("canvas.zoomControls.s13Label")} value={t("canvas.zoomControls.s13Value")} />
+            <Shortcut label={t("canvas.zoomControls.s14Label")} value={t("canvas.zoomControls.s14Value")} />
           </div>
         </DialogContent>
       </Dialog>

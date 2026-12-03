@@ -4,9 +4,11 @@
 // 提取而不是复制的原因很实际：这几个判定（哪些错误值得重试、空闲多久算断线）
 // 是靠线上问题一条条攒出来的，两份副本迟早会分叉，而分叉的那份必然是没人维护的那份。
 
+import { t } from '@/lib/i18n';
+
 export class AgentRequestTimeoutError extends Error {
   constructor(timeoutMs: number) {
-    super(`请求超过 ${Math.round(timeoutMs / 1000)} 秒未响应`);
+    super(t('errors.requestTimedOutSeconds', { seconds: Math.round(timeoutMs / 1000) }));
     this.name = 'AgentRequestTimeoutError';
   }
 }
@@ -89,7 +91,7 @@ export function isRetryableAgentError(error: unknown): boolean {
 /** 把底层异常翻译成用户能看懂的一句话 */
 export function normalizeStreamError(error: unknown, maxAttempts: number): Error {
   if (error instanceof AgentRequestTimeoutError) {
-    return new Error(`${error.message}，已自动重试 ${maxAttempts} 次仍未成功`);
+    return new Error(t('errors.retryFailedWithError', { message: error.message, attempts: maxAttempts }));
   }
   if (error instanceof Error) {
     const lower = error.message.toLowerCase();
@@ -100,7 +102,7 @@ export function normalizeStreamError(error: unknown, maxAttempts: number): Error
       || lower.includes('econnreset')
       || lower.includes('terminated')
     ) {
-      return new Error(`网络连接失败，已自动重试 ${maxAttempts} 次仍未成功`);
+      return new Error(t('errors.retryNetworkFailed', { attempts: maxAttempts }));
     }
     return error;
   }

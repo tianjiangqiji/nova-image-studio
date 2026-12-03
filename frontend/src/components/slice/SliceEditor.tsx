@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { t, useI18n } from '@/lib/i18n';
 import { getBlob, putBlob } from '@/lib/slice-db';
 import {
   requestSliceDecomposition,
@@ -52,7 +53,6 @@ import {
   describeProcessResetMessage,
   hasAnyProcessResult,
   isProcessOpActive,
-  PROCESS_OP_LABELS,
   restoreProcessOp,
 } from '@/lib/slice-process-state';
 import {
@@ -189,16 +189,12 @@ const SNAP_THRESHOLD_PX = 4;
  */
 type ViewMode = 'source' | 'cutout' | 'slices';
 
-const VIEW_MODE_OPTIONS: Array<{ value: ViewMode; label: string; hint: string }> = [
-  { value: 'source', label: '原图', hint: '显示源图与切图轮廓' },
-  { value: 'cutout', label: '挖洞', hint: '抠掉切图后的效果（本地预览，不消耗 AI）' },
-  { value: 'slices', label: '仅切图', hint: '棋盘底上只显示切图内容' },
-];
+const VIEW_MODE_KEYS: ViewMode[] = ['source', 'cutout', 'slices'];
 
 /** 在已有名称中生成不重复的副本名：`名称 副本` → `名称 副本 2` → … */
 function uniqueCopyName(baseName: string, existing: SliceAsset[]): string {
   const taken = new Set(existing.map((a) => a.name));
-  const base = `${baseName || '切图'} 副本`;
+  const base = t('slice.sliceCopyName', { name: baseName || t('slice.sliceDefaultName') });
   if (!taken.has(base)) return base;
   let suffix = 2;
   while (taken.has(`${base} ${suffix}`)) suffix += 1;
@@ -269,6 +265,7 @@ function handlePosition(h: ResizeHandle): React.CSSProperties {
  * - 子弹窗：设置抽屉 / AI 补齐编辑器 / 背景确认弹窗
  */
 export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }: SliceEditorProps) {
+  const { locale, t: tr } = useI18n();
   const activeWorkspace = useSliceStore((s) => s.activeWorkspace);
   const commit = useSliceStore((s) => s.commit);
   const mergeCommit = useSliceStore((s) => s.mergeCommit);
@@ -330,7 +327,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
   // AI 拆图：计时、候选确认、待处理的背景候选
   const [decomposeElapsed, setDecomposeElapsed] = useState(0);
   const [decomposeStreamText, setDecomposeStreamText] = useState('');
-  const [decomposeStreamPhase, setDecomposeStreamPhase] = useState('正在分析截图');
+  const [decomposeStreamPhase, setDecomposeStreamPhase] = useState(() => tr('slice.editor.analyzingScreenshot'));
   const [decomposeCandidates, setDecomposeCandidates] = useState<DecomposeCandidate[]>([]);
   const [decomposeDialogOpen, setDecomposeDialogOpen] = useState(false);
   const [pendingBackgrounds, setPendingBackgrounds] = useState(false);
@@ -590,7 +587,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
           // 代价是它们的裁剪与新框位置不一致，因此明确告知，而不是静默放过。
           declinedIds = new Set(needConfirm.map((a) => a.id));
           showToast(
-            `已保留 ${declinedIds.size} 个切图的处理结果，其裁剪未随框选更新`,
+            tr('slice.editor.keptDeclined', { count: declinedIds.size }),
             'info',
           );
         }
@@ -624,7 +621,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         }
       });
     },
-    [applySilent, requestProcessResetConfirm, showToast],
+    [applySilent, requestProcessResetConfirm, showToast, tr],
   );
 
   /**
@@ -664,13 +661,13 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         const blob = await cropImageBlob(img, placement);
         const key = await putBlob(blob, 'image/png');
         if (!key) {
-          showToast('切图保存失败', 'error');
+          showToast(tr('slice.editor.saveSliceFailed'), 'error');
           return;
         }
         const id = nanoid();
         const asset: SliceAsset = {
           id,
-          name: `切图 ${ws.assets.length + 1}`,
+          name: tr('slice.sliceNumberedName', { index: ws.assets.length + 1 }),
           type: 'manual_slice',
           placement,
           radius: 0,
@@ -683,15 +680,15 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
           originalBlobKey: key,
           currentBlobKey: key,
         };
-        await commit('新增切图', (draft) => {
+        await commit(tr('slice.editor.addSliceAction'), (draft) => {
           draft.assets.push(asset);
         });
         setSelectedIds(new Set([id]));
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '创建切图失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('slice.editor.createSliceFailed'), 'error');
       }
     },
-    [commit, showToast],
+    [commit, showToast, tr],
   );
 
   // ===== 拖拽：window 级 pointer 监听（始终挂载，根据 dragRef 分发） =====
@@ -962,7 +959,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       }
     }
     // 整段拖拽只记一条历史；endGesture 在 pointerup 后调用
-    beginGesture(moveIds.size > 1 ? `移动 ${moveIds.size} 个切图` : '移动切图');
+    beginGesture(moveIds.size > 1 ? tr('slice.editor.moveSlicesAction', { count: moveIds.size }) : tr('slice.editor.moveSliceAction'));
     dragRef.current = {
       mode: 'move',
       startClient: { x: e.clientX, y: e.clientY },
@@ -984,7 +981,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     const ws = workspaceRef.current;
     if (!ws) return;
     setSelectedIds(new Set([asset.id]));
-    beginGesture('调整圆角');
+    beginGesture(tr('slice.editor.adjustRadiusAction'));
     dragRef.current = {
       mode: 'radius',
       assetId: asset.id,
@@ -1000,7 +997,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     if (e.button !== 0) return;
     e.stopPropagation();
     setSelectedIds(new Set([asset.id]));
-    beginGesture('缩放切图');
+    beginGesture(tr('slice.editor.resizeSliceAction'));
     dragRef.current = {
       mode: 'resize',
       assetId: asset.id,
@@ -1032,51 +1029,51 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       if (!asset) return;
       try {
         const copy = await copyAssetDeep(asset);
-        await commit('复制切图', (draft) => {
+        await commit(tr('slice.editor.duplicateSliceAction'), (draft) => {
           const idx = draft.assets.findIndex((a) => a.id === id);
           if (idx >= 0) draft.assets.splice(idx + 1, 0, copy);
           else draft.assets.push(copy);
         });
-        showToast('已复制切图', 'success');
+        showToast(tr('slice.editor.duplicatedToast'), 'success');
       } catch {
-        showToast('复制失败', 'error');
+        showToast(tr('slice.editor.copyFailedToast'), 'error');
       }
     },
-    [commit, showToast],
+    [commit, showToast, tr],
   );
 
   const handleDeleteAssets = useCallback(
     (ids: string[]) => {
       const set = new Set(ids);
       // 注意：不删对应的 Blob。撤销需要它们还在，回收统一交给关闭工作区时的 GC。
-      void commit(ids.length > 1 ? `删除 ${ids.length} 个切图` : '删除切图', (draft) => {
+      void commit(ids.length > 1 ? tr('slice.editor.deleteSlicesAction', { count: ids.length }) : tr('slice.editor.deleteSliceAction'), (draft) => {
         draft.assets = draft.assets.filter((a) => !set.has(a.id));
       });
       for (const id of ids) forgetCropVersion(id);
       setSelectedIds(new Set());
     },
-    [commit],
+    [commit, tr],
   );
 
   const handleToggleHidden = useCallback(
     (id: string) => {
-      void commit('切换显隐', (draft) => {
+      void commit(tr('slice.editor.toggleHiddenAction'), (draft) => {
         const a = draft.assets.find((x) => x.id === id);
         if (a) a.hidden = !a.hidden;
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   const handleReorder = useCallback(
     (from: number, to: number) => {
-      void commit('调整切图顺序', (draft) => {
+      void commit(tr('slice.editor.reorderAction'), (draft) => {
         if (from < 0 || from >= draft.assets.length || to < 0 || to >= draft.assets.length) return;
         const [moved] = draft.assets.splice(from, 1);
         draft.assets.splice(to, 0, moved);
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   /**
@@ -1095,7 +1092,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         patch.placement !== undefined || patch.radii !== undefined || patch.radius !== undefined;
 
       void (async () => {
-        await mergeCommit(`asset:${ids.join(',')}:${fields}`, '修改切图属性', (draft) => {
+        await mergeCommit(`asset:${ids.join(',')}:${fields}`, tr('slice.editor.editPropsAction'), (draft) => {
           for (const a of draft.assets) {
             if (!idSet.has(a.id)) continue;
             Object.assign(a, patch);
@@ -1107,12 +1104,12 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         if (needsRecrop) scheduleRecrop(ids);
       })();
     },
-    [mergeCommit, scheduleRecrop],
+    [mergeCommit, scheduleRecrop, tr],
   );
 
   const handleInpaintSaved = useCallback(
     (assetId: string, newBlobKey: string) => {
-      void commit('AI 补齐', (draft) => {
+      void commit(tr('slice.aiInpaintSpace'), (draft) => {
         const a = draft.assets.find((x) => x.id === assetId);
         if (a) {
           a.currentBlobKey = newBlobKey;
@@ -1120,16 +1117,16 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         }
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   const handleBackgroundGenerated = useCallback(
     (newAssets: SliceAsset[]) => {
-      void commit(`生成完整背景（${newAssets.length} 个）`, (draft) => {
+      void commit(tr('slice.editor.bgGeneratedAction', { count: newAssets.length }), (draft) => {
         draft.assets.push(...newAssets);
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   // ===== 资产处理：算法透明 / AI透明 / 算法SVG / AI SVG =====
@@ -1149,7 +1146,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         (a) => ids.includes(a.id) && !isProcessOpActive(a, op),
       );
       if (targets.length === 0) {
-        showToast(`选中的切图已全部完成${PROCESS_OP_LABELS[op]}`, 'info');
+        showToast(tr('slice.editor.allProcessedToast', { op: tr(`slice.processOps.${op}`) }), 'info');
         return;
       }
 
@@ -1161,10 +1158,10 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             : await runBatchOp(targets, runLocalSvg);
 
         if (result.succeeded.length > 0) {
-          const label = PROCESS_OP_LABELS[op];
+          const label = tr(`slice.processOps.${op}`);
           await commit(
             result.succeeded.length > 1
-              ? `${label} ${result.succeeded.length} 个切图`
+              ? tr('slice.editor.opActionLabel', { label, count: result.succeeded.length })
               : label,
             (draft) => {
               for (const { id, value } of result.succeeded) {
@@ -1181,22 +1178,24 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
 
         // 失败项单独汇总：批量里挑出哪几张不行，比逐个弹 toast 更可读
         if (result.failed.length > 0) {
+          const sep = locale === 'en' ? '; ' : '；';
+          const colon = locale === 'en' ? ': ' : '：';
           const detail = result.failed
             .slice(0, 3)
-            .map((f) => `${f.name}：${f.message}`)
-            .join('；');
-          const more = result.failed.length > 3 ? ` 等 ${result.failed.length} 项` : '';
-          showToast(`${result.failed.length} 个切图处理失败 —— ${detail}${more}`, 'error');
+            .map((f) => `${f.name}${colon}${f.message}`)
+            .join(sep);
+          const more = result.failed.length > 3 ? tr('slice.editor.moreFailed', { count: result.failed.length }) : '';
+          showToast(tr('slice.editor.batchFailedToast', { count: result.failed.length, detail, more }), 'error');
         } else {
-          showToast(`已完成 ${result.succeeded.length} 个切图的${PROCESS_OP_LABELS[op]}`, 'success');
+          showToast(tr('slice.editor.batchSuccessToast', { count: result.succeeded.length, op: tr(`slice.processOps.${op}`) }), 'success');
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '处理失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('slice.editor.processFailed'), 'error');
       } finally {
         setProcessBusy(false);
       }
     },
-    [commit, showToast],
+    [commit, locale, showToast, tr],
   );
 
   /**
@@ -1214,8 +1213,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       if (op === 'aiTransparent' ? !hasSliceImageModel() : !hasSliceTextModel('sliceDecomposition')) {
         showToast(
           op === 'aiTransparent'
-            ? '请先在设置中添加一个 OpenAI 协议的图片模型'
-            : '请先在设置中为「AI 拆图」指定文本模型',
+            ? tr('slice.editor.needOpenAiImageModel')
+            : tr('slice.editor.needDecomposeTextModel'),
           'error',
         );
         onConfigureApiKey();
@@ -1232,7 +1231,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             model: settings.model,
             signal: controller.signal,
           });
-          await commit('AI 透明', (draft) => {
+          await commit(tr('slice.editor.aiTransparentAction'), (draft) => {
             const index = draft.assets.findIndex((x) => x.id === id);
             if (index >= 0) {
               draft.assets[index] = applyTransparencyResult(draft.assets[index], {
@@ -1241,12 +1240,12 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
               });
             }
           });
-          showToast('已生成 AI 透明 PNG，原切图仍可还原', 'success');
+          showToast(tr('slice.editor.aiTransparentOk'), 'success');
         } else {
           const svg = await runAiSvg({
             asset,
             signal: controller.signal,
-            onRetry: () => showToast('SVG 校验未通过，正在重试', 'info'),
+            onRetry: () => showToast(tr('slice.editor.svgRetryToast'), 'info'),
           });
           await commit('AI SVG', (draft) => {
             const index = draft.assets.findIndex((x) => x.id === id);
@@ -1254,27 +1253,27 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
               draft.assets[index] = applySvgResult(draft.assets[index], { svgData: svg, ai: true });
             }
           });
-          showToast('已生成 AI 重绘 SVG', 'success');
+          showToast(tr('slice.editor.aiSvgOk'), 'success');
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          showToast(`已取消${PROCESS_OP_LABELS[op]}`, 'info');
+          showToast(tr('slice.editor.cancelledOp', { op: tr(`slice.processOps.${op}`) }), 'info');
         } else {
-          showToast(err instanceof Error ? err.message : `${PROCESS_OP_LABELS[op]}失败`, 'error');
+          showToast(err instanceof Error ? err.message : tr('slice.editor.opFailed', { op: tr(`slice.processOps.${op}`) }), 'error');
         }
       } finally {
         aiOpAbortRef.current = null;
         setAiOp(null);
       }
     },
-    [commit, onConfigureApiKey, settings.model, showToast],
+    [commit, onConfigureApiKey, settings.model, showToast, tr],
   );
 
   /** 还原某个操作。四个操作各自独立，只回退这一项。 */
   const handleRestoreOp = useCallback(
     (op: SliceProcessOp, ids: string[]) => {
       const targetIds = new Set(ids);
-      void commit(`还原${PROCESS_OP_LABELS[op]}`, (draft) => {
+      void commit(tr('slice.restoreOp', { op: tr(`slice.processOps.${op}`) }), (draft) => {
         for (let i = 0; i < draft.assets.length; i += 1) {
           const asset = draft.assets[i];
           if (!targetIds.has(asset.id) || !isProcessOpActive(asset, op)) continue;
@@ -1283,7 +1282,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         }
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   // 兼容既有调用点（属性面板 / 右键菜单）的透明化入口
@@ -1319,7 +1318,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     const ws = workspaceRef.current;
     if (!ws || ws.assets.length === 0) return;
     const allHidden = ws.assets.every((a) => a.hidden);
-    void commit(allHidden ? '全部显示' : '全部隐藏', (draft) => {
+    void commit(allHidden ? tr('slice.editor.showAllAction') : tr('slice.editor.hideAllAction'), (draft) => {
       for (const a of draft.assets) a.hidden = !allHidden;
     });
   };
@@ -1329,13 +1328,13 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     const ws = useSliceStore.getState().activeWorkspace;
     if (!ws) return;
     if (!hasSliceTextModel('sliceDecomposition')) {
-      showToast('请先在「设置 → 模型」中为「AI 拆图」指定文本模型', 'error');
+      showToast(tr('slice.editor.needDecomposeModelSetting'), 'error');
       onConfigureApiKey();
       return;
     }
     const img = sourceImgRef.current;
     if (!img) {
-      showToast('源图尚未加载完成，请稍后重试', 'error');
+      showToast(tr('slice.editor.sourceNotLoaded'), 'error');
       return;
     }
 
@@ -1344,7 +1343,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     setIsDecomposing(true);
     setDecomposeElapsed(0);
     setDecomposeStreamText('');
-    setDecomposeStreamPhase('正在分析截图');
+    setDecomposeStreamPhase(tr('slice.editor.analyzingScreenshot'));
     // 计时器：视觉模型常需 60s+，没有进度反馈用户只能干等
     const startedAt = Date.now();
     const timer = setInterval(() => setDecomposeElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
@@ -1358,10 +1357,10 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         signal: controller.signal,
         onStreamStart: (phase) => {
           setDecomposeStreamText('');
-          setDecomposeStreamPhase(phase === 'repair' ? '正在修复 JSON' : '正在分析截图');
+          setDecomposeStreamPhase(phase === 'repair' ? tr('slice.editor.repairingJson') : tr('slice.editor.analyzingScreenshot'));
         },
         onDelta: (_delta, accumulated) => setDecomposeStreamText(accumulated),
-        onRepairAttempt: () => showToast('模型返回的 JSON 有误，正在请求修复…', 'info'),
+        onRepairAttempt: () => showToast(tr('slice.editor.jsonRepairToast'), 'info'),
       });
 
       // 先裁剪出候选（落 blob 但不写进工作区），交给确认弹窗
@@ -1382,7 +1381,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             reason: a.reason,
             asset: {
               id: nanoid(),
-              name: a.name || `切图 ${candidates.length + 1}`,
+              name: a.name || tr('slice.sliceNumberedName', { index: candidates.length + 1 }),
               type: mapDecompKind(a.kind),
               placement,
               radius: 0,
@@ -1414,14 +1413,17 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         setDecomposeDialogOpen(true);
         if (lostAssets > 0) {
           showToast(
-            `AI 识别到 ${result.assets.length + result.droppedAssets} 个切图，${lostAssets} 个因坐标或裁剪失败被丢弃`,
+            tr('slice.editor.droppedCoordsWarning', {
+              total: result.assets.length + result.droppedAssets,
+              dropped: lostAssets,
+            }),
             'info',
           );
         }
       } else if (lostAssets > 0) {
-        showToast(`AI 返回的 ${lostAssets} 个切图坐标均无效，请重试`, 'error');
+        showToast(tr('slice.editor.allCoordsInvalid', { dropped: lostAssets }), 'error');
       } else if (result.backgrounds.length === 0) {
-        showToast('AI 拆图未返回有效切图', 'info');
+        showToast(tr('slice.editor.noValidSlicesReturned'), 'info');
       }
 
       // 背景候选独立走背景确认弹窗
@@ -1433,9 +1435,9 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       }
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-        showToast('已取消 AI 拆图', 'info');
+        showToast(tr('slice.editor.cancelledDecompose'), 'info');
       } else {
-        showToast(err instanceof Error ? err.message : 'AI 拆图失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('slice.editor.decomposeFailed'), 'error');
       }
     } finally {
       clearInterval(timer);
@@ -1450,8 +1452,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       void (async () => {
         await commit(
           mode === 'replace'
-            ? `AI 拆图（替换为 ${assets.length} 个）`
-            : `AI 拆图（新增 ${assets.length} 个）`,
+            ? t('slice.editor.decomposeReplaceAction', { count: assets.length })
+            : t('slice.editor.decomposeAppendAction', { count: assets.length }),
           (draft) => {
             if (mode === 'replace') draft.assets = [...assets];
             else draft.assets.push(...assets);
@@ -1459,7 +1461,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         );
         setDecomposeDialogOpen(false);
         setDecomposeCandidates([]);
-        showToast(`已添加 ${assets.length} 个切图`, 'success');
+        showToast(t('slice.editor.addedSlicesToast', { count: assets.length }), 'success');
         // 若本次还带回了背景候选，接着弹背景确认
         if (pendingBackgrounds) {
           setPendingBackgrounds(false);
@@ -1496,7 +1498,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         setCutoutUrl(createdUrl);
       })
       .catch(() => {
-        if (!cancelled) showToast('挖洞预览生成失败', 'error');
+        if (!cancelled) showToast(tr('slice.editor.cutoutFailed'), 'error');
       })
       .finally(() => {
         if (!cancelled) setCutoutLoading(false);
@@ -1509,7 +1511,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       if (createdUrl) URL.revokeObjectURL(createdUrl);
       setCutoutUrl(null);
     };
-  }, [viewMode, visibleGeometryKey, sourceUrl, showToast]);
+  }, [viewMode, visibleGeometryKey, sourceUrl, showToast, tr]);
 
   // 注意：清空 cutoutUrl 放在上面 effect 的 cleanup 里，而不是再写一个
   // `if (viewMode !== 'cutout') setCutoutUrl(null)` 的 effect —— 那样会在 effect 体内同步 setState
@@ -1520,13 +1522,13 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     (ids: string[], to: 'front' | 'back') => {
       if (ids.length === 0) return;
       const set = new Set(ids);
-      void commit(to === 'front' ? '置于顶层' : '置于底层', (draft) => {
+      void commit(to === 'front' ? tr('slice.ctxFront') : tr('slice.ctxBack'), (draft) => {
         const moved = draft.assets.filter((a) => set.has(a.id));
         const rest = draft.assets.filter((a) => !set.has(a.id));
         draft.assets = to === 'front' ? [...rest, ...moved] : [...moved, ...rest];
       });
     },
-    [commit],
+    [commit, tr],
   );
 
   /** 切图上右键：选中它（若未选中）并在光标处打开菜单。 */
@@ -1548,7 +1550,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       const ids = Array.from(selectedIds);
       void (async () => {
         // 同一 mergeKey：连按方向键合并为一条历史
-        await mergeCommit(`nudge:${ids.join(',')}`, '移动切图', (draft) => {
+        await mergeCommit(`nudge:${ids.join(',')}`, tr('slice.editor.moveSliceAction'), (draft) => {
           for (const a of draft.assets) {
             if (selectedIds.has(a.id)) a.placement = movePlacement(a.placement, dx, dy, draft.screen);
           }
@@ -1556,7 +1558,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         scheduleRecrop(ids);
       })();
     },
-    [mergeCommit, scheduleRecrop, selectedIds],
+    [mergeCommit, scheduleRecrop, selectedIds, tr],
   );
 
   /** Alt+方向键：改变宽高（拖右下角的等价操作）。 */
@@ -1566,7 +1568,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       if (!ws || selectedIds.size === 0) return;
       const ids = Array.from(selectedIds);
       void (async () => {
-        await mergeCommit(`resize:${ids.join(',')}`, '缩放切图', (draft) => {
+        await mergeCommit(`resize:${ids.join(',')}`, tr('slice.editor.resizeSliceAction'), (draft) => {
           for (const a of draft.assets) {
             if (!selectedIds.has(a.id)) continue;
             a.placement = resizePlacement(a.placement, 'se', dw, dh, draft.screen, MIN_SLICE_SIZE);
@@ -1575,7 +1577,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         scheduleRecrop(ids);
       })();
     },
-    [mergeCommit, scheduleRecrop, selectedIds],
+    [mergeCommit, scheduleRecrop, selectedIds, tr],
   );
 
   const handleSelectAll = useCallback(() => {
@@ -1589,8 +1591,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
     const ws = useSliceStore.getState().activeWorkspace;
     if (!ws || selectedIds.size === 0) return;
     clipboardRef.current = ws.assets.filter((a) => selectedIds.has(a.id)).map((a) => structuredClone(a));
-    showToast(`已复制 ${clipboardRef.current.length} 个切图`, 'info');
-  }, [selectedIds, showToast]);
+    showToast(tr('slice.editor.copiedCountToast', { count: clipboardRef.current.length }), 'info');
+  }, [selectedIds, showToast, tr]);
 
   /** 粘贴：偏移 10px，名称去重，Blob 深拷贝。 */
   const handlePaste = useCallback(async () => {
@@ -1604,14 +1606,14 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         ...a,
         placement: movePlacement(a.placement, PASTE_OFFSET, PASTE_OFFSET, ws.screen),
       }));
-      await commit(shifted.length > 1 ? `粘贴 ${shifted.length} 个切图` : '粘贴切图', (draft) => {
+      await commit(shifted.length > 1 ? tr('slice.editor.pasteSlicesAction', { count: shifted.length }) : tr('slice.editor.pasteSliceAction'), (draft) => {
         draft.assets.push(...shifted);
       });
       setSelectedIds(new Set(shifted.map((a) => a.id)));
     } catch {
-      showToast('粘贴失败', 'error');
+      showToast(tr('slice.editor.pasteFailedToast'), 'error');
     }
-  }, [commit, showToast]);
+  }, [commit, showToast, tr]);
 
   /** Ctrl+D：原地复制选中项。 */
   const handleDuplicate = useCallback(async () => {
@@ -1624,24 +1626,24 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         ...a,
         placement: movePlacement(a.placement, PASTE_OFFSET, PASTE_OFFSET, ws.screen),
       }));
-      await commit(shifted.length > 1 ? `复制 ${shifted.length} 个切图` : '复制切图', (draft) => {
+      await commit(shifted.length > 1 ? tr('slice.editor.duplicateSlicesAction', { count: shifted.length }) : tr('slice.editor.duplicateSliceAction'), (draft) => {
         draft.assets.push(...shifted);
       });
       setSelectedIds(new Set(shifted.map((a) => a.id)));
     } catch {
-      showToast('复制失败', 'error');
+      showToast(tr('slice.editor.copyFailedToast'), 'error');
     }
-  }, [commit, selectedIds, showToast]);
+  }, [commit, selectedIds, showToast, tr]);
 
   const handleToggleHiddenSelection = useCallback(() => {
     if (selectedIds.size === 0) return;
-    void commit('切换显隐', (draft) => {
+    void commit(tr('slice.editor.toggleHiddenAction'), (draft) => {
       const allHidden = draft.assets.filter((a) => selectedIds.has(a.id)).every((a) => a.hidden);
       for (const a of draft.assets) {
         if (selectedIds.has(a.id)) a.hidden = !allHidden;
       }
     });
-  }, [commit, selectedIds]);
+  }, [commit, selectedIds, tr]);
 
   const keyboard = useSliceKeyboard({
     onUndo: () => void undo(),
@@ -1693,7 +1695,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
   if (!activeWorkspace) {
     return (
       <div className="grid h-full min-h-[60vh] place-items-center rounded-2xl border border-dashed border-border text-sm text-muted-foreground">
-        加载工作区中…
+        {tr('slice.loadingWorkspace')}
       </div>
     );
   }
@@ -1719,8 +1721,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
           size="icon-sm"
           onClick={() => void undo()}
           disabled={!canUndo}
-          title={undoLabel ? `撤销：${undoLabel}` : '撤销 (Ctrl+Z)'}
-          aria-label="撤销"
+          title={undoLabel ? tr('slice.editor.undoWithLabel', { label: undoLabel }) : tr('slice.editor.undoTitle')}
+          aria-label={tr('canvas.toolbar.undo')}
         >
           <Undo2 className="size-4" />
         </Button>
@@ -1729,24 +1731,24 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
           size="icon-sm"
           onClick={() => void redo()}
           disabled={!canRedo}
-          title={redoLabel ? `重做：${redoLabel}` : '重做 (Ctrl+Shift+Z)'}
-          aria-label="重做"
+          title={redoLabel ? tr('slice.editor.redoWithLabel', { label: redoLabel }) : tr('slice.editor.redoTitle')}
+          aria-label={tr('canvas.toolbar.redo')}
         >
           <Redo2 className="size-4" />
         </Button>
         <div className="h-4 w-px bg-border" />
         <Button onClick={handleDecompose} disabled={isDecomposing} size="sm">
           {isDecomposing ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-          {isDecomposing ? `AI 拆图中 ${decomposeElapsed}s` : 'AI 拆图'}
+          {isDecomposing ? tr('slice.editor.decomposingElapsed', { seconds: decomposeElapsed }) : tr('slice.editor.decomposeBtn')}
         </Button>
         {isDecomposing && (
           <Button
             variant="outline"
             size="sm"
             onClick={() => decomposeAbortRef.current?.abort()}
-            title="取消本次 AI 拆图"
+            title={tr('slice.editor.cancelDecomposeTitle')}
           >
-            取消
+            {tr('common.cancel')}
           </Button>
         )}
         {/* 图片模型选择器（仅 AI 透明化 / 背景补齐使用） */}
@@ -1767,16 +1769,16 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
         <div className="ml-auto flex items-center gap-1">
           {/* 查看模式切换：解决"看不出框选是否准确"的核心可视化问题 */}
           <div className="flex items-center rounded-md border border-border p-0.5">
-            {VIEW_MODE_OPTIONS.map((option) => (
+            {VIEW_MODE_KEYS.map((mode) => (
               <Button
-                key={option.value}
-                variant={viewMode === option.value ? 'secondary' : 'ghost'}
+                key={mode}
+                variant={viewMode === mode ? 'secondary' : 'ghost'}
                 size="sm"
                 className="h-6 px-2 text-xs"
-                onClick={() => setViewMode(option.value)}
-                title={option.hint}
+                onClick={() => setViewMode(mode)}
+                title={tr(`slice.viewModes.${mode}Hint`)}
               >
-                {option.label}
+                {tr(`slice.viewModes.${mode}Label`)}
               </Button>
             ))}
           </div>
@@ -1793,8 +1795,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             aria-pressed={allTransparent}
             title={
               allTransparent
-                ? '还原全部切图的透明化结果'
-                : '用本地算法移除纯色背景，不消耗 AI 额度'
+                ? tr('slice.editor.restoreAllTransTitle')
+                : tr('slice.editor.transAllTitle')
             }
           >
             {processBusy ? (
@@ -1804,7 +1806,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             ) : (
               <Square className="size-3.5" />
             )}
-            {allTransparent ? '全部还原透明' : '全部透明'}
+            {allTransparent ? tr('slice.editor.restoreAllTransBtn') : tr('slice.editor.transAllBtn')}
           </Button>
           <Button
             variant="ghost"
@@ -1814,8 +1816,8 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             aria-pressed={allSvg}
             title={
               allSvg
-                ? '还原全部切图的矢量化结果'
-                : '用本地算法把切图追踪为可编辑 SVG，不消耗 AI 额度'
+                ? tr('slice.editor.restoreAllSvgTitle')
+                : tr('slice.editor.svgAllTitle')
             }
           >
             {processBusy ? (
@@ -1825,11 +1827,11 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             ) : (
               <Shapes className="size-3.5" />
             )}
-            {allSvg ? '全部还原 SVG' : '全部转 SVG'}
+            {allSvg ? tr('slice.editor.restoreAllSvgBtn') : tr('slice.editor.svgAllBtn')}
           </Button>
           <Button variant="ghost" size="sm" onClick={handleBatchToggleHidden} disabled={assets.length === 0}>
             {allHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-            {allHidden ? '全部显示' : '全部隐藏'}
+            {allHidden ? tr('slice.editor.showAllAction') : tr('slice.editor.hideAllAction')}
           </Button>
           {/*
             原「预览补齐」按钮已移除：它只弹一个 toast，不产生任何图像。
@@ -1840,10 +1842,10 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             variant={tool === 'draw' ? 'default' : 'outline'}
             size="sm"
             onClick={() => setTool(tool === 'draw' ? 'select' : 'draw')}
-            title="框选切图"
+            title={tr('slice.editor.marqueeTitle')}
           >
             {tool === 'draw' ? <Square className="size-3.5" /> : <MousePointer2 className="size-3.5" />}
-            {tool === 'draw' ? '框选中' : '框选'}
+            {tool === 'draw' ? tr('slice.editor.marqueeActive') : tr('slice.editor.marqueeIdle')}
           </Button>
         </div>
       </div>
@@ -1894,7 +1896,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
               (viewMode === 'cutout' ? cutoutUrl : sourceUrl) && (
                 <img
                   src={(viewMode === 'cutout' ? cutoutUrl : sourceUrl) as string}
-                  alt={viewMode === 'cutout' ? '挖洞预览' : '源图'}
+                  alt={viewMode === 'cutout' ? tr('slice.editor.cutoutAlt') : tr('slice.editor.sourceAlt')}
                   className="pointer-events-none block"
                   style={{ width: naturalW, height: naturalH, maxWidth: 'none' }}
                   draggable={false}
@@ -1973,7 +1975,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
 
           {viewMode === 'cutout' && cutoutLoading && (
             <div className="absolute right-3 top-3 rounded-md border border-border bg-background/95 px-2 py-1 text-xs text-muted-foreground shadow-sm">
-              正在生成挖洞预览…
+              {tr('slice.editor.generatingCutout')}
             </div>
           )}
 
@@ -1981,7 +1983,7 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
             <div className="pointer-events-none absolute inset-x-3 top-3 z-20 md:left-auto md:w-[min(34rem,calc(100%-1.5rem))]">
               <StreamingCodePanel
                 className="pointer-events-auto"
-                title="AI 拆图流"
+                title={tr('slice.editor.streamTitle')}
                 language="JSON"
                 text={decomposeStreamText}
                 phase={decomposeStreamPhase}
@@ -1994,26 +1996,26 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
 
           {/* 缩放控制 */}
           <div className="absolute bottom-3 left-3 flex items-center gap-1 rounded-md border border-border bg-background/95 p-1 shadow-sm">
-            <Button size="icon-sm" variant="ghost" onClick={() => zoomAt(1 / 1.2)} title="缩小">
+            <Button size="icon-sm" variant="ghost" onClick={() => zoomAt(1 / 1.2)} title={tr('slice.editor.zoomOut')}>
               <ZoomOut className="size-4" />
             </Button>
             <span className="w-12 text-center text-xs tabular-nums text-muted-foreground">
               {Math.round(zoom * 100)}%
             </span>
-            <Button size="icon-sm" variant="ghost" onClick={() => zoomAt(1.2)} title="放大">
+            <Button size="icon-sm" variant="ghost" onClick={() => zoomAt(1.2)} title={tr('slice.editor.zoomIn')}>
               <ZoomIn className="size-4" />
             </Button>
             <Button size="icon-sm" variant="ghost" onClick={() => setZoomCentered(1)} title="100%">
               <span className="text-[10px]">1:1</span>
             </Button>
-            <Button size="icon-sm" variant="ghost" onClick={fitToScreen} title="适应画布">
+            <Button size="icon-sm" variant="ghost" onClick={fitToScreen} title={tr('slice.editor.fitCanvas')}>
               <Maximize className="size-4" />
             </Button>
           </div>
 
           {!sourceUrl && (
             <div className="absolute inset-0 grid place-items-center text-sm text-muted-foreground">
-              源图加载中…
+              {tr('slice.loadingSourceImage')}
             </div>
           )}
         </div>
@@ -2132,22 +2134,22 @@ export function SliceEditor({ onConfigureApiKey, showToast, onTaskStateChange }:
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>调整切图将取消已有处理</DialogTitle>
+            <DialogTitle>{tr('slice.editor.resetWarningTitle')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-2 text-sm text-muted-foreground">
             {processResetPrompt?.assets.slice(0, 5).map((asset) => (
               <p key={asset.id}>{describeProcessResetMessage(asset)}</p>
             ))}
             {(processResetPrompt?.assets.length ?? 0) > 5 && (
-              <p>等共 {processResetPrompt?.assets.length} 个切图。</p>
+              <p>{tr('slice.editor.resetWarningMore', { count: processResetPrompt?.assets.length ?? 0 })}</p>
             )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => settleProcessResetPrompt(false)}>
-              保留处理结果
+              {tr('slice.editor.keepProcessedBtn')}
             </Button>
             <Button variant="destructive" onClick={() => settleProcessResetPrompt(true)}>
-              继续调整
+              {tr('slice.editor.continueAdjustBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2273,7 +2275,7 @@ function SliceOverlay({
             <span
               key={corner}
               onPointerDown={(e) => onStartRadius(e, asset, corner)}
-              title="拖动调整圆角"
+              title={t('slice.editor.dragRadiusTitle')}
               className="pointer-events-auto absolute rounded-full border border-primary bg-white"
               style={{
                 width: handleSize,

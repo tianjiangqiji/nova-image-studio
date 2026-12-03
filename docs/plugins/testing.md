@@ -10,20 +10,20 @@
 ```bash
 cd backend
 npm run plugins:verify              # 校验全部插件
-npm run plugins:verify ccode-h3     # 只校验一个
+npm run plugins:verify ccode        # 只校验一个
 ```
 
 输出：
 
-```
-✓ ccode-h3@1.0.0 结构校验通过（8 个模型）
-    ✓ 01-standard-768p-text2video
-    ✓ 02-standard-4k-with-reference
+```text
+✓ ccode@1.0.0 结构校验通过（能力 text/image/video，视频模型 25 个，语言包 en）
+    ✓ 01-sd25-pro-text
+    ✓ 02-h3-4k-with-image
     ...
 全部通过
 ```
 
-写错时会精确指出字段路径并以非 0 退出，适合放进 CI。
+写错时会精确指出字段路径（包括 `locales/*.json` 的语言标签文件名、JSON 语法及顶层块类型校验）并以非 0 退出，适合放进 CI。
 
 ---
 
@@ -106,7 +106,7 @@ fixtures 走的是同一套校验。
 
 ### 建议覆盖的用例
 
-参考 `backend/plugins/ccode-h3/fixtures/`，它覆盖了：
+参考 `backend/plugins/ccode/fixtures/`，建议覆盖：
 
 | 用例 | 在验证什么 |
 | --- | --- |

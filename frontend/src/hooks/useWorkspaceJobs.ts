@@ -15,6 +15,7 @@ import { getCompatibleRetryData, type RetryData } from '@/lib/model-capabilities
 import { classifyFailureFromMessage } from '@/lib/task-failure';
 import { deleteStoredBlobs, revokeBlobUrls } from '@/lib/image-downloader';
 import { retryDownloadCachedImages } from '@/lib/workspace-task-service';
+import { t } from '@/lib/i18n';
 
 function isWaitingJob(job: StoredJob): boolean {
   return job.status === 'processing' || job.status === 'queued' || job.status === '排队中';
@@ -23,7 +24,7 @@ function isWaitingJob(job: StoredJob): boolean {
 function loadInitialJobs(): StoredJob[] {
   return loadJobs().map(job => ({
     ...job,
-    ...(isWaitingJob(job) && !job.serverTaskId ? { status: 'failed' as const, error: '页面刷新，任务已中断', terminal: true } : {}),
+    ...(isWaitingJob(job) && !job.serverTaskId ? { status: 'failed' as const, error: t('errors.interruptedOnReload'), terminal: true } : {}),
     ...(!job.model ? { model: 'gemini-3-pro-image-preview' as ModelId } : {}),
   }));
 }

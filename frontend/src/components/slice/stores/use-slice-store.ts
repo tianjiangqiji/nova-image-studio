@@ -11,6 +11,7 @@
 import { create } from 'zustand';
 import { nanoid } from 'nanoid';
 
+import { t } from '../../../lib/i18n';
 import {
   copyWorkspace as copyWorkspaceDb,
   deleteBlob,
@@ -226,7 +227,7 @@ export const useSliceStore = create<SliceStore>()((set, get) => ({
     const id = nanoid();
     const draft: SliceWorkspaceDraft = {
       id,
-      note: '未命名切图',
+      note: t('slice.unnamedSlice'),
       createdAt: now,
       updatedAt: now,
       screen,

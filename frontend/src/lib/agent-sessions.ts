@@ -1,4 +1,5 @@
 import { generateUUID } from '@/lib/uuid';
+import { t } from '@/lib/i18n';
 
 export interface AgentSession {
   id: string;
@@ -7,7 +8,11 @@ export interface AgentSession {
 
 const SESSIONS_KEY = 'nova-agent-sessions';
 const ACTIVE_SESSION_KEY = 'nova-agent-active-session';
-const DEFAULT_SESSION: AgentSession = { id: 'default', name: '默认会话' };
+const DEFAULT_SESSION_ID = 'default';
+
+function getDefaultSession(): AgentSession {
+  return { id: DEFAULT_SESSION_ID, name: t('agent.sessionsDefaultName') };
+}
 
 function getStorage(): Storage | null {
   if (typeof window === 'undefined') return null;
@@ -30,24 +35,24 @@ function normalizeSessions(values: unknown[]): AgentSession[] {
     unique.set(value.id, cloneSession(value));
   }
 
-  const defaultSession = unique.get(DEFAULT_SESSION.id) || cloneSession(DEFAULT_SESSION);
-  const otherSessions = [...unique.values()].filter(session => session.id !== DEFAULT_SESSION.id);
+  const defaultSession = unique.get(DEFAULT_SESSION_ID) || getDefaultSession();
+  const otherSessions = [...unique.values()].filter(session => session.id !== DEFAULT_SESSION_ID);
   return [defaultSession, ...otherSessions];
 }
 
 function getStoredSessions(): AgentSession[] {
   const storage = getStorage();
-  if (!storage) return [cloneSession(DEFAULT_SESSION)];
+  if (!storage) return [getDefaultSession()];
 
   try {
     const raw = storage.getItem(SESSIONS_KEY);
-    if (!raw) return [cloneSession(DEFAULT_SESSION)];
+    if (!raw) return [getDefaultSession()];
 
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [cloneSession(DEFAULT_SESSION)];
+    if (!Array.isArray(parsed)) return [getDefaultSession()];
     return normalizeSessions(parsed);
   } catch {
-    return [cloneSession(DEFAULT_SESSION)];
+    return [getDefaultSession()];
   }
 }
 
@@ -73,9 +78,9 @@ export function listAgentSessions(): AgentSession[] {
   return getStoredSessions();
 }
 
-export function createAgentSession(name = '新会话'): AgentSession {
+export function createAgentSession(name = t('agent.sessionsNewName')): AgentSession {
   const normalizedName = name.trim();
-  if (!normalizedName) throw new Error('会话名称不能为空');
+  if (!normalizedName) throw new Error(t('agent.sessionsEmptyNameError'));
 
   const session = { id: generateUUID(), name: normalizedName };
   saveSessions([...getStoredSessions(), session]);
@@ -96,29 +101,29 @@ export function renameAgentSession(id: string, name: string): boolean {
 }
 
 export function deleteAgentSession(id: string): boolean {
-  if (id === DEFAULT_SESSION.id) return false;
+  if (id === DEFAULT_SESSION_ID) return false;
 
   const sessions = getStoredSessions();
   if (!sessions.some(session => session.id === id)) return false;
   const wasActive = getActiveAgentSessionId() === id;
 
   saveSessions(sessions.filter(session => session.id !== id));
-  if (wasActive) setActiveAgentSessionId(DEFAULT_SESSION.id);
+  if (wasActive) setActiveAgentSessionId(DEFAULT_SESSION_ID);
   return true;
 }
 
 export function getActiveAgentSessionId(): string {
   const storage = getStorage();
-  if (!storage) return DEFAULT_SESSION.id;
+  if (!storage) return DEFAULT_SESSION_ID;
 
   try {
     const activeId = storage.getItem(ACTIVE_SESSION_KEY);
     if (!activeId || !getStoredSessions().some(session => session.id === activeId)) {
-      return DEFAULT_SESSION.id;
+      return DEFAULT_SESSION_ID;
     }
     return activeId;
   } catch {
-    return DEFAULT_SESSION.id;
+    return DEFAULT_SESSION_ID;
   }
 }
 

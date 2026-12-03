@@ -28,11 +28,12 @@ import {
   type LayoutObject,
   type LayoutSpec,
 } from '@/lib/layout-spec';
-import { LAYOUT_TEMPLATES, type LayoutTemplate as LayoutTemplateItem } from '@/lib/layout-spec-templates';
+import { getLocalizedLayoutTemplates, type LocalizedLayoutTemplate } from '@/lib/layout-spec-templates';
 import { cn } from '@/lib/utils';
 
 import { LayoutSketchCanvas, useLayoutDeleteKey } from './LayoutSketchCanvas';
 import { LayoutSpecPreview } from './LayoutSpecPreview';
+import { t as translate, useI18n } from '@/lib/i18n';
 import {
   canGenerateLayoutSpec,
   generateLayoutSpec,
@@ -203,7 +204,7 @@ function LayoutSpecDialogBody({
         setGenerating(false);
         const parsed = parseLayoutSpec(text);
         if (!parsed) {
-          setGenerateError('AI 返回的内容不是合法的构图 JSON，可重试或改用手动框选。');
+          setGenerateError(translate('layoutSpec.invalidJsonError'));
           return;
         }
         applySpecOrConfirm({ ...parsed, aspectRatio: parsed.aspectRatio || aspectRatio });
@@ -221,14 +222,14 @@ function LayoutSpecDialogBody({
     setGenerating(false);
   }, []);
 
-  const handleApplyTemplate = useCallback((template: LayoutTemplateItem) => {
+  const handleApplyTemplate = useCallback((template: LocalizedLayoutTemplate) => {
     applySpecOrConfirm(cloneSpec(template.spec, aspectRatio));
   }, [applySpecOrConfirm, aspectRatio]);
 
   const handleAssetConfirm = useCallback((asset: TextAsset) => {
     const parsed = parseLayoutSpec(asset.content);
     if (!parsed) {
-      dispatchImageActionToast('该素材不是有效的构图规范', 'error');
+      dispatchImageActionToast(translate('layoutSpec.invalidJsonError'), 'error');
       return;
     }
     applySpecOrConfirm(parsed, asset.id);
@@ -236,7 +237,7 @@ function LayoutSpecDialogBody({
 
   const handleSaveAsset = useCallback(async () => {
     if (isLayoutSpecEmpty(spec)) {
-      dispatchImageActionToast('请先创建至少一个物体', 'error');
+      dispatchImageActionToast(translate('layoutSpec.needOneObject'), 'error');
       return;
     }
     const content = stringifyLayoutSpec(spec);
@@ -244,35 +245,37 @@ function LayoutSpecDialogBody({
       if (sourceAssetId) {
         // 来源素材还在：直接更新原素材内容，避免同一构图在素材库里堆出多份
         await updateTextAssetContent(sourceAssetId, content);
-        dispatchImageActionToast('构图规范已更新到原素材', 'success');
+        dispatchImageActionToast(translate('layoutSpec.updatedSourceAsset'), 'success');
         return;
       }
       const saved = await addTextAsset({
         content,
         sourceKind: 'layout',
-        sourceLabel: '构图规范',
+        sourceLabel: translate('layoutSpec.sourceLabel'),
       });
       setSourceAssetId(saved.id);
-      dispatchImageActionToast('构图规范已保存到素材库', 'success');
+      dispatchImageActionToast(translate('layoutSpec.savedToAssets'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存构图规范失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : translate('layoutSpec.saveFailed'), 'error');
     }
   }, [sourceAssetId, spec]);
 
   const handleConfirm = useCallback(() => {
     if (isLayoutSpecEmpty(spec)) {
-      dispatchImageActionToast('请先创建至少一个物体', 'error');
+      dispatchImageActionToast(translate('layoutSpec.needOneObject'), 'error');
       return;
     }
     onConfirm(spec);
   }, [onConfirm, spec]);
 
+  const { locale, t } = useI18n();
+  const templates = getLocalizedLayoutTemplates(locale);
   const empty = isLayoutSpecEmpty(spec);
 
   return (
     <>
       <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">画布比例</span>
+        <span className="text-xs text-muted-foreground">{t('layoutSpec.aspectRatio')}</span>
         <div className="flex flex-wrap gap-1">
           {ASPECT_RATIO_OPTIONS.map((option) => (
             <Button
@@ -292,15 +295,15 @@ function LayoutSpecDialogBody({
         <TabsList className="self-start">
           <TabsTrigger value="ai">
             <Sparkles className="mr-1 size-3.5" />
-            AI 生成
+            {t('layoutSpec.tabAi')}
           </TabsTrigger>
           <TabsTrigger value="sketch">
             <LayoutTemplate className="mr-1 size-3.5" />
-            手动框选
+            {t('layoutSpec.tabManual')}
           </TabsTrigger>
           <TabsTrigger value="template">
             <LayoutTemplate className="mr-1 size-3.5" />
-            模板导入
+            {t('layoutSpec.tabTemplate')}
           </TabsTrigger>
         </TabsList>
 
@@ -316,18 +319,18 @@ function LayoutSpecDialogBody({
               <Textarea
                 value={intent}
                 onChange={(event) => setIntent(event.target.value)}
-                placeholder="描述画面意图，例如：左边一个蓝色机器人，中间一个小橙色方块，右边一盆绿色植物，都放在桌子上"
+                placeholder={t('layoutSpec.intentPlaceholder')}
                 rows={4}
                 className="field-sizing-fixed resize-none"
               />
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" onClick={handleGenerate} disabled={!intent.trim() || generating}>
                   {generating ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : <Sparkles className="mr-1 size-3.5" />}
-                  {generating ? '生成中…' : '生成构图'}
+                  {generating ? t('layoutSpec.generating') : t('layoutSpec.generate')}
                 </Button>
                 {generating && (
                   <Button type="button" size="sm" variant="ghost" onClick={handleGenerateCancel}>
-                    中止
+                    {t('layoutSpec.abort')}
                   </Button>
                 )}
                 {generateError && (
@@ -357,23 +360,23 @@ function LayoutSpecDialogBody({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button type="button" size="xs" variant="outline" onClick={handleAddObject}>
                   <Plus className="mr-1 size-3" />
-                  添加物体
+                  {t('layoutSpec.addObject')}
                 </Button>
                 <span className="text-[11px] text-muted-foreground">
-                  拖拽空白处新建 · 拖拽框体移动 · 右下角缩放 · Delete 删除 · 滚轮缩放 · Alt/中键或「平移」工具拖动画布
+                  {t('layoutSpec.manualHelp')}
                 </span>
               </div>
             </TabsContent>
 
             <TabsContent value="template" className="mt-0 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">内置模板</span>
+                <span className="text-xs text-muted-foreground">{t('layoutSpec.builtinTemplates')}</span>
                 <Button type="button" size="xs" variant="outline" onClick={() => setAssetPickerOpen(true)}>
-                  从素材库导入
+                  {t('layoutSpec.importFromAssets')}
                 </Button>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {LAYOUT_TEMPLATES.map((template) => (
+                {templates.map((template) => (
                   <button
                     key={template.id}
                     type="button"
@@ -407,8 +410,8 @@ function LayoutSpecDialogBody({
               >
                 <span className="truncate text-xs font-medium text-muted-foreground">
                   {!previewOpen && spec.objects.length > 0
-                    ? `预览 · ${spec.objects.length} 个物体`
-                    : '预览与提示词段落'}
+                    ? t('layoutSpec.previewWithCount', { count: spec.objects.length })
+                    : t('layoutSpec.previewAndPrompt')}
                 </span>
                 {previewOpen
                   ? <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" />
@@ -421,7 +424,7 @@ function LayoutSpecDialogBody({
 
                   {spec.objects.length > 0 && (
                     <div className="mt-2 flex flex-col gap-1">
-                      <span className="text-xs text-muted-foreground">物体列表</span>
+                      <span className="text-xs text-muted-foreground">{t('layoutSpec.objectList')}</span>
                       <div className="max-h-40 overflow-y-auto rounded-lg border border-border">
                         {spec.objects.map((object, index) => (
                           <div
@@ -446,7 +449,7 @@ function LayoutSpecDialogBody({
                                 event.stopPropagation();
                                 handleDeleteObject(object.id);
                               }}
-                              aria-label={`删除 ${object.label}`}
+                              aria-label={t('layoutSpec.deleteObject', { label: object.label })}
                             >
                               <Trash2 className="size-3" />
                             </Button>
@@ -465,14 +468,14 @@ function LayoutSpecDialogBody({
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
         <Button type="button" size="sm" variant="ghost" onClick={() => void handleSaveAsset()} disabled={empty}>
           <Save className="mr-1 size-3.5" />
-          {sourceAssetId ? '更新原素材' : '存入素材库'}
+          {sourceAssetId ? t('layoutSpec.updateSourceAsset') : t('layoutSpec.saveToAssets')}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={onCancel}>
-          取消
+          {t('common.cancel')}
         </Button>
         <Button type="button" size="sm" onClick={handleConfirm} disabled={empty}>
           <Check className="mr-1 size-3.5" />
-          应用构图
+          {t('layoutSpec.apply')}
         </Button>
       </div>
 
@@ -485,10 +488,10 @@ function LayoutSpecDialogBody({
 
       {pendingSpec && (
         <ConfirmDialog
-          title="替换现有构图？"
-          message={`当前已有 ${spec.objects.length} 个物体，导入新构图会覆盖它们。`}
-          confirmText="替换"
-          cancelText="取消"
+          title={t('layoutSpec.replaceTitle')}
+          message={t('layoutSpec.replaceMessage', { count: spec.objects.length })}
+          confirmText={t('layoutSpec.replaceConfirm')}
+          cancelText={t('common.cancel')}
           onConfirm={handleReplaceConfirm}
           onCancel={handleReplaceCancel}
         />
@@ -506,6 +509,7 @@ export function LayoutSpecDialog({
   initialAssetId,
   onConfirm,
 }: LayoutSpecDialogProps) {
+  const { t } = useI18n();
   const handleConfirm = useCallback(
     (spec: LayoutSpec) => {
       onConfirm(spec);
@@ -524,10 +528,10 @@ export function LayoutSpecDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LayoutTemplate className="size-4" />
-            构图模式
+            {t('layoutSpec.title')}
           </DialogTitle>
           <DialogDescription>
-            用包围盒描述物体的位置、相对尺寸与空间关系，确认后会作为布局段落拼进提示词。
+            {t('layoutSpec.description')}
           </DialogDescription>
         </DialogHeader>
 

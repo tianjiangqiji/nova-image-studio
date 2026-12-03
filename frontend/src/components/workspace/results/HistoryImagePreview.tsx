@@ -12,6 +12,7 @@ import {
   type SvgViewBox,
 } from '@/lib/svg-preview';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
+import { t } from '@/lib/i18n';
 
 function getDistance(t1: { clientX: number; clientY: number }, t2: { clientX: number; clientY: number }) {
   return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
@@ -326,25 +327,25 @@ export function HistoryImagePreview({
       {svgMarkup && (
         <div className="absolute top-4 left-4 z-10 flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 backdrop-blur-sm">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          <span className="text-xs font-medium">矢量 · 无损</span>
-          <span className="text-xs text-emerald-300/70">最高 {SVG_MAX_SCALE * 100}%</span>
+          <span className="text-xs font-medium">{t('results.vectorLossless')}</span>
+          <span className="text-xs text-emerald-300/70">{t('results.maxZoomPercent', { percent: SVG_MAX_SCALE * 100 })}</span>
         </div>
       )}
 
       <div className="absolute bottom-6 left-1/2 z-10 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 overflow-x-auto rounded-full bg-black/50 px-2 py-1.5 backdrop-blur-sm">
-        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="缩小">
+        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.zoomOut')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M8 11h6" /></svg>
         </button>
         <span className="min-w-[44px] text-center text-xs tabular-nums text-white/80">{Math.round(scale * 100)}%</span>
-        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="放大">
+        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.zoomIn')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" /></svg>
         </button>
         <div className="mx-1 h-4 w-px bg-white/20" />
-        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="重置视图">
+        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.resetView')}>
           <Maximize2 className="w-4 h-4" />
         </button>
         <div className="mx-1 h-4 w-px bg-white/20" />
-        <button onClick={() => setShowAnnotationEditor(true)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="画笔标注编辑">
+        <button onClick={() => setShowAnnotationEditor(true)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.brushAnnotateEdit')}>
           <Pencil className="w-4 h-4" />
         </button>
         {(showDownload && (onDownload || currentPayload)) && (
@@ -356,24 +357,24 @@ export function HistoryImagePreview({
                 else onDownload?.(currentIndex);
               }}
               className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white"
-              title="下载图片"
+              title={t('results.downloadImage')}
             >
               <Download className="w-4 h-4" />
             </button>
           </>
         )}
         {currentPayload && showCopy && (
-          <button onClick={() => void runImageAction('copy', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="复制图片">
+          <button onClick={() => void runImageAction('copy', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.copyImage')}>
             <Copy className="w-4 h-4" />
           </button>
         )}
         {currentPayload && showAddToAssets && (
-          <button onClick={() => void runImageAction('add-to-assets', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="添加到素材库">
+          <button onClick={() => void runImageAction('add-to-assets', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.addToAssets')}>
             <ImagePlus className="w-4 h-4" />
           </button>
         )}
         {currentPayload && showUseAsReference && (
-          <button onClick={() => void runImageAction('use-as-reference', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title="作为图生图参考">
+          <button onClick={() => void runImageAction('use-as-reference', currentPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white" title={t('results.useAsReference')}>
             <Wand2 className="w-4 h-4" />
           </button>
         )}

@@ -1,4 +1,5 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
+import { t } from '@/lib/i18n';
 import { GIF_GRID_COLS, GIF_GRID_ROWS } from '@/lib/gif-job-store';
 
 export interface EncodeGifOptions {
@@ -35,7 +36,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('网格图加载失败，无法切帧'));
+    img.onerror = () => reject(new Error(t('gif.errors.gridLoadFailed')));
     img.src = src;
   });
 }
@@ -46,7 +47,7 @@ function createCanvasContext(width: number, height: number): CanvasRenderingCont
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    throw new Error('当前浏览器不支持 Canvas 2D，无法合成 GIF');
+    throw new Error(t('gif.errors.canvas2dGifUnsupported'));
   }
   return ctx;
 }
@@ -67,7 +68,7 @@ function computeFixedFrameSources(
   const baseCellW = Math.floor(naturalWidth / GIF_GRID_COLS);
   const baseCellH = Math.floor(naturalHeight / GIF_GRID_ROWS);
   if (baseCellW <= 0 || baseCellH <= 0) {
-    throw new Error('网格图过小，无法切出 3×4 帧');
+    throw new Error(t('gif.errors.gridTooSmall'));
   }
 
   const pct = clamp(paddingPercent, 0, 5);
@@ -101,7 +102,7 @@ function encodeFramesToBlob(
   options: EncodeGifOptions,
 ): Blob {
   if (frames.length === 0) {
-    throw new Error('没有可编码的帧');
+    throw new Error(t('gif.errors.noFramesToEncode'));
   }
 
   const pixelsPerFrame = width * height * 4;
@@ -145,7 +146,7 @@ export async function encodeGifFromGrid(
   const naturalWidth = img.naturalWidth || img.width;
   const naturalHeight = img.naturalHeight || img.height;
   if (naturalWidth <= 0 || naturalHeight <= 0) {
-    throw new Error('网格图无效，尺寸为 0');
+    throw new Error(t('gif.errors.invalidGridSize'));
   }
 
   const { sources, cellW, cellH } = computeFixedFrameSources(
@@ -176,7 +177,7 @@ export async function extractGridCells(gridImageUrl: string): Promise<ExtractedG
   const naturalWidth = img.naturalWidth || img.width;
   const naturalHeight = img.naturalHeight || img.height;
   if (naturalWidth <= 0 || naturalHeight <= 0) {
-    throw new Error('网格图无效，尺寸为 0');
+    throw new Error(t('gif.errors.invalidGridSize'));
   }
 
   const { sources, cellW, cellH } = computeFixedFrameSources(naturalWidth, naturalHeight, 0);
@@ -205,7 +206,7 @@ export function encodeFramesToGif(
   options: EncodeGifOptions,
 ): Blob {
   if (frames.length === 0) {
-    throw new Error('没有可编码的帧');
+    throw new Error(t('gif.errors.noFramesToEncode'));
   }
   const { width, height } = frames[0];
   return encodeFramesToBlob(frames.map(f => f.data), width, height, options);

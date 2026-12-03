@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -41,15 +41,30 @@ import {
 } from '@/lib/nova-models';
 import {
   isCompleteProvider,
+  normalizeProviderBaseUrl,
   type ProviderConfig,
 } from '@/lib/provider-registry';
 
+import { usePromptGalleryConfig } from '@/hooks/usePromptGalleryConfig';
+import {
+  getPluginRegistryServerSnapshot,
+  getPluginRegistrySnapshot,
+  loadPluginRegistry,
+  subscribePluginRegistry,
+} from '@/lib/plugin-registry-client';
+import {
+  findMatchingPluginForUrl,
+  getModelProviderPlugins,
+  isPluginBaseUrlEditable,
+  localizePlugin,
+} from '@/lib/plugin-schema';
 import { syncDynamicModelExports } from '@/lib/gemini-config';
 import { exportAllData, importAllData, downloadBlob, generateBackupFilename, type BackupProgress as BackupProgressType } from '@/lib/backup-utils';
 import { checkModelsAvailability, type ModelStatus } from '@/lib/ccode-task-client';
 import { hasAnyApiKey } from '@/lib/settings-storage';
 import { BA_RANDOM_URL, BING_WALLPAPER_URL } from '@/lib/constants';
 import { PROMPT_DATA_SOURCES, getPromptSourceLabel } from '@/lib/prompt-gallery-data';
+import { useI18n } from '@/lib/i18n';
 
 /** 设置弹层的页签。调用方可以指定打开时落在哪一页。 */
 export type SettingsTab = 'models' | 'plugins' | 'backup' | 'about';
@@ -114,6 +129,7 @@ function normalizeDefaults(
 }
 
 export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'models' }: SettingsModalProps) {
+  const { locale, t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   // 每次打开都回到调用方指定的那一页：从「插件凭据未配置」的提示条点进来要直达插件页。
   // 用「渲染期按 prop 变化调整 state」而不是 effect，避免先渲染出模型页再跳一帧。
@@ -141,6 +157,18 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   const [backupSuccess, setBackupSuccess] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const promptConfig = usePromptGalleryConfig();
+  const pluginRegistry = useSyncExternalStore(
+    subscribePluginRegistry,
+    getPluginRegistrySnapshot,
+    getPluginRegistryServerSnapshot,
+  );
+  const providersLocked = Boolean(promptConfig.providersLocked || pluginRegistry.providersLocked);
+  const modelProviderPlugins = useMemo(
+    () => getModelProviderPlugins(pluginRegistry.plugins).map((p) => localizePlugin(p, locale)),
+    [locale, pluginRegistry.plugins],
+  );
+
   const { imageModels, textModels } = useMemo(
     () => deriveImageAndTextModels(providers),
     [providers],
@@ -149,6 +177,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!isOpen) return;
+    void loadPluginRegistry();
     const registry = loadRegistry();
     const nextProviders = registry.providers || [];
     const nextDefaults = normalizeDefaults(registry.defaults, registry.imageModels, registry.textModels);
@@ -180,16 +209,52 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   }, [isOpen, initialSavedSnapshot, providers, defaults]);
 
   const persistRegistry = (): boolean => {
+    if (providersLocked) {
+      const blockedProvider = providers.find((provider) => {
+        const hasContent = Boolean(provider.baseUrl.trim() || provider.apiKey.trim() || provider.models.length > 0);
+        if (!hasContent) return false;
+        return !findMatchingPluginForUrl(modelProviderPlugins, provider.baseUrl, ['text', 'image']);
+      });
+      if (blockedProvider) {
+        setError(
+          t('settings.errorProviderLocked', {
+            name: blockedProvider.name || blockedProvider.baseUrl || t('provider.unnamedProvider'),
+          }),
+        );
+        return false;
+      }
+    }
+
+    const fixedUrlViolation = providers.find((provider) => {
+      if (!provider.pluginId) return false;
+      const linked = modelProviderPlugins.find((p) => p.id === provider.pluginId);
+      if (!linked || isPluginBaseUrlEditable(linked) || !linked.credential.defaultBaseUrl.trim()) return false;
+      return (
+        normalizeProviderBaseUrl(provider.baseUrl) !==
+        normalizeProviderBaseUrl(linked.credential.defaultBaseUrl)
+      );
+    });
+    if (fixedUrlViolation) {
+      const linked = modelProviderPlugins.find((p) => p.id === fixedUrlViolation.pluginId)!;
+      setError(
+        t('settings.errorFixedBaseUrl', {
+          name: fixedUrlViolation.name || linked.name,
+          url: linked.credential.defaultBaseUrl,
+        }),
+      );
+      return false;
+    }
+
     if (!providers.some(isCompleteProvider)) {
-      setError('至少完成一个供应商的名称、Base URL 和 API Key');
+      setError(t('settings.errorIncompleteProvider'));
       return false;
     }
     if (!imageModels.some(isCompleteImageModel)) {
-      setError('请至少给一个模型勾选「图片」用途');
+      setError(t('settings.errorNeedImageModel'));
       return false;
     }
     if (!textModels.some(isCompleteTextModel)) {
-      setError('请至少给一个模型勾选「文本」用途');
+      setError(t('settings.errorNeedTextModel'));
       return false;
     }
 
@@ -205,7 +270,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     syncDynamicModelExports();
     window.dispatchEvent(new Event('nova-model-registry-updated'));
     onApiKeyChange?.(hasAnyApiKey());
-    setSuccess('设置已保存');
+    setSuccess(t('settings.saved'));
     setError(null);
     setModelStatuses(null);
     setModelCheckError(null);
@@ -219,7 +284,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
       ...textModels.filter(isCompleteTextModel),
     ];
     if (configuredModels.length === 0) {
-      setModelCheckError('请先完成至少一个图片模型或文本模型配置');
+      setModelCheckError(t('settings.errorCheckModelsEmpty'));
       return;
     }
 
@@ -230,7 +295,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
       const statuses = await checkModelsAvailability(configuredModels.map((model) => model.id));
       setModelStatuses(statuses);
     } catch (err) {
-      setModelCheckError(err instanceof Error ? err.message : '检查模型失败');
+      setModelCheckError(err instanceof Error ? err.message : t('settings.errorCheckModelsFailed'));
     } finally {
       setCheckingModels(false);
     }
@@ -244,9 +309,9 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
       const blob = await exportAllData((progress) => setBackupProgress(progress), { includeImages: !configOnly });
       const filename = generateBackupFilename(configOnly);
       downloadBlob(blob, filename);
-      setBackupSuccess(`数据已成功导出为 ${filename}`);
+      setBackupSuccess(t('settings.exportSuccess', { filename }));
     } catch (err) {
-      setBackupError(err instanceof Error ? err.message : '导出失败');
+      setBackupError(err instanceof Error ? err.message : t('settings.exportFailed'));
     } finally {
       setIsBackupActive(false);
     }
@@ -254,7 +319,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
 
   const handleImport = async (file: File) => {
     if (!file.name.endsWith('.zip')) {
-      setBackupError('请选择有效的备份文件（.zip 格式）');
+      setBackupError(t('settings.invalidBackupZip'));
       return;
     }
 
@@ -265,15 +330,18 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
       const warnings = await importAllData(file, (progress) => setBackupProgress(progress));
 
       setBackupSuccess(warnings.length > 0
-        ? `数据已导入，但有 ${warnings.length} 项提示：${warnings.join('；')}。页面将在 2 秒后刷新。`
-        : '数据已成功导入，页面将在 2 秒后刷新。');
+        ? t('settings.importSuccessWithWarnings', {
+            count: warnings.length,
+            warnings: warnings.join(locale === 'en' ? '; ' : '；'),
+          })
+        : t('settings.importSuccess'));
       // 立即复位处理中状态：BackupProgress 卸载时会移除 beforeunload 监听，
       // 否则 2 秒后的刷新（以及窗口关闭）会被拦截，页面卡死在 100%
       setIsBackupActive(false);
 
       setTimeout(() => window.location.reload(), 2000);
     } catch (err) {
-      setBackupError(err instanceof Error ? err.message : '导入失败');
+      setBackupError(err instanceof Error ? err.message : t('settings.importFailed'));
       setIsBackupActive(false);
     }
   };
@@ -306,44 +374,40 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
         }
       }
     }}>
-      <DialogContent className="flex max-h-[92vh] flex-col overflow-hidden p-0 pt-0 gap-0 sm:max-w-5xl">
+      <DialogContent className="flex max-h-[100dvh] flex-col overflow-hidden p-0 pt-0 gap-0 sm:max-h-[92vh] sm:max-w-[min(82rem,calc(100vw-2rem))]">
         <DialogHeader className="p-4 pb-3">
           <div className="flex items-center gap-2">
             <Settings className="w-5 h-5 text-muted-foreground" />
-            <DialogTitle>设置</DialogTitle>
+            <DialogTitle>{t('settings.title')}</DialogTitle>
           </div>
-          <DialogDescription>一个供应商一把 Key。拉取或添加模型后配置为文本或图片模型。至少配置一个文本模型和一个图片模型后，外部功能才会解锁。</DialogDescription>
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={value => setTab(value as SettingsTab)} className="min-h-0 flex-1 gap-0">
-          <TabsList className="w-full rounded-none border-b bg-transparent h-auto p-0">
+          <TabsList className="w-full shrink-0 justify-start overflow-x-auto rounded-none border-b bg-transparent h-auto p-0">
             <TabsTrigger value="models" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
               <ImageIcon className="w-4 h-4" />
-              模型配置
+              {t('settings.tabModels')}
             </TabsTrigger>
             <TabsTrigger value="plugins" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
               <Package className="w-4 h-4" />
-              插件
+              {t('settings.tabPlugins')}
             </TabsTrigger>
             <TabsTrigger value="backup" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
               <Database className="w-4 h-4" />
-              备份
+              {t('settings.tabBackup')}
             </TabsTrigger>
             <TabsTrigger value="about" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
               <Info className="w-4 h-4" />
-              关于
+              {t('settings.tabAbout')}
             </TabsTrigger>
           </TabsList>
 
           <TabsContent value="models" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">供应商配置</p>
-                <p className="text-xs text-muted-foreground">同一把 Key 下配置文本与图片模型，支持灵活切换模型类型与调用协议。</p>
-              </div>
+              <p className="text-sm font-medium">{t('settings.providerConfigTitle')}</p>
               <Button onClick={persistRegistry} className="gap-2">
                 <Save className="w-4 h-4" />
-                保存设置
+                {t('settings.saveSettings')}
               </Button>
             </div>
 
@@ -353,69 +417,67 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
             <ProviderSettingsPanel
               providers={providers}
               selectedProviderId={selectedProviderId}
+              providersLocked={providersLocked}
               onChange={setProviders}
               onSelect={setSelectedProviderId}
             />
 
             <div className="rounded-xl border p-4 space-y-4">
               <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="font-medium">默认模型</p>
-                  <p className="text-xs text-muted-foreground">这里只会显示已经配置完整的模型。</p>
-                </div>
+                <p className="font-medium">{t('settings.defaultsTitle')}</p>
                 <Button variant="outline" size="sm" className="gap-2" onClick={handleCheckModels} disabled={checkingModels}>
                   <RefreshCw className={`w-4 h-4 ${checkingModels ? 'animate-spin' : ''}`} />
-                  {checkingModels ? '检查中...' : '检查模型'}
+                  {checkingModels ? t('settings.checkingModels') : t('settings.checkModels')}
                 </Button>
               </div>
 
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">文生图默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultTextToImage')}</label>
                   <Select value={defaults.textToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, textToImage: value }))} options={completeImageOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">图生图默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultImageToImage')}</label>
                   <Select value={defaults.imageToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, imageToImage: value }))} options={completeImageOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">反推提示词默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultReversePrompt')}</label>
                   <Select value={defaults.reversePrompt} onValueChange={(value) => setDefaults((prev) => ({ ...prev, reversePrompt: value }))} options={completeTextOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">Agent 默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultAgent')}</label>
                   <Select value={defaults.agent} onValueChange={(value) => setDefaults((prev) => ({ ...prev, agent: value }))} options={completeTextOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">提示词优化默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultPromptOptimize')}</label>
                   <Select value={defaults.promptOptimize} onValueChange={(value) => setDefaults((prev) => ({ ...prev, promptOptimize: value }))} options={completeTextOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">构图模式默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultLayoutSpec')}</label>
                   <Select value={defaults.layoutSpec} onValueChange={(value) => setDefaults((prev) => ({ ...prev, layoutSpec: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">构图模式：按画面意图一次产出完整布局 JSON，建议用能力更强的模型</p>
+                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultLayoutSpecHint')}</p>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">图片描述默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultImageDescribe')}</label>
                   <Select value={defaults.imageDescribe} onValueChange={(value) => setDefaults((prev) => ({ ...prev, imageDescribe: value }))} options={completeTextOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">AI 拆图默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceDecomposition')}</label>
                   <Select value={defaults.sliceDecomposition} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceDecomposition: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">UI设计模式：识别切片与背景候选，需要视觉能力</p>
+                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultSliceDecompositionHint')}</p>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">网页复刻默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceReconstruct')}</label>
                   <Select value={defaults.sliceReconstruct} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceReconstruct: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">UI设计模式：多轮工具调用生成网页，建议用能力更强的模型</p>
+                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultSliceReconstructHint')}</p>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">切图图片编辑默认模型</label>
+                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceImageEdit')}</label>
                   <Select value={defaults.sliceImageEdit} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceImageEdit: value }))} options={sliceCapableImageOptions} />
                   <p className="text-[11px] text-muted-foreground">
                     {sliceCapableImageOptions.length === 0
-                      ? '需要一个 OpenAI 协议的图片模型；Gemini / Grok 不支持带蒙版的局部编辑'
-                      : 'AI 透明化与背景补齐使用，仅支持 OpenAI 协议'}
+                      ? t('settings.defaultSliceImageEditEmptyHint')
+                      : t('settings.defaultSliceImageEditHint')}
                   </p>
                 </div>
               </div>
@@ -438,14 +500,14 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
           </TabsContent>
 
           <TabsContent value="plugins" className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 mt-0">
-            <PluginsSettings />
+            <PluginsSettings onSwitchToModelsTab={() => setTab('models')} />
           </TabsContent>
 
           <TabsContent value="backup" className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 mt-0">
             <div className="space-y-4">
               <div className="space-y-2">
-                <h3 className="text-base font-medium">数据备份与恢复</h3>
-                <p className="text-sm text-muted-foreground">导出所有数据（模型配置、任务历史、设置、图片）为 ZIP 压缩包，或从备份文件恢复数据。</p>
+                <h3 className="text-base font-medium">{t('settings.backupTitle')}</h3>
+                <p className="text-sm text-muted-foreground">{t('settings.backupDesc')}</p>
               </div>
 
               <BackupProgress percent={backupProgress.percent} message={backupProgress.message} isActive={isBackupActive} />
@@ -468,16 +530,16 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 <div className="flex items-start gap-3">
                   <Download className="w-5 h-5 text-muted-foreground mt-0.5" />
                   <div className="flex-1 space-y-2">
-                    <h4 className="font-medium">导出数据</h4>
-                    <p className="text-sm text-muted-foreground">将所有数据打包为 ZIP 文件下载到本地。全量备份包含模型配置、本地记录和画布图片/媒体文件，请自行保管。仅配置导出不含图片、媒体、素材与生成结果。</p>
+                    <h4 className="font-medium">{t('settings.exportTitle')}</h4>
+                    <p className="text-sm text-muted-foreground">{t('settings.exportDesc')}</p>
                     <div className="flex flex-wrap gap-2">
                       <Button onClick={() => void handleExport(false)} disabled={isBackupActive} className="gap-2">
                         <Download className="w-4 h-4" />
-                        全量备份
+                        {t('settings.exportFull')}
                       </Button>
                       <Button onClick={() => void handleExport(true)} disabled={isBackupActive} variant="outline" className="gap-2">
                         <Download className="w-4 h-4" />
-                        仅配置导出（不含图片）
+                        {t('settings.exportConfigOnly')}
                       </Button>
                     </div>
                   </div>
@@ -488,12 +550,12 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 <div className="flex items-start gap-3">
                   <Upload className="w-5 h-5 text-muted-foreground mt-0.5" />
                   <div className="flex-1 space-y-2">
-                    <h4 className="font-medium">导入数据</h4>
-                    <p className="text-sm text-muted-foreground">从备份文件恢复数据。<span className="font-medium text-destructive">警告：这会覆盖现有数据。</span></p>
+                    <h4 className="font-medium">{t('settings.importTitle')}</h4>
+                    <p className="text-sm text-muted-foreground">{t('settings.importDescPrefix')}<span className="font-medium text-destructive">{t('settings.importDescWarning')}</span></p>
                     <input ref={fileInputRef} type="file" accept=".zip" onChange={handleFileSelect} className="hidden" />
                     <Button onClick={() => fileInputRef.current?.click()} disabled={isBackupActive} variant="outline" className="gap-2">
                       <Upload className="w-4 h-4" />
-                      选择备份文件
+                      {t('settings.selectBackupFile')}
                     </Button>
                   </div>
                 </div>
@@ -505,7 +567,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
             <div className="space-y-4 text-sm">
               <h3 className="text-lg font-medium">Nova Studio <span className="text-xs text-muted-foreground font-normal">v{process.env.NEXT_PUBLIC_APP_VERSION}</span></h3>
               <p className="text-sm text-muted-foreground">
-                项目地址：
+                {t('settings.aboutRepo')}
                 {' '}
                 <a
                   href="https://github.com/tianjiangqiji/nova-image-studio"
@@ -520,23 +582,23 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
               <details className="group rounded-lg bg-muted/50 p-3">
                 <summary className="flex cursor-pointer select-none items-center gap-2 font-medium">
                   <span className="text-[10px] opacity-60 transition-transform group-open:rotate-90">▶</span>
-                  使用方法
+                  {t('settings.aboutHowToUse')}
                 </summary>
                 <ol className="mt-3 list-decimal list-inside space-y-2 text-muted-foreground">
-                  <li>先添加供应商，填写 Base URL 和 API Key，读取模型后勾选文本 / 图片用途。</li>
-                  <li>保存后，外部工作区只会显示这些配置完整的模型。</li>
-                  <li>再为各工作流指定默认模型，即可开始生图、反推或 Agent 工作流。</li>
+                  <li>{t('settings.aboutStep1')}</li>
+                  <li>{t('settings.aboutStep2')}</li>
+                  <li>{t('settings.aboutStep3')}</li>
                 </ol>
               </details>
 
               <details className="group rounded-lg bg-muted/50 p-3">
                 <summary className="flex cursor-pointer select-none items-center gap-2 font-medium">
                   <span className="text-[10px] opacity-60 transition-transform group-open:rotate-90">▶</span>
-                  数据来源
+                  {t('settings.aboutDataSources')}
                 </summary>
                 <ul className="mt-3 list-disc list-inside space-y-2 text-muted-foreground">
                   <li>
-                    <span className="text-foreground">提示词广场</span> - 提示词来源：
+                    <span className="text-foreground">{t('tabs.promptGallery')}</span> - {t('settings.aboutPromptSources')}
                     <ul className="mt-1 ml-5 list-disc list-inside space-y-1">
                       {PROMPT_DATA_SOURCES.map((source) => (
                         <li key={source.name}>
@@ -548,13 +610,13 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                     </ul>
                   </li>
                   <li>
-                    <span className="text-foreground">随机图片 · BA人物</span> -{' '}
+                    <span className="text-foreground">{t('settings.aboutRandomBa')}</span> -{' '}
                     <a href={BA_RANDOM_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       img.catcdn.cn <ExternalLink className="w-3 h-3" />
                     </a>
                   </li>
                   <li>
-                    <span className="text-foreground">随机图片 · Bing壁纸</span> -{' '}
+                    <span className="text-foreground">{t('settings.aboutRandomBing')}</span> -{' '}
                     <a href={BING_WALLPAPER_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       bing.img.run <ExternalLink className="w-3 h-3" />
                     </a>
@@ -565,63 +627,57 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
               <details className="group rounded-lg bg-muted/50 p-3">
                 <summary className="flex cursor-pointer select-none items-center gap-2 font-medium">
                   <span className="text-[10px] opacity-60 transition-transform group-open:rotate-90">▶</span>
-                  隐私条款
+                  {t('settings.aboutPrivacy')}
                 </summary>
                 <ul className="mt-3 list-disc list-inside space-y-2 text-muted-foreground">
-                  <li>本站为本地优先应用：模型配置、任务历史、设置与生成图片默认保存在你的浏览器本地。</li>
-                  <li>每个模型的 API Key 和 Base URL 仅用于调用你自己配置的上游服务。</li>
-                  <li>生图、反推、Agent、提示词优化等功能会把你当前选择的提示词、参考图或对话内容发送到对应模型配置的上游接口。</li>
-                  <li>UI设计模式会把源图截图、切图资产总览图与对话内容发送到你配置的文本/图片模型；切图工作区与图片数据只存在本地 IndexedDB。</li>
-                  <li>备份文件可能包含模型配置、本地任务记录与图片数据，请自行妥善保管。</li>
+                  <li>{t('settings.aboutPrivacy1')}</li>
+                  <li>{t('settings.aboutPrivacy2')}</li>
+                  <li>{t('settings.aboutPrivacy3')}</li>
+                  <li>{t('settings.aboutPrivacy4')}</li>
+                  <li>{t('settings.aboutPrivacy5')}</li>
                 </ul>
               </details>
 
               <details className="group rounded-lg bg-muted/50 p-3">
                 <summary className="flex cursor-pointer select-none items-center gap-2 font-medium">
                   <span className="text-[10px] opacity-60 transition-transform group-open:rotate-90">▶</span>
-                  参考项目
+                  {t('settings.aboutAcknowledgements')}
                 </summary>
                 <ul className="mt-3 list-disc list-inside space-y-2 text-muted-foreground">
                   <li>
-                    项目仓库：
+                    {t('settings.aboutAckRepo')}
                     {' '}
                     <a href="https://github.com/tianjiangqiji/nova-image-studio" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       tianjiangqiji/nova-image-studio <ExternalLink className="w-3 h-3" />
                     </a>
                   </li>
                   <li>
-                    基于
-                    {' '}
+                    {t('settings.aboutAckBasedOnPrefix')}
                     <a href="https://github.com/aaronkwhite/nanobanana-studio-web" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       aaronkwhite/nanobanana-studio-web <ExternalLink className="w-3 h-3" />
                     </a>
-                    {' '}
-                    修改而来。
+                    {t('settings.aboutAckBasedOnSuffix')}
                   </li>
                   <li>
-                    无限画布工作区参考
-                    {' '}
+                    {t('settings.aboutAckCanvas')}
                     <a href="https://github.com/basketikun/infinite-canvas" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       basketikun/infinite-canvas <ExternalLink className="w-3 h-3" />
                     </a>
-                    。
+                    {locale === 'en' ? '.' : '。'}
                   </li>
                   <li>
-                    UI设计模式（图片切图）参考
-                    {' '}
+                    {t('settings.aboutAckSlicePrefix')}
                     <a href="https://github.com/50kg/image-to-slice" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       50kg/image-to-slice <ExternalLink className="w-3 h-3" />
                     </a>
-                    {' '}
-                    实现。原项目是 Figma 插件，本项目移植了其中与 Figma 无关的核心切图流程。
+                    {t('settings.aboutAckSliceSuffix')}
                   </li>
                   <li>
-                    切图的本地 SVG 矢量化基于
-                    {' '}
+                    {t('settings.aboutAckVectorPrefix')}
                     <a href="https://github.com/jankovicsandras/imagetracerjs" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                       jankovicsandras/imagetracerjs <ExternalLink className="w-3 h-3" />
                     </a>
-                    。
+                    {t('settings.aboutAckVectorSuffix')}
                   </li>
                 </ul>
               </details>
@@ -635,18 +691,18 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
       }}>
         <DialogContent className="sm:max-w-md z-[60]" overlayClassName="bg-black/30">
           <DialogHeader>
-            <DialogTitle>未保存的更改</DialogTitle>
+            <DialogTitle>{t('settings.unsavedTitle')}</DialogTitle>
             <DialogDescription>
-              当前有未保存的设置内容，是否在关闭前保存？
+              {t('settings.unsavedDesc')}
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 mt-4">
+          <DialogFooter className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             <Button
               variant="outline"
               size="default"
               onClick={() => setShowUnsavedConfirm(false)}
             >
-              取消
+              {t('common.cancel')}
             </Button>
             <Button
               variant="outline"
@@ -657,7 +713,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 onClose();
               }}
             >
-              不保存并关闭
+              {t('settings.discardAndClose')}
             </Button>
             <Button
               size="default"
@@ -671,7 +727,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 }
               }}
             >
-              保存并关闭
+              {t('settings.saveAndClose')}
             </Button>
           </DialogFooter>
         </DialogContent>

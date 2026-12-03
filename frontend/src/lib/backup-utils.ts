@@ -2,6 +2,7 @@
 
 import { zip, unzip, zipSync, unzipSync, strToU8, type Unzipped } from 'fflate';
 import localforage from 'localforage';
+import { t } from '@/lib/i18n';
 
 export interface BackupProgress {
     percent: number;
@@ -419,7 +420,7 @@ async function exportIndexedDB(
                         const percent = 10 + Math.floor((completedStores / Math.max(totalStores, 1)) * 80);
                         onProgress({
                             percent,
-                            message: `正在导出 ${dbName}/${storeName}...`,
+                            message: t('backup.exportingStore', { dbName, storeName }),
                         });
                     }
                 } catch {
@@ -447,12 +448,12 @@ async function exportIndexedDB(
 export async function exportAllData(onProgress?: ProgressCallback, options?: ExportAllDataOptions): Promise<Blob> {
     const includeImages = options?.includeImages !== false;
     if (onProgress) {
-        onProgress({ percent: 0, message: includeImages ? '开始导出数据...' : '开始导出配置（不含图片和媒体）...' });
+        onProgress({ percent: 0, message: includeImages ? t('backup.startExportImages') : t('backup.startExportConfig') });
     }
 
     // 导出 localStorage
     if (onProgress) {
-        onProgress({ percent: 5, message: '正在导出 localStorage...' });
+        onProgress({ percent: 5, message: t('backup.exportingLocalStorage') });
     }
     const localStorageData = exportLocalStorage();
 
@@ -465,7 +466,7 @@ export async function exportAllData(onProgress?: ProgressCallback, options?: Exp
 
     // 打包元数据和 localStorage JSON
     if (onProgress) {
-        onProgress({ percent: 90, message: '正在打包数据...' });
+        onProgress({ percent: 90, message: t('backup.packingData') });
     }
 
     // 添加元数据
@@ -491,14 +492,14 @@ export async function exportAllData(onProgress?: ProgressCallback, options?: Exp
     }
 
     if (onProgress) {
-        onProgress({ percent: 95, message: '正在生成 ZIP 文件...' });
+        onProgress({ percent: 95, message: t('backup.generatingZip') });
     }
 
     const zipped = await zipAsync(files);
     const blob = new Blob([zipped as unknown as BlobPart], { type: 'application/zip' });
 
     if (onProgress) {
-        onProgress({ percent: 100, message: '导出完成！' });
+        onProgress({ percent: 100, message: t('backup.exportComplete') });
     }
 
     return blob;
@@ -660,7 +661,7 @@ async function importIndexedDB(
 
         const db = await openDatabase(dbName, schema);
         if (!db) {
-            warnings.push(`无法打开数据库 ${dbName}，其数据未被导入`);
+            warnings.push(t('backup.warnOpenDbFailed', { dbName }));
             continue;
         }
 
@@ -671,14 +672,14 @@ async function importIndexedDB(
             try {
                 if (!db.objectStoreNames.contains(storeName)) {
                     warnings.push(
-                        `数据库 ${dbName} 缺少对象存储 ${storeName}（当前应用版本可能过旧），已跳过 ${storeData.length} 条记录`,
+                        t('backup.warnMissingStore', { dbName, storeName, count: storeData.length }),
                     );
                     continue;
                 }
 
                 const skipped = await importStore(db, storeName, storeData, unzipped);
                 if (skipped > 0) {
-                    warnings.push(`${dbName}/${storeName}：${skipped} 条记录因备份中缺少图片数据被跳过`);
+                    warnings.push(t('backup.warnSkippedBlobs', { dbName, storeName, count: skipped }));
                 }
 
                 completedStores++;
@@ -686,11 +687,11 @@ async function importIndexedDB(
                     const percent = 20 + Math.floor((completedStores / Math.max(totalStores, 1)) * 70);
                     onProgress({
                         percent,
-                        message: `正在导入 ${dbName}/${storeName}...`,
+                        message: t('backup.importingStore', { dbName, storeName }),
                     });
                 }
             } catch {
-                warnings.push(`导入 ${dbName}/${storeName} 时出错，该部分数据可能不完整`);
+                warnings.push(t('backup.warnImportStoreError', { dbName, storeName }));
             }
         }
 
@@ -707,12 +708,12 @@ async function importIndexedDB(
  */
 export async function importAllData(file: File, onProgress?: ProgressCallback): Promise<string[]> {
     if (onProgress) {
-        onProgress({ percent: 0, message: '开始导入数据...' });
+        onProgress({ percent: 0, message: t('backup.startImport') });
     }
 
     // 解压 ZIP 文件
     if (onProgress) {
-        onProgress({ percent: 5, message: '正在解压文件...' });
+        onProgress({ percent: 5, message: t('backup.extractingZip') });
     }
 
     const buffer = await file.arrayBuffer();
@@ -727,21 +728,21 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
     // 校验备份文件有效性，避免拿错 zip 时清空设置还提示成功
     const metadataText = readText('metadata.json');
     if (!metadataText) {
-        throw new Error('不是有效的备份文件（缺少 metadata.json），请选择本应用导出的完整备份');
+        throw new Error(t('backup.errMissingMetadata'));
     }
     let metadata: Record<string, unknown>;
     try {
         metadata = JSON.parse(metadataText) as Record<string, unknown>;
     } catch {
-        throw new Error('备份文件的 metadata.json 已损坏，无法导入');
+        throw new Error(t('backup.errCorruptMetadata'));
     }
     if (metadata.incremental === true) {
-        throw new Error('不支持导入非完整备份文件，请选择完整备份文件');
+        throw new Error(t('backup.errNotFullBackup'));
     }
 
     // 读取 localStorage 数据
     if (onProgress) {
-        onProgress({ percent: 10, message: '正在清空 localStorage...' });
+        onProgress({ percent: 10, message: t('backup.clearingLocalStorage') });
     }
 
     const localStorageText = readText('localStorage.json');
@@ -774,12 +775,12 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
     }
 
     if (!localStorageText && Object.keys(indexedDBData).length === 0 && Object.keys(localForageData).length === 0) {
-        throw new Error('备份文件中没有可导入的数据，请确认选择的是完整备份');
+        throw new Error(t('backup.errEmptyBackup'));
     }
 
     const warnings: string[] = [];
     if (metadata.backupMode === 'config') {
-        warnings.push('这是仅配置备份，不包含画布图片和媒体文件；相关引用不会恢复');
+        warnings.push(t('backup.warnConfigOnlyBackup'));
     }
 
     // 清空现有 localStorage（仅白名单键），再写入备份数据
@@ -792,14 +793,14 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
     }
 
     if (onProgress) {
-        onProgress({ percent: 15, message: '正在导入 localStorage...' });
+        onProgress({ percent: 15, message: t('backup.importingLocalStorage') });
     }
 
     if (localStorageText) {
         try {
             importLocalStorage(JSON.parse(localStorageText));
         } catch {
-            warnings.push('localStorage 数据解析失败，设置未被恢复');
+            warnings.push(t('backup.warnLocalStorageFailed'));
         }
     }
 
@@ -808,15 +809,15 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
 
     // 导入 localforage（无限画布）数据
     if (onProgress) {
-        onProgress({ percent: 92, message: '正在导入无限画布数据...' });
+        onProgress({ percent: 92, message: t('backup.importingCanvas') });
     }
     const lfSkipped = await importLocalForage(localForageData, unzipped);
     if (lfSkipped > 0) {
-        warnings.push(`无限画布图片/媒体：${lfSkipped} 条因备份中缺少媒体数据被跳过`);
+        warnings.push(t('backup.warnCanvasSkippedBlobs', { count: lfSkipped }));
     }
 
     if (onProgress) {
-        onProgress({ percent: 100, message: '导入完成！' });
+        onProgress({ percent: 100, message: t('backup.importComplete') });
     }
 
     return warnings;

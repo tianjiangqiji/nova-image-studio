@@ -17,11 +17,23 @@ import {
 } from '@/lib/prompt-gallery-data';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { seededShuffle } from '@/lib/seeded-shuffle';
+import { useI18n } from '@/lib/i18n';
 
 const PROMPT_GALLERY_STEP = 20;
 const PROMPT_GALLERY_WIDE_STEP = 30;
 
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  '全部': 'promptGallery.categories.全部',
+  '海报': 'promptGallery.categories.海报',
+  '角色': 'promptGallery.categories.角色',
+  '电商': 'promptGallery.categories.电商',
+  UI: 'promptGallery.categories.UI',
+  '风格转换': 'promptGallery.categories.风格转换',
+  '其他': 'promptGallery.categories.其他',
+};
+
 const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMode?: boolean }) {
+  const { t, locale } = useI18n();
   const pageStep = wideMode ? PROMPT_GALLERY_WIDE_STEP : PROMPT_GALLERY_STEP;
   const [allPrompts, setAllPrompts] = useState<PromptWithKey[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,10 +68,10 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
         setLoading(false);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : '提示词广场加载失败');
+        setError(err instanceof Error ? err.message : t('promptGallery.loadFailed'));
         setLoading(false);
       });
-  }, []);
+  }, [t]);
 
   const handleShowDetail = useCallback((prompt: PromptWithKey) => {
     setDetailPrompt(prompt);
@@ -95,8 +107,10 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
       });
     }
 
-    const hasChinese = (text: string) => /[\u4e00-\u9fa5]/.test(text);
-    prompts = prompts.filter((prompt) => hasChinese(prompt.title) || hasChinese(prompt.content));
+    if (locale === 'zh-CN') {
+      const hasChinese = (text: string) => /[\u4e00-\u9fa5]/.test(text);
+      prompts = prompts.filter((prompt) => hasChinese(prompt.title) || hasChinese(prompt.content));
+    }
 
     if (selectedCategory !== ALL_CATEGORY) {
       prompts = prompts.filter((prompt) => prompt.category === selectedCategory);
@@ -112,7 +126,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
     }
 
     return prompts;
-  }, [allPrompts, blacklist, searchQuery, selectedCategory]);
+  }, [allPrompts, blacklist, locale, searchQuery, selectedCategory]);
 
   const filteredPrompts = useMemo(() => {
     const seed = `${searchQuery}\0${blacklist.join('\0')}\0${baseFilteredPrompts.map((prompt) => prompt.uniqueKey).join('\0')}`;
@@ -174,7 +188,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
-              placeholder="搜索提示词、标题或作者..."
+              placeholder={t('promptGallery.searchPlaceholder')}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               className="pl-9"
@@ -189,7 +203,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
                 className="cursor-pointer px-3 py-1 transition-colors hover:bg-primary/80"
                 onClick={() => setSelectedCategory(category)}
               >
-                {category}
+                {CATEGORY_LABEL_KEYS[category] ? t(CATEGORY_LABEL_KEYS[category] as 'promptGallery.categories.全部') : category}
               </Badge>
             ))}
           </div>
@@ -197,15 +211,22 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
 
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">
-            找到 {filteredPrompts.length} 个提示词{displayedPrompts.length < filteredPrompts.length ? ` · 显示 ${displayedPrompts.length} 个` : ''}
+            {t('promptGallery.countSummary', {
+              total: filteredPrompts.length,
+              shown: displayedPrompts.length < filteredPrompts.length
+                ? t('promptGallery.shownSuffix', { count: displayedPrompts.length })
+                : '',
+            })}
           </span>
           <Popover>
             <PopoverTrigger className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
-              <span>提示词来源</span>
+              <span>{t('promptGallery.sourcesBtn')}</span>
               <ExternalLink className="w-3 h-3" />
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72 p-2">
-              <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">提示词来源（{PROMPT_DATA_SOURCES.length}）</p>
+              <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">
+                {t('promptGallery.sourcesHeader', { count: PROMPT_DATA_SOURCES.length })}
+              </p>
               <div className="space-y-0.5">
                 {PROMPT_DATA_SOURCES.map((source) => (
                   <a
@@ -245,7 +266,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
 
         {filteredPrompts.length === 0 && (
           <div className="py-12 text-center text-muted-foreground">
-            没有找到匹配的提示词
+            {t('promptGallery.noMatches')}
           </div>
         )}
       </div>
@@ -254,7 +275,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
         <button
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className="fixed bottom-6 right-6 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95"
-          aria-label="回到顶部"
+          aria-label={t('promptGallery.scrollToTopAria')}
         >
           <ChevronUp className="h-5 w-5" />
         </button>

@@ -6,6 +6,7 @@ import { getImageSrc, type RefImageData } from '@/lib/job-store';
 import { getStoredBlob } from '@/lib/image-downloader';
 import { getOptimizationBadge, prepareUploadImage } from '@/lib/upload-image-cache';
 import { decodeSvgSourceValue, isLikelySvgMarkup } from '@/lib/svg-preview';
+import { t } from '@/lib/i18n';
 
 export interface ImageActionPayload {
   id?: string;
@@ -147,7 +148,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('图片读取失败'));
+    img.onerror = () => reject(new Error(t('errors.imageReadFailed')));
     img.src = src;
   });
 }
@@ -164,10 +165,10 @@ async function getClipboardImageBlob(blob: Blob): Promise<Blob> {
     : mimeType === 'image/png';
   if (supportsType) return blob;
   if (!mimeType.startsWith('image/')) {
-    throw new Error('当前文件不是可复制的图片格式');
+    throw new Error(t('errors.imageNotCopyableFormat'));
   }
   if (typeof document === 'undefined') {
-    throw new Error('当前环境不支持复制图片');
+    throw new Error(t('errors.clipboardImageUnsupported'));
   }
 
   const url = URL.createObjectURL(blob);
@@ -175,15 +176,15 @@ async function getClipboardImageBlob(blob: Blob): Promise<Blob> {
     const img = await loadImageElement(url);
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
-    if (!width || !height) throw new Error('图片尺寸读取失败');
+    if (!width || !height) throw new Error(t('errors.imageDimsFailed'));
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('当前浏览器不支持复制图片');
+    if (!ctx) throw new Error(t('errors.browserCopyImageUnsupported'));
     ctx.drawImage(img, 0, 0);
     const pngBlob = await canvasToPngBlob(canvas);
-    if (!pngBlob) throw new Error('图片格式转换失败');
+    if (!pngBlob) throw new Error(t('errors.imageConvertPngFailed'));
     return pngBlob;
   } finally {
     URL.revokeObjectURL(url);
@@ -245,7 +246,7 @@ async function resolveImagePayloadToBlobRaw(payload: ImageActionPayload): Promis
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.blob();
   }
-  throw new Error('无法读取图片');
+  throw new Error(t('errors.cannotReadImage'));
 }
 
 /** 对外入口：解析后统一补正 SVG 的 MIME，保证下载名/素材库/参考图走矢量路径。 */
@@ -277,7 +278,7 @@ export async function downloadImagePayload(payload: ImageActionPayload): Promise
 export async function copyImagePayload(payload: ImageActionPayload): Promise<void> {
   const blob = await resolveImagePayloadToBlob(payload);
   if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-    throw new Error('当前浏览器不支持复制图片');
+    throw new Error(t('errors.browserCopyImageUnsupported'));
   }
   const clipboardBlob = await getClipboardImageBlob(blob);
   await navigator.clipboard.write([new ClipboardItem({ [clipboardBlob.type || 'image/png']: clipboardBlob })]);
@@ -305,13 +306,13 @@ export async function addImagePayloadToAssets(payload: ImageActionPayload): Prom
 
 export async function applyImagePayloadAsReference(payload: ImageActionPayload): Promise<void> {
   const blob = await resolveImagePayloadToBlob(payload);
-  const fileName = payload.name || payload.id || '素材参考图';
+  const fileName = payload.name || payload.id || t('errors.refAssetFallbackName');
   const file = blob instanceof File
     ? blob
     : new File([blob], fileName, { type: blob.type || payload.mimeType || 'image/png' });
   const optimized = await prepareUploadImage(file);
   if (optimized.processedSize > MAX_REFERENCE_UPLOAD_SIZE_BYTES) {
-    throw new Error(`${fileName} 压缩后仍超过 10MB，无法作为图生图参考`);
+    throw new Error(t('errors.refOverLimit', { name: fileName }));
   }
   const refImage: RefImageData = {
     id: makeId('asset-ref'),
@@ -337,19 +338,19 @@ export async function applyAnnotatedImageAsReference(
 ): Promise<void> {
   const file = new File(
     [dataUrlToBlob(dataUrl)],
-    options?.name || '标注图片.png',
+    options?.name || t('errors.annotatedImageFilename'),
     { type: 'image/png' },
   );
   const optimized = await prepareUploadImage(file);
   if (optimized.processedSize > MAX_REFERENCE_UPLOAD_SIZE_BYTES) {
-    throw new Error('标注图片压缩后仍超过 10MB，无法作为图生图参考');
+    throw new Error(t('errors.annotatedOverLimit'));
   }
   const refImage: RefImageData = {
     id: makeId('anno-ref'),
-    name: optimized.name || options?.name || '标注图片',
+    name: optimized.name || options?.name || t('errors.annotatedImageName'),
     dataUrl: optimized.dataUrl,
     mimeType: optimized.mimeType,
-    badge: options?.badge || '标注',
+    badge: options?.badge || t('errors.annotatedBadge'),
   };
   window.dispatchEvent(new CustomEvent<UseAsImageReferenceDetail>(USE_AS_REFERENCE_EVENT, {
     detail: { refImages: [refImage], prompt },
@@ -363,23 +364,26 @@ export async function runImageAction(
   try {
     if (action === 'download') {
       await downloadImagePayload(payload);
-      dispatchImageActionToast('图片已开始下载', 'success');
+      dispatchImageActionToast(t('errors.toastImageDownloaded'), 'success');
       return;
     }
     if (action === 'copy') {
       await copyImagePayload(payload);
-      dispatchImageActionToast('图片已复制', 'success');
+      dispatchImageActionToast(t('errors.toastImageCopied'), 'success');
       return;
     }
     if (action === 'add-to-assets') {
       const result = await addImagePayloadToAssets(payload);
-      dispatchImageActionToast(result.alreadyExists ? '素材库已包含此图片' : '已添加到素材库', result.alreadyExists ? 'info' : 'success');
+      dispatchImageActionToast(
+        result.alreadyExists ? t('errors.toastAssetAlreadyExists') : t('errors.toastAssetAdded'),
+        result.alreadyExists ? 'info' : 'success',
+      );
       return;
     }
     await applyImagePayloadAsReference(payload);
-    dispatchImageActionToast('已添加为图生图参考', 'success');
+    dispatchImageActionToast(t('errors.toastAddedAsReference'), 'success');
   } catch (error) {
-    const message = error instanceof Error ? error.message : '图片操作失败';
-    dispatchImageActionToast(message.includes('Failed to fetch') ? '该图片源不允许本地保存或复制，请直接右键/长摁复制' : message, 'error');
+    const message = error instanceof Error ? error.message : t('errors.imageActionFailed');
+    dispatchImageActionToast(message.includes('Failed to fetch') ? t('errors.imageCorsSaveCopyBlocked') : message, 'error');
   }
 }

@@ -61,8 +61,8 @@ function makeRefItem(id: string, name: string, type = "image/png"): CanvasVideoM
 
 /** 最小可用视频插件：一个档位 facet + 首帧/参考图片/参考视频素材槽 + 提示词 textarea。 */
 const plugin: InstalledPlugin = {
-  id: "ccode-h3",
-  name: "Ccode H3 视频",
+  id: "ccode",
+  name: "Ccode API",
   version: "1.0.0",
   kind: "video",
   description: "",
@@ -150,7 +150,7 @@ describe("submitCanvasVideoGeneration", () => {
     expect(uploadPluginMediaMock).toHaveBeenCalledTimes(3);
     // 提交载荷：插件/凭据/模型/facet/字段（含提示词写入第一个 textarea 字段）/media 按槽分组
     expect(createPluginTaskMock).toHaveBeenCalledWith({
-      pluginId: "ccode-h3",
+      pluginId: "ccode",
       apiKey: "sk-test",
       baseUrl: "https://pro.ccode.vip",
       model: "minimax-h3-original-768p",
@@ -187,7 +187,7 @@ describe("submitCanvasVideoGeneration", () => {
 
     expect(imageToDataUrlMock).toHaveBeenCalledWith(ref.referenceImage);
     expect(uploadPluginMediaMock).toHaveBeenCalledWith(
-      "ccode-h3",
+      "ccode",
       expect.objectContaining({ name: "画布图.png" }),
       "images",
       expect.anything(),

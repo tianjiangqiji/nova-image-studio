@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { AlertTriangle, Eye, EyeOff, FolderOpen, Package, RotateCw } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ExternalLink, Eye, EyeOff, FolderOpen, Lock, Package, RotateCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   getCredentialVersion,
@@ -15,16 +16,23 @@ import {
   subscribePluginCredentials,
   subscribePluginRegistry,
 } from '@/lib/plugin-registry-client';
-import type { InstalledPlugin } from '@/lib/plugin-schema';
+import {
+  isPluginBaseUrlEditable,
+  localizePlugin,
+  pluginSupportsCapability,
+  resolvePluginCapabilities,
+  type InstalledPlugin,
+} from '@/lib/plugin-schema';
 
 /**
  * 设置 → 插件。
  *
- * 这一页是只读的清单：装、删、改插件包都要管理员上服务器操作插件目录，
- * 前端提供安装入口只会给出一条巨大的任意文件写入面。唯一可编辑的是凭据，
- * 因为凭据属于用户而不属于部署——和开源版图片模型「每个模型各存一份 key」一致。
+ * 按插件声明的能力分组区分：
+ * - 只有支持视频（video）的插件才在插件页提供视频 API Key 与基地址入口；
+ * - 若插件同时支持文本/图片，或仅支持文本/图片，文本与图片密钥统一前往「模型配置」填写。
  */
-export function PluginsSettings() {
+export function PluginsSettings({ onSwitchToModelsTab }: { onSwitchToModelsTab?: () => void } = {}) {
+  const { locale, t } = useI18n();
   const registry = useSyncExternalStore(
     subscribePluginRegistry,
     getPluginRegistrySnapshot,
@@ -45,11 +53,25 @@ export function PluginsSettings() {
     }
   };
 
+  const { videoPlugins, providerOnlyPlugins } = useMemo(() => {
+    const video: InstalledPlugin[] = [];
+    const providerOnly: InstalledPlugin[] = [];
+    for (const rawPlugin of registry.plugins) {
+      const plugin = localizePlugin(rawPlugin, locale);
+      if (pluginSupportsCapability(plugin, 'video')) {
+        video.push(plugin);
+      } else {
+        providerOnly.push(plugin);
+      }
+    }
+    return { videoPlugins: video, providerOnlyPlugins: providerOnly };
+  }, [locale, registry.plugins]);
+
   return (
     <div className="space-y-6">
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-medium">已安装的视频插件</h3>
+          <h3 className="text-base font-medium">{t('plugins.settings.title')}</h3>
           <Button
             variant="outline"
             size="sm"
@@ -58,12 +80,15 @@ export function PluginsSettings() {
             className="h-8 rounded-xl px-2.5 text-xs"
           >
             <RotateCw className={cn('mr-1 size-3.5', refreshing && 'animate-spin')} />
-            重新读取
+            {t('plugins.settings.reload')}
           </Button>
         </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          视频能力由插件包提供，安装与卸载插件需要管理员在服务器上操作插件目录。
-        </p>
+        {registry.providersLocked && (
+          <p className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-700 dark:text-amber-300">
+            <Lock className="size-3.5 shrink-0" />
+            {t('plugins.settings.providersLockedNotice')}
+          </p>
+        )}
         {registry.pluginsDir && (
           <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
             <FolderOpen className="mt-0.5 size-3.5 shrink-0" />
@@ -75,25 +100,58 @@ export function PluginsSettings() {
       {registry.plugins.length === 0 && registry.failures.length === 0 && (
         <div className="rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center">
           <Package className="mx-auto mb-2 size-6 text-muted-foreground" />
-          <p className="text-sm font-medium text-foreground">还没有安装任何插件</p>
+          <p className="text-sm font-medium text-foreground">{t('plugins.settings.emptyTitle')}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            把插件目录放进上面的路径后重启后端，这里就会出现它。
-            开发方式见仓库中的 <code className="font-mono">docs/plugins/</code>。
+            {t('plugins.settings.emptyDescPrefix')}
+            <code className="font-mono">docs/plugins/</code>
+            {t('plugins.settings.emptyDescSuffix')}
           </p>
         </div>
       )}
 
-      <div className="space-y-3">
-        {registry.plugins.map(plugin => (
-          <PluginCard key={plugin.id} plugin={plugin} />
-        ))}
-      </div>
+      {videoPlugins.length > 0 && (
+        <div className="space-y-3">
+          <div className="space-y-0.5">
+            <h4 className="text-sm font-medium text-foreground">{t('plugins.settings.videoSectionTitle', { count: videoPlugins.length })}</h4>
+            <p className="text-[11px] text-muted-foreground">
+              {t('plugins.settings.videoSectionDesc')}
+            </p>
+          </div>
+          {videoPlugins.map(plugin => (
+            <PluginCard
+              key={plugin.id}
+              plugin={plugin}
+              providersLocked={registry.providersLocked}
+              onSwitchToModelsTab={onSwitchToModelsTab}
+            />
+          ))}
+        </div>
+      )}
+
+      {providerOnlyPlugins.length > 0 && (
+        <div className="space-y-3">
+          <div className="space-y-0.5">
+            <h4 className="text-sm font-medium text-foreground">{t('plugins.settings.providerOnlySectionTitle', { count: providerOnlyPlugins.length })}</h4>
+            <p className="text-[11px] text-muted-foreground">
+              {t('plugins.settings.providerOnlySectionDesc')}
+            </p>
+          </div>
+          {providerOnlyPlugins.map(plugin => (
+            <PluginCard
+              key={plugin.id}
+              plugin={plugin}
+              providersLocked={registry.providersLocked}
+              onSwitchToModelsTab={onSwitchToModelsTab}
+            />
+          ))}
+        </div>
+      )}
 
       {registry.failures.length > 0 && (
         <div className="space-y-2">
           <h4 className="flex items-center gap-1.5 text-sm font-medium text-destructive">
             <AlertTriangle className="size-4" />
-            加载失败的插件目录（{registry.failures.length}）
+            {t('plugins.settings.failuresTitle', { count: registry.failures.length })}
           </h4>
           {registry.failures.map(failure => (
             <div key={failure.id} className="space-y-1 rounded-xl border border-destructive/30 bg-destructive/10 p-3">
@@ -102,7 +160,7 @@ export function PluginsSettings() {
             </div>
           ))}
           <p className="text-[11px] text-muted-foreground">
-            校验错误会精确到具体字段，按提示改完对应的 JSON 后重启后端即可。
+            {t('plugins.settings.failuresHint')}
           </p>
         </div>
       )}
@@ -110,13 +168,27 @@ export function PluginsSettings() {
   );
 }
 
-function PluginCard({ plugin }: { plugin: InstalledPlugin }) {
+function PluginCard({
+  plugin,
+  providersLocked,
+  onSwitchToModelsTab,
+}: {
+  plugin: InstalledPlugin;
+  providersLocked: boolean;
+  onSwitchToModelsTab?: () => void;
+}) {
+  const { t } = useI18n();
   const credentialVersion = useSyncExternalStore(
     subscribePluginCredentials,
     getCredentialVersion,
     () => 0,
   );
   const [showKey, setShowKey] = useState(false);
+  const capabilities = useMemo(() => resolvePluginCapabilities(plugin), [plugin]);
+  const hasVideo = capabilities.includes('video');
+  const hasTextOrImage = capabilities.includes('text') || capabilities.includes('image');
+  const isBaseUrlReadOnly = Boolean(providersLocked || !isPluginBaseUrlEditable(plugin));
+
   // 直接以 store 为唯一数据源，不另存一份草稿：草稿要用 effect 回填，
   // 而那会在另一个标签页改凭据时打断正在输入的内容。
   const credential = useMemo(
@@ -130,79 +202,145 @@ function PluginCard({ plugin }: { plugin: InstalledPlugin }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
-            <span
-              className={cn(
-                'inline-flex size-2 rounded-full',
-                credential.apiKey ? 'bg-emerald-500' : 'bg-amber-500',
-              )}
-              aria-hidden
-            />
+            {hasVideo && (
+              <span
+                className={cn(
+                  'inline-flex size-2 rounded-full',
+                  credential.apiKey ? 'bg-emerald-500' : 'bg-amber-500',
+                )}
+                aria-hidden
+              />
+            )}
             {plugin.name}
             <span className="font-mono text-[11px] font-normal text-muted-foreground">v{plugin.version}</span>
-            {!credential.apiKey && (
+            {plugin.sponsor?.badge && (
+              <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                {plugin.sponsor.badge}
+              </span>
+            )}
+            {capabilities.map(cap => (
+              <span key={cap} className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                {t(`plugins.capability.${cap}`)}
+              </span>
+            ))}
+            {hasVideo && !credential.apiKey && (
               <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-400">
-                待填写凭据
+                {t('plugins.settings.missingVideoKey')}
               </span>
             )}
           </p>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{plugin.description}</p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {plugin.sponsor?.summary || plugin.description}
+          </p>
           <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/80">
             <span className="rounded bg-muted px-1.5 py-0.5 font-mono">{plugin.id}</span>
-            <span>{plugin.models.length} 个模型</span>
+            {hasVideo && <span>{t('plugins.settings.videoModelCount', { count: plugin.models.length })}</span>}
             {plugin.author && <span>· {plugin.author}</span>}
             {plugin.homepage && (
               <a
                 href={plugin.homepage}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-primary hover:underline"
+                className="inline-flex items-center gap-0.5 text-primary hover:underline"
               >
-                主页
+                {t('common.homepage')}
+                <ExternalLink className="size-3" />
               </a>
             )}
           </p>
         </div>
       </div>
 
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="space-y-1">
-          <span className="text-[11px] font-medium text-foreground">{plugin.credential.label}</span>
-          <span className="relative block">
-            <Input
-              type={showKey ? 'text' : 'password'}
-              value={credential.apiKey}
-              placeholder="填写后即可在视频工作台提交任务"
-              autoComplete="off"
-              onChange={event => setPluginCredential(plugin.id, { apiKey: event.target.value })}
-              className="h-8 rounded-xl pr-8 text-xs"
-            />
-            <button
+      {hasVideo ? (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-[11px] font-medium text-foreground">{plugin.credential.label}</span>
+              <span className="relative block">
+                <Input
+                  type={showKey ? 'text' : 'password'}
+                  value={credential.apiKey}
+                  placeholder={t('plugins.settings.videoKeyPlaceholder')}
+                  autoComplete="off"
+                  onChange={event => setPluginCredential(plugin.id, { apiKey: event.target.value })}
+                  className="h-8 rounded-xl pr-8 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey(prev => !prev)}
+                  aria-label={showKey ? t('plugins.settings.hideKey') : t('plugins.settings.showKey')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                </button>
+              </span>
+            </label>
+
+            <label className="space-y-1">
+              <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
+                <span>{t('plugins.settings.videoBaseUrl')}</span>
+                {isBaseUrlReadOnly && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-normal text-muted-foreground">
+                    <Lock className="size-3" />
+                    {t('plugins.settings.locked')}
+                  </span>
+                )}
+              </span>
+              <Input
+                type="text"
+                value={credential.baseUrl}
+                readOnly={isBaseUrlReadOnly}
+                disabled={isBaseUrlReadOnly}
+                placeholder={plugin.credential.defaultBaseUrl || 'https://...'}
+                onChange={event => setPluginCredential(plugin.id, { baseUrl: event.target.value })}
+                className="h-8 rounded-xl text-xs"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-muted-foreground">
+            <span>
+              {t('plugins.settings.credentialNote')}
+              {hasTextOrImage && t('plugins.settings.credentialTextImageNote')}
+            </span>
+            {hasTextOrImage && onSwitchToModelsTab && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onSwitchToModelsTab}
+                className="h-7 rounded-lg px-2 text-[11px] gap-1 shrink-0"
+              >
+                {t('plugins.settings.goToModels')}
+                <ArrowRight className="size-3" />
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+          <div className="space-y-0.5">
+            <p className="text-foreground font-medium">{t('plugins.settings.providerOnlyNoteTitle')}</p>
+            <p>
+              {t('plugins.settings.providerOnlyDefaultUrl')}
+              <code className="ml-1 font-mono text-foreground">{plugin.credential.defaultBaseUrl || t('plugins.settings.notSet')}</code>
+              {t('plugins.settings.providerOnlySuffix')}
+            </p>
+          </div>
+          {onSwitchToModelsTab && (
+            <Button
               type="button"
-              onClick={() => setShowKey(prev => !prev)}
-              aria-label={showKey ? '隐藏密钥' : '显示密钥'}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              variant="outline"
+              size="sm"
+              onClick={onSwitchToModelsTab}
+              className="h-7 rounded-lg px-2.5 text-[11px] gap-1 shrink-0"
             >
-              {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-            </button>
-          </span>
-        </label>
-
-        <label className="space-y-1">
-          <span className="text-[11px] font-medium text-foreground">API 基地址</span>
-          <Input
-            type="text"
-            value={credential.baseUrl}
-            placeholder={plugin.credential.defaultBaseUrl || 'https://...'}
-            onChange={event => setPluginCredential(plugin.id, { baseUrl: event.target.value })}
-            className="h-8 rounded-xl text-xs"
-          />
-        </label>
-      </div>
-
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        凭据只保存在当前浏览器，不会写入服务器数据库；提交任务时随请求转发，服务端仅用于调用该插件
-        在 <code className="font-mono">manifest.permissions.hosts</code> 里申报过的主机。
-      </p>
+              {t('plugins.settings.addInModels')}
+              <ArrowRight className="size-3" />
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { PromptOptimizeDialog } from '@/components/PromptOptimizeDialog';
 import { streamPromptOptimize, type StreamPromptOptimizeHandle } from '@/lib/prompt-optimize-client';
 import type { RefImageData } from '@/lib/job-store';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
 import { GifParametersPanel, type GifUploadedRef } from '@/components/gif/GifParametersPanel';
 import { GifReviewPanel } from '@/components/gif/GifReviewPanel';
@@ -70,6 +71,7 @@ interface PersistedSettings {
 }
 
 export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigureApiKey, onError, showToast }: GifGenerationWorkspaceProps) {
+  const { t } = useI18n();
   const workflow = useGifWorkflow();
   const gifModelOptions = useMemo(() => getGifCompatibleModels(), []);
 
@@ -241,11 +243,11 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
     if (nativeGifActive) return;
     const files = Array.from(fileList).filter(file => file.type.startsWith('image/'));
     if (files.length === 0) {
-      setUploadError('请选择图片文件');
+      setUploadError(t('gif.errors.selectImage' as never) || t('reversePrompt.errors.selectImage'));
       return;
     }
     if (refFiles.length + files.length > GIF_MAX_REF_IMAGES) {
-      setUploadError(`最多上传 ${GIF_MAX_REF_IMAGES} 张参考图`);
+      setUploadError(t('gif.errors.maxRefLimit', { max: GIF_MAX_REF_IMAGES }));
       return;
     }
 
@@ -256,7 +258,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
       for (const file of files) {
         const optimized = await prepareUploadImage(file);
         if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-          setUploadError(`文件过大: ${file.name}，压缩后仍超过 10MB`);
+          setUploadError(t('reversePrompt.errors.fileTooLarge', { name: file.name }));
           continue;
         }
         accepted.push({
@@ -274,11 +276,11 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
         return uniqueNew.length > 0 ? [...prev, ...uniqueNew] : prev;
       });
     } catch {
-      setUploadError('文件读取失败');
+      setUploadError(t('reversePrompt.errors.fileReadFailed'));
     } finally {
       setUploading(false);
     }
-  }, [refFiles.length, nativeGifActive]);
+  }, [refFiles.length, nativeGifActive, t]);
 
   const handleDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -358,14 +360,14 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
     try {
       await workflow.submitGrid(submitInput);
     } catch (error) {
-      const message = error instanceof Error ? error.message : '提交失败';
-      if (message === '请先配置 API 密钥') {
+      const message = error instanceof Error ? error.message : t('gif.errors.submitFailed');
+      if (message === t('gif.errors.needGifModel') || message === '请先配置 API 密钥' || message === t('missingApiKey.title')) {
         setMissingKeyOpen(true);
       } else {
         onError(message);
       }
     }
-  }, [hasApiKey, onError, submitInput, workflow]);
+  }, [hasApiKey, onError, submitInput, t, workflow]);
 
   const handleSubmitClick = useCallback(() => {
     if (!prompt.trim()) return;
@@ -398,7 +400,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
   const handleTuneGenerate = useCallback(async () => {
     setModeChoiceOpen(false);
     if (!workflow.gridImageUrl) {
-      onError('无法读取网格图，请重新生成');
+      onError(t('gif.errors.cannotReadGrid'));
       return;
     }
     setExtracting(true);
@@ -407,11 +409,11 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
       setExtractedGrid(grid);
       setTunerOpen(true);
     } catch (error) {
-      onError(error instanceof Error ? error.message : '切帧失败');
+      onError(error instanceof Error ? error.message : t('gif.errors.extractFailed'));
     } finally {
       setExtracting(false);
     }
-  }, [workflow.gridImageUrl, onError]);
+  }, [workflow.gridImageUrl, onError, t]);
 
   const handleTunerGenerate = useCallback((frames: ImageData[]) => {
     workflow.encodeTunedGif(frames, { loop, frameDelayMs, loopCount, framePadding });
@@ -450,11 +452,11 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
         ? { jobId: workflow.job.id, imageRef: workflow.job.gridImageRef, imageIndex: 0 }
         : undefined,
       sourceKind: 'gif',
-      sourceLabel: workflow.job.nativeGif ? '原生 GIF 结果' : 'GIF 网格图',
+      sourceLabel: workflow.job.nativeGif ? t('gif.nativeResultTitle') : t('gif.nativeGridResultLabel'),
       sourceRef: workflow.job.id,
       prompt: workflow.job.prompt,
     };
-  }, [workflow.gridImageUrl, workflow.job]);
+  }, [t, workflow.gridImageUrl, workflow.job]);
 
   return (
     <div ref={dropRef} className="space-y-4">
@@ -525,7 +527,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
             setRefreshCooldownActive(true);
             setRefreshCooldownEnd(Date.now() + 5000);
             void workflow.refreshFromServer((msg) => {
-            const type = (msg.includes('失败') || msg.includes('错误')) ? 'error' as const : 'info' as const;
+            const type = (msg.includes('失败') || msg.includes('错误') || /\b(failed|error)\b/i.test(msg)) ? 'error' as const : 'info' as const;
             if (showToast) showToast(msg, type);
             else onError(msg);
             });
@@ -539,14 +541,14 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
 
       <p className="text-xs text-muted-foreground leading-relaxed">
         {nativeGifActive
-          ? '原生 GIF 模式直接获取并播放上游结果，无需切图。若上游返回静态图，将保留原始文件并提示实际格式。'
-          : '生成 4 列 × 3 行的 12 帧网格图，再在本地切片合成 GIF。网格图分辨率为 3264×2448，单帧 816×816。'}
+          ? t('gif.footerNativeDesc')
+          : t('gif.footerGridDesc')}
       </p>
 
       {previewOpen && workflow.gridImageUrl && createPortal(
         <HistoryImagePreview
           images={[workflow.gridImageUrl]}
-          alt={workflow.job?.nativeGif ? '原生 GIF 生成结果' : 'GIF 网格底图'}
+          alt={workflow.job?.nativeGif ? t('gif.nativeResultAlt') : t('gif.gridAlt')}
           onClose={() => setPreviewOpen(false)}
           actionPayloads={gridActionPayload ? [gridActionPayload] : undefined}
         />,
@@ -555,9 +557,9 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
 
       {overwriteOpen && createPortal(
         <ConfirmDialog
-          title="覆盖当前工作流？"
-          message="当前已有一个未完成或未导出的动图任务，重新生成将清空它。是否继续？"
-          confirmText="覆盖并重新生成"
+          title={t('gif.overwriteTitle')}
+          message={t('gif.overwriteMsg')}
+          confirmText={t('gif.overwriteConfirm')}
           onConfirm={() => {
             setOverwriteOpen(false);
             void performSubmit();
@@ -569,9 +571,9 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
 
       {resetOpen && createPortal(
         <ConfirmDialog
-          title="清空当前工作流？"
-          message="将删除本地缓存的生成结果和当前任务，注意保存好已生成的 GIF。是否继续？"
-          confirmText="清空"
+          title={t('gif.resetWorkflowTitle')}
+          message={t('gif.resetWorkflowMsg')}
+          confirmText={t('common.clear')}
           onConfirm={() => {
             setResetOpen(false);
             void workflow.resetJob();
@@ -600,7 +602,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-background/80 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3 text-muted-foreground">
             <Loader2 className="h-7 w-7 animate-spin text-primary" />
-            <span className="text-sm">正在切分网格帧…</span>
+            <span className="text-sm">{t('gif.extractingFrames')}</span>
           </div>
         </div>,
         document.body,

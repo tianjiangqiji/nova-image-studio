@@ -2,7 +2,7 @@
 // 统一通过 /api/nova/proxy/text 按文本协议转发。
 
 import {
-  REVERSE_PROMPT_TEMPLATES,
+  getReversePromptTemplate,
   type ReversePromptMode,
   type ReversePromptModelId,
 } from '@/lib/reverse-prompt-config';
@@ -12,6 +12,7 @@ import {
   handleSimpleTextStreamEvent,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { getLocale, t } from '@/lib/i18n';
 import { readSseStream } from '@/lib/sse-stream-parser';
 
 export interface StreamReverseInput {
@@ -70,7 +71,7 @@ async function streamTextProtocol(
     protocol,
     input.model,
     [
-      { type: 'text', text: REVERSE_PROMPT_TEMPLATES[input.mode] },
+      { type: 'text', text: getReversePromptTemplate(input.mode, getLocale()) },
       { type: 'image', imageDataUrl: input.imageDataUrl, mimeType: input.mimeType },
     ],
     { stream: true, reasoningEffort: 'high' }
@@ -94,7 +95,7 @@ async function streamTextProtocol(
     throw await readHttpError(response);
   }
   if (!response.body) {
-    throw new Error('响应没有可读流');
+    throw new Error(t('reversePrompt.errors.noReadableStream'));
   }
 
   let accumulated = '';
@@ -160,7 +161,7 @@ function normalizeStreamError(error: unknown): Error {
       || lower.includes('econnreset')
       || lower.includes('terminated')
     ) {
-      return new Error('网络连接失败，请检查网络后重试');
+      return new Error(t('reversePrompt.errors.networkFailed'));
     }
     return error;
   }

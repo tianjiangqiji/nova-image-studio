@@ -9,6 +9,7 @@ import { formatBytes } from "@/lib/plugin-media-config";
 import { getUploadProgress, subscribeUploadProgress, type CanvasUploadItemProgress } from "../lib/canvas-video-upload-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
 import { Spinner } from "./canvas-ui";
+import { t as translate, useI18n } from "@/lib/i18n";
 
 /** 上传在总进度里占的比重（与宿主视频工作台一致：生成通常远比上传久）。 */
 const UPLOAD_WEIGHT = 0.4;
@@ -17,13 +18,16 @@ const UPLOAD_WEIGHT = 0.4;
 const EMPTY_ITEMS: CanvasUploadItemProgress[] = [];
 
 /** 兜底状态文案：各生成态在遮罩里有专属文案（带计数/上游状态），这里只兜未列举的状态。 */
-const STATUS_LABELS: Record<string, string> = {
-  uploading: "上传素材",
-  submitting: "提交中…",
-  queued: "排队中",
-  processing: "生成中",
-  loading: "加载中",
-};
+function getStatusLabel(status: string): string {
+  switch (status) {
+    case "uploading": return translate("canvas.progressUploading");
+    case "submitting": return translate("canvas.progressSubmitting");
+    case "queued": return translate("canvas.progressQueued");
+    case "processing": return translate("canvas.progressProcessing");
+    case "loading": return translate("canvas.progressLoading");
+    default: return translate("canvas.progressProcessing");
+  }
+}
 
 type NodeProgressOverlayProps = {
   data: CanvasNodeData;
@@ -138,17 +142,18 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
   const videoProgress = data.metadata?.videoProgress;
   const summary = computeNodeProgress(items, videoProgress);
 
+  useI18n();
   const uploadingCount = items.filter((item) => item.status === "uploading").length;
   const failedCount = items.filter((item) => item.status === "failed").length;
   // 状态行：视频优先展示上游感知的细节；图片保持原有简洁文案
   const statusText =
     isVideo && items.length > 0
       ? status === "uploading" && uploadingCount > 0
-        ? `上传素材 ${uploadingCount}/${items.length}`
+        ? translate("canvas.uploadingRatio", { done: uploadingCount, total: items.length })
         : summary.uploadDoneCount < summary.uploadTotalCount
-          ? `已上传 ${summary.uploadDoneCount}/${summary.uploadTotalCount}`
-          : STATUS_LABELS[status] || "生成中"
-      : STATUS_LABELS[status] || "生成中";
+          ? translate("canvas.uploadedRatio", { done: summary.uploadDoneCount, total: summary.uploadTotalCount })
+          : getStatusLabel(status)
+      : getStatusLabel(status);
 
   const [refreshing, setRefreshing] = useState(false);
 
@@ -161,7 +166,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
         <div className="w-full max-w-[16rem] space-y-1.5">
           <ProgressBar percent={summary.totalPercent ?? 0} indeterminate={summary.totalPercent === null} />
           {typeof videoProgress === "number" && (
-            <p className="text-center text-[10px] text-muted-foreground">上游进度 {Math.round(videoProgress)}%</p>
+            <p className="text-center text-[10px] text-muted-foreground">{translate("canvas.upstreamProgress", { percent: Math.round(videoProgress) })}</p>
           )}
         </div>
       )}
@@ -196,7 +201,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
                 {item.status === "done"
                   ? formatBytes(item.bytes || item.loaded)
                   : item.status === "failed"
-                    ? "失败"
+                    ? translate("canvas.failedShort")
                     : item.bytes > 0
                       ? `${formatBytes(item.loaded)}/${formatBytes(item.bytes)}`
                       : formatBytes(item.loaded)}
@@ -206,7 +211,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
         </ul>
       )}
       {isVideo && failedCount > 0 && (
-        <span className="max-w-[16rem] text-[10px] text-destructive">有 {failedCount} 个素材上传失败，任务将被中止</span>
+        <span className="max-w-[16rem] text-[10px] text-destructive">{translate("canvas.uploadFailedAbortHint", { count: failedCount })}</span>
       )}
 
       {taskId && onRefreshProgress && (
@@ -220,7 +225,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
           }}
         >
           <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-          获取当前进度
+          {translate("canvas.checkCurrentProgress")}
         </button>
       )}
     </div>

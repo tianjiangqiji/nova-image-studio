@@ -37,6 +37,7 @@ const NETWORK_ERROR_FRAGMENTS = [
   'network request failed',
   'load failed',
   'network connection was lost',
+  'network connection failed',
   'econnreset',
   'socket hang up',
   'terminated',

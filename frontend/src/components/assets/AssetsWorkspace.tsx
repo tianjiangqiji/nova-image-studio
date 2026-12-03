@@ -54,6 +54,7 @@ import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
 import { svgBlobToPngDataUrl } from '@/lib/svg-raster';
 import { prepareUploadImage } from '@/lib/upload-image-cache';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 
 interface AssetsWorkspaceProps {
   wideMode?: boolean;
@@ -63,15 +64,15 @@ interface AssetsWorkspaceProps {
 const SETTINGS_KEY = 'nova-assets-settings';
 const PAGE_SIZE = 48;
 const PROMPT_TAG = '提示词';
-const SORT_OPTIONS: Array<{ value: 'newest' | 'oldest' | 'used'; label: string }> = [
-  { value: 'newest', label: '最新添加' },
-  { value: 'oldest', label: '最早添加' },
-  { value: 'used', label: '最近使用' },
+const SORT_OPTIONS: Array<{ value: 'newest' | 'oldest' | 'used'; labelKey: 'assets.sortNewest' | 'assets.sortOldest' | 'assets.sortUsed' }> = [
+  { value: 'newest', labelKey: 'assets.sortNewest' },
+  { value: 'oldest', labelKey: 'assets.sortOldest' },
+  { value: 'used', labelKey: 'assets.sortUsed' },
 ];
-const VIEW_SIZE_OPTIONS: Array<{ value: AssetViewSize; label: string }> = [
-  { value: 'compact', label: '小' },
-  { value: 'normal', label: '大' },
-  { value: 'large', label: '详细' },
+const VIEW_SIZE_OPTIONS: Array<{ value: AssetViewSize; labelKey: 'assets.viewCompact' | 'assets.viewNormal' | 'assets.viewLarge' }> = [
+  { value: 'compact', labelKey: 'assets.viewCompact' },
+  { value: 'normal', labelKey: 'assets.viewNormal' },
+  { value: 'large', labelKey: 'assets.viewLarge' },
 ];
 type AssetViewSize = 'compact' | 'normal' | 'large';
 type AssetSettings = { sort: 'newest' | 'oldest' | 'used'; viewSize: AssetViewSize };
@@ -97,7 +98,7 @@ function isImageAsset(asset: AssetItem): asset is ImageAsset {
   return asset.kind !== 'text';
 }
 
-function uniqueTags(assets: AssetItem[]): string[] {
+function uniqueTags(assets: AssetItem[], locale: string): string[] {
   const tags = new Set<string>();
   let hasTextAsset = false;
   for (const asset of assets) {
@@ -107,7 +108,7 @@ function uniqueTags(assets: AssetItem[]): string[] {
     }
     for (const tag of asset.tags) tags.add(tag);
   }
-  const imageTags = Array.from(tags).sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  const imageTags = Array.from(tags).sort((a, b) => a.localeCompare(b, locale === 'zh-CN' ? 'zh-Hans-CN' : 'en'));
   return hasTextAsset ? [PROMPT_TAG, ...imageTags.filter(tag => tag !== PROMPT_TAG)] : imageTags;
 }
 
@@ -178,6 +179,7 @@ function useDebouncedValue(value: string, delay: number) {
 }
 
 function StorageEstimate({ totalBytes }: { totalBytes: number }) {
+  const { t: tr } = useI18n();
   const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
 
   useEffect(() => {
@@ -195,14 +197,17 @@ function StorageEstimate({ totalBytes }: { totalBytes: number }) {
   const lowSpace = typeof usage === 'number' && typeof quota === 'number' && quota > 0
     && (usage / quota >= 0.9 || quota - usage <= 250 * 1024 * 1024);
   const browserUsage = usage && quota
-    ? ` · 浏览器 ${(usage / 1024 / 1024).toFixed(0)} / ${(quota / 1024 / 1024).toFixed(0)} MB`
+    ? tr('assets.browserUsage', {
+        usage: (usage / 1024 / 1024).toFixed(0),
+        quota: (quota / 1024 / 1024).toFixed(0),
+      })
     : '';
 
   return (
     <span className={cn('inline-flex items-center gap-1 text-xs', lowSpace ? 'text-warning' : 'text-muted-foreground')}>
       <HardDrive className="h-3.5 w-3.5" />
-      素材 {formatAssetSize(totalBytes)}{browserUsage}
-      {lowSpace && <span className="font-medium"> · 空间偏紧，请清理素材</span>}
+      {tr('assets.storageSummary', { size: formatAssetSize(totalBytes) })}{browserUsage}
+      {lowSpace && <span className="font-medium">{tr('assets.lowSpaceWarning')}</span>}
     </span>
   );
 }
@@ -266,6 +271,7 @@ function AssetThumbnail({
 }
 
 export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorkspaceProps) {
+  const { t: tr, locale } = useI18n();
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -352,7 +358,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
   }, [debouncedQuery, selectedSource, selectedTag, sort]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const allTags = useMemo(() => uniqueTags(assets), [assets]);
+  const allTags = useMemo(() => uniqueTags(assets, locale), [assets, locale]);
   const sources = useMemo<AssetSourceKind[]>(() => Array.from(new Set(assets.map(asset => asset.sourceKind))).sort(), [assets]);
   const totalBytes = useMemo(() => {
     const seen = new Set<string>();
@@ -368,8 +374,9 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
   }, [assets]);
   const selectedCount = selectedAssetIds.size;
   const allVisibleSelected = visibleAssets.length > 0 && visibleAssets.every(asset => selectedAssetIds.has(asset.id));
-  const selectedSourceLabel = selectedSource ? getSourceKindLabel(selectedSource as AssetSourceKind) : '全部来源';
-  const sortLabel = SORT_OPTIONS.find(option => option.value === sort)?.label || '最新添加';
+  const selectedSourceLabel = selectedSource ? getSourceKindLabel(selectedSource as AssetSourceKind) : tr('assets.allSources');
+  const sortOption = SORT_OPTIONS.find(option => option.value === sort);
+  const sortLabel = sortOption ? tr(sortOption.labelKey) : tr('assets.sortNewest');
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
@@ -404,7 +411,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
   const handleImportFiles = useCallback(async (files: FileList | File[]) => {
     const images = Array.from(files).filter(file => file.type.startsWith('image/'));
     if (images.length === 0) {
-      dispatchImageActionToast('请选择图片文件', 'error');
+      dispatchImageActionToast(tr('assets.toastSelectImage'), 'error');
       return;
     }
     setImporting(true);
@@ -415,35 +422,35 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           blob: file,
           name: file.name,
           sourceKind: 'manual',
-          sourceLabel: '手动导入',
+          sourceLabel: tr('assets.manualImportLabel'),
           sourceRef: file.name,
         });
         imported++;
       }
       await reload();
-      dispatchImageActionToast(`已导入 ${imported} 张图片`, 'success');
+      dispatchImageActionToast(tr('assets.toastImportedImages', { count: imported }), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '导入素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastImportFailed'), 'error');
     } finally {
       setImporting(false);
     }
-  }, [reload]);
+  }, [reload, tr]);
 
   const saveTextAsset = useCallback(async () => {
     try {
       await addTextAsset({
         content: textContent,
         sourceKind: 'manual',
-        sourceLabel: '手动导入',
+        sourceLabel: tr('assets.manualImportLabel'),
       });
       setTextContent('');
       setTextDialogOpen(false);
       await reload();
-      dispatchImageActionToast('提示词素材已保存', 'success');
+      dispatchImageActionToast(tr('assets.toastPromptSaved'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastPromptSaveFailed'), 'error');
     }
-  }, [reload, textContent]);
+  }, [reload, textContent, tr]);
 
   const openEdit = useCallback((asset: ImageAsset) => {
     setEditingAsset(asset);
@@ -463,11 +470,11 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       });
       setEditingAsset(null);
       await reload();
-      dispatchImageActionToast('素材已更新', 'success');
+      dispatchImageActionToast(tr('assets.toastUpdated'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '更新素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastUpdateFailed'), 'error');
     }
-  }, [editName, editNote, editTags, editingAsset, metadataGenerating, reload]);
+  }, [editName, editNote, editTags, editingAsset, metadataGenerating, reload, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!deleteTarget) return;
@@ -475,11 +482,11 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       await deleteAsset(deleteTarget.id);
       setDeleteTarget(null);
       await reload();
-      dispatchImageActionToast('素材已删除', 'success');
+      dispatchImageActionToast(tr('assets.toastDeleted'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '删除素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastDeleteFailed'), 'error');
     }
-  }, [deleteTarget, reload]);
+  }, [deleteTarget, reload, tr]);
 
   const confirmDeleteSelected = useCallback(async () => {
     if (selectedAssetIds.size === 0 || bulkDeleting) return;
@@ -499,13 +506,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
         return next;
       });
       await reload();
-      dispatchImageActionToast(`已删除 ${deletedCount} 项素材`, 'success');
+      dispatchImageActionToast(tr('assets.toastDeletedSelected', { count: deletedCount }), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '删除选中素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastDeleteSelectedFailed'), 'error');
     } finally {
       setBulkDeleting(false);
     }
-  }, [assets, bulkDeleting, reload, selectedAssetIds]);
+  }, [assets, bulkDeleting, reload, selectedAssetIds, tr]);
 
   const toggleAssetSelection = useCallback((assetId: string) => {
     setSelectedAssetIds(prev => {
@@ -534,8 +541,9 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
     setPacking(true);
     try {
       const zip = new JSZip();
-      let readme = '我的素材导出\n\n';
+      let readme = tr('assets.exportHeader');
       let count = 0;
+      const noneLabel = `(${tr('common.none')})`;
       for (const asset of assets.filter(item => selectedAssetIds.has(item.id))) {
         if (isTextAsset(asset)) {
           zip.file(getTextEntryName(asset), asset.content);
@@ -547,13 +555,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
         const fileName = getZipEntryName(asset);
         zip.file(fileName, blob);
         readme += `${fileName}\n`;
-        readme += `  名称: ${asset.name}\n`;
-        readme += `  来源: ${asset.sourceLabel}\n`;
-        readme += `  标签: ${asset.tags.join('、') || '(无)'}\n`;
-        readme += `  备注: ${asset.note || '(无)'}\n\n`;
+        readme += tr('assets.exportItemName', { name: asset.name });
+        readme += tr('assets.exportItemSource', { source: asset.sourceLabel });
+        readme += tr('assets.exportItemTags', { tags: asset.tags.join(locale === 'zh-CN' ? '、' : ', ') || noneLabel });
+        readme += tr('assets.exportItemNote', { note: asset.note || noneLabel });
         count++;
       }
-      if (count === 0) throw new Error('没有可导出的素材');
+      if (count === 0) throw new Error(tr('assets.errors.noExportable'));
       zip.file('README.txt', readme);
       const content = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(content);
@@ -564,13 +572,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       link.click();
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      dispatchImageActionToast(`已打包 ${count} 项素材`, 'success');
+      dispatchImageActionToast(tr('assets.toastPacked', { count }), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '打包下载失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastPackFailed'), 'error');
     } finally {
       setPacking(false);
     }
-  }, [assets, packing, selectedAssetIds]);
+  }, [assets, locale, packing, selectedAssetIds, tr]);
 
   const generateEditMetadata = useCallback(async () => {
     if (!editingAsset || metadataGenerating) return;
@@ -578,14 +586,14 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
     try {
       textModel = requireDefaultConfiguredTextModel('imageDescribe');
     } catch {
-      dispatchImageActionToast('请先在设置中完成图片描述默认文本模型配置', 'error');
+      dispatchImageActionToast(tr('assets.toastNeedDescribeModel'), 'error');
       return;
     }
     setMetadataGenerating(true);
     setMetadataSuggestion(null);
     try {
       const blob = await getAssetBlob(editingAsset.id);
-      if (!blob) throw new Error('无法读取素材图片');
+      if (!blob) throw new Error(tr('assets.errors.cannotReadBlob'));
       const imageDataUrl = await prepareAssetMetadataImage(editingAsset, blob);
       const suggestion = await generateAssetMetadata({
         apiKey: textModel.apiKey,
@@ -598,11 +606,11 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       });
       setMetadataSuggestion(suggestion);
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '生成素材信息失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastGenerateMetaFailed'), 'error');
     } finally {
       setMetadataGenerating(false);
     }
-  }, [editName, editNote, editTags, editingAsset, metadataGenerating]);
+  }, [editName, editNote, editTags, editingAsset, metadataGenerating, tr]);
 
   const applyMetadataSuggestion = useCallback(() => {
     if (!metadataSuggestion || metadataGenerating) return;
@@ -616,9 +624,9 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
     <section className={cn('min-w-0 space-y-4 overflow-hidden', wideMode && 'xl:flex xl:h-full xl:min-h-0 xl:flex-col')}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h3 className="text-base font-medium text-foreground">我的素材</h3>
+          <h3 className="text-base font-medium text-foreground">{tr('assets.title')}</h3>
           <div className="flex flex-wrap items-center gap-3">
-            <p className="text-xs text-muted-foreground">共 {assets.length} 项 · 当前 {filteredAssets.length} 项</p>
+            <p className="text-xs text-muted-foreground">{tr('assets.summaryCount', { total: assets.length, filtered: filteredAssets.length })}</p>
             <StorageEstimate totalBytes={totalBytes} />
           </div>
         </div>
@@ -631,7 +639,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
             className="gap-1.5 text-muted-foreground hover:text-destructive"
           >
             {bulkDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-            {selectedCount > 0 ? `删除 (${selectedCount})` : '删除'}
+            {selectedCount > 0 ? tr('assets.deleteCount', { count: selectedCount }) : tr('common.delete')}
           </Button>
           <Button
             variant="default"
@@ -641,7 +649,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
             className="gap-1.5"
           >
             {packing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileArchive className="h-3.5 w-3.5" />}
-            {selectedCount > 0 ? `打包下载 (${selectedCount})` : '打包下载'}
+            {selectedCount > 0 ? tr('assets.zipCount', { count: selectedCount }) : tr('assets.zipAll')}
           </Button>
           <input
             ref={fileInputRef}
@@ -656,11 +664,11 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           />
           <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={importing} className="gap-1.5">
             {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            导入图片
+            {tr('assets.importImageBtn')}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setTextDialogOpen(true)} className="gap-1.5">
             <FileText className="h-3.5 w-3.5" />
-            新建提示词
+            {tr('assets.newPromptBtn')}
           </Button>
         </div>
       </div>
@@ -672,7 +680,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
             <Input
               value={query}
               onChange={event => setQuery(event.target.value)}
-              placeholder="搜索名称、标签、备注、来源、提示词"
+              placeholder={tr('assets.searchPlaceholder')}
               className="pl-8"
             />
             {query && (
@@ -680,7 +688,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                 type="button"
                 onClick={() => setQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                title="清空搜索"
+                title={tr('canvas.clearSearch')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -689,13 +697,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           <Popover open={sourcePopoverOpen} onOpenChange={setSourcePopoverOpen}>
             <PopoverTrigger asChild>
               <Button variant="outline" size="sm" className="justify-between gap-2">
-                来源：{selectedSourceLabel}
+                {tr('assets.sourcePrefix', { label: selectedSourceLabel })}
                 <ChevronDown className="h-3.5 w-3.5 opacity-70" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-48 p-2">
               <div className="space-y-1">
-                {[{ value: '', label: '全部来源' }, ...sources.map(source => ({ value: source, label: getSourceKindLabel(source) }))].map(option => (
+                {[{ value: '', label: tr('assets.allSources') }, ...sources.map(source => ({ value: source, label: getSourceKindLabel(source) }))].map(option => (
                   <button
                     key={option.value || 'all'}
                     type="button"
@@ -718,7 +726,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           <Popover open={sortPopoverOpen} onOpenChange={setSortPopoverOpen}>
             <PopoverTrigger asChild>
               <Button variant="outline" size="sm" className="justify-between gap-2">
-                排序：{sortLabel}
+                {tr('assets.sortPrefix', { label: sortLabel })}
                 <ChevronDown className="h-3.5 w-3.5 opacity-70" />
               </Button>
             </PopoverTrigger>
@@ -737,7 +745,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                       sort === option.value ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
                     )}
                   >
-                    {option.label}
+                    {tr(option.labelKey)}
                     {sort === option.value && <Check className="h-3.5 w-3.5" />}
                   </button>
                 ))}
@@ -754,10 +762,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                   'flex h-6 min-w-7 items-center justify-center rounded-md px-2 text-xs transition-colors',
                   viewSize === option.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 )}
-                title={`展示区域：${option.label}`}
+                title={tr('assets.viewAreaTitle', { label: tr(option.labelKey) })}
               >
                 <Grid3X3 className="mr-1 h-3 w-3" />
-                {option.label}
+                {tr(option.labelKey)}
               </button>
             ))}
           </div>
@@ -799,7 +807,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
               onClick={() => setSelectedTag('')}
               className={cn('inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-xs leading-tight transition-colors', !selectedTag ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted')}
             >
-              全部
+              {tr('assets.allTags')}
             </button>
             {allTags.map(tag => (
               <button
@@ -808,7 +816,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                 onClick={() => setSelectedTag(tag)}
                 className={cn('inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-xs leading-tight transition-colors', selectedTag === tag ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted')}
               >
-                {tag}
+                {tag === PROMPT_TAG ? tr('assets.promptTag') : tag}
               </button>
             ))}
           </div>
@@ -819,10 +827,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button variant="outline" size="sm" onClick={toggleSelectVisible} className="gap-1.5">
             <Check className="h-3.5 w-3.5" />
-            {allVisibleSelected ? '取消选择当前页' : '选择当前页'}
+            {allVisibleSelected ? tr('assets.deselectPage') : tr('assets.selectPage')}
           </Button>
           <span className="text-xs text-muted-foreground">
-            已选择 {selectedCount} 项
+            {tr('assets.selectedCount', { count: selectedCount })}
           </span>
         </div>
       )}
@@ -834,8 +842,8 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       ) : visibleAssets.length === 0 ? (
         <div className="flex min-h-72 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/40 p-8 text-center text-muted-foreground">
           <ImageIcon className="h-8 w-8 opacity-60" />
-          <p className="text-sm">{assets.length === 0 ? '暂无素材' : '没有匹配的素材'}</p>
-          <p className="text-xs">可从生成结果、本地图片或手动新建提示词添加素材。</p>
+          <p className="text-sm">{assets.length === 0 ? tr('assets.emptyTitle') : tr('assets.noMatchTitle')}</p>
+          <p className="text-xs">{tr('assets.emptyHint')}</p>
         </div>
       ) : (
         <div className={cn(
@@ -864,7 +872,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                       checked={selected}
                       onChange={() => toggleAssetSelection(asset.id)}
                       className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                      title="选择素材"
+                      title={tr('assets.selectAssetTitle')}
                     />
                   </label>
                   <p className={cn(
@@ -881,7 +889,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                         onClick={() => {
                           dispatchLayoutSpecEdit({ content: asset.content, assetId: asset.id });
                         }}
-                        title="编辑构图"
+                        title={tr('assets.editLayoutTitle')}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
@@ -891,13 +899,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                       size="icon-xs"
                       onClick={() => {
                         void navigator.clipboard?.writeText(asset.content);
-                        dispatchImageActionToast('提示词已复制', 'success');
+                        dispatchImageActionToast(tr('assets.toastPromptCopied'), 'success');
                       }}
-                      title="复制提示词"
+                      title={tr('assets.copyPromptTitle')}
                     >
                       <Copy className="h-3.5 w-3.5" />
                     </Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title="删除" className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title={tr('common.delete')} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
                 </div>
               );
@@ -918,7 +926,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                     checked={selected}
                     onChange={() => toggleAssetSelection(asset.id)}
                     className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                    title="选择素材"
+                    title={tr('assets.selectAssetTitle')}
                   />
                 </label>
                 <div className={cn(viewSize === 'large' && 'sm:w-40 sm:shrink-0 2xl:w-44')}>
@@ -937,7 +945,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                         <p className="truncate text-[11px] text-muted-foreground">{asset.sourceLabel} · {formatAssetSize(asset.sizeBytes)}</p>
                       )}
                     </div>
-                    <button type="button" onClick={() => openEdit(asset)} className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" title="编辑">
+                    <button type="button" onClick={() => openEdit(asset)} className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" title={tr('common.edit')}>
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                   </div>
@@ -951,10 +959,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                       <div className="flex min-h-5 flex-wrap gap-1 overflow-hidden">
                         {asset.tags.length > 0
                           ? asset.tags.slice(0, 6).map(tag => <Badge key={tag} variant="outline" className="h-5 px-1.5 text-[10px]">{tag}</Badge>)
-                          : <span className="text-[11px] text-muted-foreground">无标签</span>}
+                          : <span className="text-[11px] text-muted-foreground">{tr('canvas.noTags')}</span>}
                       </div>
                       <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                        {asset.note || asset.prompt || '暂无备注'}
+                        {asset.note || asset.prompt || tr('agent.pickerNoNote')}
                       </p>
                     </div>
                   )}
@@ -962,10 +970,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                     'flex justify-end gap-1',
                     viewSize === 'compact' ? 'pt-1' : 'mt-auto pt-2'
                   )}>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('copy', payload)} title="复制图片"><Copy className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('download', payload)} title="下载"><Download className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('use-as-reference', payload)} title="作为图生图参考"><Wand2 className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title="删除" className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('copy', payload)} title={tr('assets.copyImageTitle')}><Copy className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('download', payload)} title={tr('common.download')}><Download className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('use-as-reference', payload)} title={tr('assets.useAsRefTitle')}><Wand2 className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title={tr('common.delete')} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
                 </div>
               </div>
@@ -977,7 +985,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       {visibleCount < filteredAssets.length && (
         <div className="flex justify-center">
           <Button variant="outline" onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
-            加载更多
+            {tr('assets.loadMore')}
           </Button>
         </div>
       )}
@@ -985,7 +993,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
       {previewIndex !== null && previewImages[previewIndex] && createPortal(
         <HistoryImagePreview
           images={previewImages}
-          alt="素材图片"
+          alt={tr('assets.assetImageAlt')}
           initialIndex={previewIndex}
           onClose={closePreview}
           actionPayloads={visibleAssets.filter(isImageAsset).map(makePayload)}
@@ -1007,32 +1015,36 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ImagePlus className="h-4 w-4" />
-              编辑素材
+              {tr('assets.editDialogTitle')}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">名称</label>
+              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldName')}</label>
               <Input value={editName} onChange={event => setEditName(event.target.value)} disabled={metadataGenerating} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">标签</label>
-              <Input value={editTags} onChange={event => setEditTags(event.target.value)} placeholder="用空格或逗号分隔" disabled={metadataGenerating} />
+              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldTags')}</label>
+              <Input value={editTags} onChange={event => setEditTags(event.target.value)} placeholder={tr('assets.tagsPlaceholder')} disabled={metadataGenerating} />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">备注</label>
+              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldNote')}</label>
               <Textarea value={editNote} onChange={event => setEditNote(event.target.value)} rows={4} disabled={metadataGenerating} />
             </div>
             {editingAsset && (
               <p className="text-xs text-muted-foreground">
-                来源：{editingAsset.sourceLabel} · {editingAsset.width && editingAsset.height ? `${editingAsset.width}×${editingAsset.height} · ` : ''}{formatAssetSize(editingAsset.sizeBytes)}
+                {tr('assets.editMetaSummary', {
+                  source: editingAsset.sourceLabel,
+                  dims: editingAsset.width && editingAsset.height ? `${editingAsset.width}×${editingAsset.height} · ` : '',
+                  size: formatAssetSize(editingAsset.sizeBytes),
+                })}
               </p>
             )}
             <div className="rounded-lg border border-border bg-muted/30 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-xs font-medium text-foreground">AI 生成素材信息</p>
-                  <p className="text-[11px] text-muted-foreground">生成后先预览，应用后再保存。</p>
+                  <p className="text-xs font-medium text-foreground">{tr('assets.aiMetaTitle')}</p>
+                  <p className="text-[11px] text-muted-foreground">{tr('assets.aiMetaHint')}</p>
                 </div>
                 <Button
                   variant="outline"
@@ -1042,17 +1054,17 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                   disabled={metadataGenerating}
                 >
                   {metadataGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {metadataGenerating ? '生成中…' : '生成建议'}
+                  {metadataGenerating ? tr('assets.generatingSuggestion') : tr('assets.generateSuggestion')}
                 </Button>
               </div>
               {metadataSuggestion && (
                 <div className="mt-3 space-y-2 border-t border-border pt-3">
                   <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">建议标题</p>
+                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedName')}</p>
                     <p className="rounded-md bg-background px-2 py-1 text-sm">{metadataSuggestion.name}</p>
                   </div>
                   <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">建议标签</p>
+                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedTags')}</p>
                     <div className="flex flex-wrap gap-1 rounded-md bg-background p-2">
                       {metadataSuggestion.tags.map(tag => (
                         <Badge key={tag} variant="outline">{tag}</Badge>
@@ -1060,12 +1072,12 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">建议备注</p>
+                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedNote')}</p>
                     <p className="whitespace-pre-wrap rounded-md bg-background px-2 py-1 text-sm leading-relaxed">{metadataSuggestion.note}</p>
                   </div>
                   <div className="flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => setMetadataSuggestion(null)} disabled={metadataGenerating}>丢弃建议</Button>
-                    <Button size="sm" onClick={applyMetadataSuggestion} disabled={metadataGenerating}>应用到表单</Button>
+                    <Button variant="ghost" size="sm" onClick={() => setMetadataSuggestion(null)} disabled={metadataGenerating}>{tr('assets.discardSuggestion')}</Button>
+                    <Button size="sm" onClick={applyMetadataSuggestion} disabled={metadataGenerating}>{tr('assets.applySuggestion')}</Button>
                   </div>
                 </div>
               )}
@@ -1079,10 +1091,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                 }}
                 disabled={metadataGenerating}
               >
-                取消
+                {tr('common.cancel')}
               </Button>
               <Button onClick={() => void saveEdit()} disabled={metadataGenerating}>
-                保存
+                {tr('common.save')}
               </Button>
             </div>
           </div>
@@ -1094,7 +1106,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FileText className="h-4 w-4" />
-              新建提示词素材
+              {tr('assets.newPromptDialogTitle')}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
@@ -1102,7 +1114,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
               value={textContent}
               onChange={event => setTextContent(event.target.value)}
               rows={8}
-              placeholder="粘贴或输入提示词..."
+              placeholder={tr('assets.newPromptPlaceholder')}
             />
             <div className="flex justify-end gap-2 border-t pt-3">
               <Button
@@ -1112,10 +1124,10 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                   setTextContent('');
                 }}
               >
-                取消
+                {tr('common.cancel')}
               </Button>
               <Button onClick={() => void saveTextAsset()} disabled={!textContent.trim()}>
-                保存
+                {tr('common.save')}
               </Button>
             </div>
           </div>
@@ -1124,9 +1136,13 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
 
       {deleteTarget && createPortal(
         <ConfirmDialog
-          title="删除素材"
-          message={`确定要删除「${isTextAsset(deleteTarget) ? deleteTarget.content.slice(0, 30) || '提示词素材' : deleteTarget.name}」吗？不会删除历史生成记录。`}
-          confirmText="删除"
+          title={tr('assets.deleteConfirmTitle')}
+          message={tr('assets.deleteConfirmMsg', {
+            name: isTextAsset(deleteTarget)
+              ? (deleteTarget.content.slice(0, 30) || tr('assets.promptAssetFallback'))
+              : deleteTarget.name,
+          })}
+          confirmText={tr('common.delete')}
           onConfirm={() => void confirmDelete()}
           onCancel={() => setDeleteTarget(null)}
         />,
@@ -1135,9 +1151,9 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
 
       {deleteSelectedOpen && createPortal(
         <ConfirmDialog
-          title="删除选中素材"
-          message={`确定要删除选中的 ${selectedCount} 项素材吗？不会删除历史生成记录。`}
-          confirmText="删除"
+          title={tr('assets.deleteSelectedTitle')}
+          message={tr('assets.deleteSelectedMsg', { count: selectedCount })}
+          confirmText={tr('common.delete')}
           onConfirm={() => void confirmDeleteSelected()}
           onCancel={() => setDeleteSelectedOpen(false)}
         />,

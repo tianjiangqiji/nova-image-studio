@@ -6,7 +6,7 @@
 
 **Self-hosted AI video/image generation workbench · bring your own models · multi-mode · PWA · live task updates**
 
-[![Version](https://img.shields.io/badge/version-v3.4.0-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v3.5.0-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -22,13 +22,14 @@ Nova Studio is an AI video/image generation workbench for individuals and small 
 
 **What the open-source edition gives you:**
 
-- Image models and text models are configured separately, each with its own API key and base URL
+- **Image models** and text models are configured separately, each with its own API key and base URL
 - You define the model list and endpoints yourself; the backend routes by protocol and passes your parameters through
 - All client configuration lives in the browser's localStorage
 - Text models support Google (`generateContent`) and OpenAI (Responses protocol)
-- **Video generation is fully plugin-based**: the host ships no upstream video protocol at all — capability comes from plugin packs
+- **Bilingual UI (English / 简体中文)**: automatically detects system language on first startup (`zh*` → Simplified Chinese, all others → English), with a 1-click switcher directly in the workspace header/sidebar (no Settings menu required) and dedicated dictionaries under `frontend/src/locales/`
+- **Video generation is fully plugin-based**: the host ships no upstream video protocol at all — capability comes from plugin packs (with optional per-plugin `locales/<locale>.json` packs)
 
-> Current version: **v3.4.0**
+> Current version: **v3.5.0**
 
 ## 📚 Documentation
 
@@ -119,20 +120,49 @@ Starting from one UI mockup: AI auto-slices it → you adjust in the slice edito
 | 🎬 GIF generation | `GifGenerationWorkspace` | Multi-frame generation + grid assembly, GIF encoded in-browser (`gifenc`) |
 | 🎥 Video workbench | `PluginWorkbench` | Powered by **video plugins**; the host ships no upstream protocol (see below) |
 
-### Video workbench (plugin-based)
+### Video workbench & built-in providers (plugin-based)
 
-Video generation contains no upstream-specific protocol. The host provides the tab, task queue, history, media upload and form rendering; "who to call, what to send, how to poll, where the result is, what the form looks like" all live in the plugin pack.
+Neither upstream video protocols nor built-in sponsor lists are hardcoded into the host core. Tabs, task queue, history, media upload, built-in provider onboarding, and form rendering are provided by the host; packages come in three forms: **single-file provider (`manifest.json` only for text/image)**, **two-file JS driver (`manifest.json` + `index.js`, optional `ui.schema.json`)**, or **classic 3-JSON declarative**:
 
 - **Installation**: an admin drops the plugin directory into `backend/plugins/`, then restarts the backend (or clicks "Reload" in Settings)
-- **Plugins are pure JSON**: three files (`manifest.json` / `ui.schema.json` / `provider.json`), no executable code
+- **Capability routing**: packs declaring only `text` / `image` appear strictly under **Built-in Providers** (`内置供应商`) in Settings → Models with no extra Key field in Settings → Plugins; packs including `video` (e.g. `["text", "image", "video"]`) support Model Settings for text/image while keeping the Video API Key in Settings → Plugins
 - **Egress must be declared**: any host outside `permissions.hosts`, plus every private/loopback address, is refused
-- **Credentials belong to the user**: apiKey / baseUrl are entered under Settings → Plugins, stored in the browser, never in the database
+- **Credentials & URL lock**: API keys are stored locally in the user's browser; whenever `credential.defaultBaseUrl` is set, **Base URL editing is disabled by default** unless `manifest.json` opts in with `baseUrlEditable: true` (or locked globally via `NOVA_LOCK_PROVIDERS=true`)
 - **The settings page is read-only**: it lists what is installed and why a pack failed to load; installing and removing plugins requires server access
-- **Reference implementation**: `backend/plugins/ccode-h3/` (MiniMax H3 — 8 models, first/last frame, reference image/video/audio, upscaled tiers)
+- **Built-in reference packages**: `backend/plugins/ccode/` (Ccode API unified pack — text/image presets & rules, Seedance 2 / Seedance 2.5 / MiniMax H3 25 video models, plus [`locales/en.json`](backend/plugins/ccode/locales/en.json)) and `backend/plugins/orcarouter/` (single-file provider pack + [`locales/en.json`](backend/plugins/orcarouter/locales/en.json))
 - **Result URLs pass through untouched**: no domain rewriting, the video link is exactly what the upstream returned
 
+#### Customizing built-in providers & plugins (`manifest.json`)
+
+Inside `backend/plugins/<id>/manifest.json`, you can customize both UI cards in Model Settings, Base URL editability, and `/v1/models` classification:
+
+1. **Top "Built-in Providers" selection card (`内置供应商`)**:
+   - `name`: card title (top-left)
+   - `sponsor.badge`: pill badge (top-right, e.g. `"Official"`, `"Sponsor"`)
+   - `description`: concise summary (clamped to 2 lines)
+   - `capabilities`: capability pills at the bottom-left (`["text", "image", "video"]`)
+2. **Bottom sponsor intro banner (when selected, driven by `manifest.sponsor`)**:
+   - `name` + `sponsor.badge`: banner title & badge (plus automatic Video Key tab hint if `"video"` is in `capabilities`)
+   - `sponsor.links`: top-right links (`[{ "label": "Console", "url": "https://..." }]`)
+   - `sponsor.summary`: main multi-line summary paragraph
+   - `sponsor.highlights`: bullet points (`string[]`)
+   - `sponsor.perks`: highlighted bottom bar, accepting a plain string or `{ "title", "description", "code", "url" }`
+3. **Base URL edit permission (locked by default)**:
+   - When `credential.defaultBaseUrl` is configured, `credential.baseUrlEditable` **defaults to `false`** (read-only in both Model & Plugin settings; backend rejects tampered URLs on save and video submission)
+   - Set `"baseUrlEditable": true` inside `manifest.credential` only if alternate/mirror URLs should be user-editable, and declare all permitted hostnames in `permissions.hosts`
+   - Setting `NOVA_LOCK_PROVIDERS=true` in `backend/.env` locks all provider URLs globally and disables adding external custom providers
+4. **Preset models & `/v1/models` auto-classification (`manifest.provider`)**:
+   - `provider.defaultKind` (`openai-compatible` / `google-gemini` / `anthropic`) and `provider.listProtocol` (`openai` / `google` / `anthropic`)
+   - `provider.presetModels`: text/image models populated automatically when picking the built-in provider
+   - `provider.modelRules`: regex rules (`match`) applied during `/v1/models` sync to assign `uses`, protocol, `maxRefImages`, `maxOutputSize`, or `ignore: true`
+5. **Per-plugin translations (`locales/<locale>.json`)**:
+   - Place translation files inside each plugin folder at `backend/plugins/<id>/locales/<locale>.json` (e.g., `en.json`, `zh-CN.json`) rather than modifying host dictionaries; see [docs/plugins/manifest.md](docs/plugins/manifest.md#插件多语言localeslocalejson)
+   - Supports `name`, `description`, `credential.label`, `sponsor`, `provider.presetModels`, `models`, and `uiSchema` (`modelSelector` facets/options, fields, and prompt presets); missing keys fall back to `manifest.json` / `ui.schema.json`
+   - Reference implementations: [`backend/plugins/ccode/locales/en.json`](backend/plugins/ccode/locales/en.json) and [`backend/plugins/orcarouter/locales/en.json`](backend/plugins/orcarouter/locales/en.json)
+6. **Local verification**: run `npm run plugins:verify <id>` under `backend/` (validates schemas, `locales/*.json`, and offline `fixtures/` without an API key)
+
 📦 **Official plugin collection: [nova-studio-plugins](https://github.com/tianjiangqiji/nova-studio-plugins)**
-— includes a minimal plugin template and can be cloned straight into `backend/plugins/`:
+— includes the single-file [`_template-provider/`](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_template-provider) and video template `_template-video/`, and can be cloned straight into `backend/plugins/`:
 
 ```bash
 cd backend/plugins && git clone https://github.com/tianjiangqiji/nova-studio-plugins.git .
@@ -189,6 +219,7 @@ Nova Studio is built around **user-defined models**:
 
 ### Experience & engineering
 
+- **Bilingual UI (English / 简体中文)**: auto-detects browser/system language (`zh*` → `zh-CN`, others → `en`) when unset; 1-click toggle right in the header / sidebar without opening Settings; dedicated dictionaries in `frontend/src/locales/` (`zh-CN.json` / `en.json`)
 - PWA (`next-pwa`), installable to the desktop
 - Adaptive UI across desktop, tablet and mobile
 - Dark / light theme toggle
@@ -219,6 +250,7 @@ nova-image-studio/
 │   │   │   ├── plugin-*.ts   # plugin schema solver, task client, history, upload
 │   │   │   ├── slice-*.ts    # slice geometry/crop/vectorize/export/AI clients
 │   │   │   └── web-agent/    # web reproduction agent: virtual FS, tools, main loop
+│   │   ├── locales/          # host bilingual dictionaries (zh-CN.json, en.json)
 │   │   └── test/             # vitest config and cases
 │   ├── public/               # PWA icons, static assets
 │   ├── next.config.ts        # static export + next-pwa config
@@ -229,8 +261,9 @@ nova-image-studio/
 │   ├── cdp.js                # browser CDP tools (connect to local Chrome debug port)
 │   ├── taobao-extract.js     # Taobao/Tmall product-page extractor
 │   ├── plugin-runtime/       # video plugin runtime: registry, validation, templates, executor, media, verify CLI
-│   ├── plugins/              # installed video plugins (placed by an admin)
-│   │   └── ccode-h3/         # reference implementation: MiniMax H3
+│   ├── plugins/              # installed provider & video plugins (placed by an admin)
+│   │   ├── ccode/            # built-in provider + video plugin: Ccode API (with locales/en.json)
+│   │   └── orcarouter/       # built-in provider plugin: OrcaRouter (with locales/en.json)
 │   ├── prompts.json          # prompt gallery content
 │   ├── blacklist.json        # blocked words
 │   ├── .env.example
@@ -314,7 +347,7 @@ mkdir -p data
 mkdir -p plugins
 # copy the built-in plugin to the host (the mount shadows the in-image plugins dir;
 # skip this and the built-in plugin disappears)
-cp -r backend/plugins/ccode-h3 plugins/
+cp -r backend/plugins/ccode plugins/
 
 # 4. start
 docker compose up -d
@@ -532,7 +565,8 @@ docker push tianjiangqiji/nova-image-studio:latest
 | `NOVA_RATE_LIMIT_RETRY_AFTER_SECONDS` | no | `30` | `Retry-After` seconds when the queue is full or rate-limited |
 | `PROMPT_GALLERY_MODE` | no | `2` | `1` always on / `2` private password (tap the title 7×) / `3` off |
 | `PROMPT_GALLERY_PASSWORD` | no | empty | Password for private mode; empty means private mode opens directly |
-| `NOVA_PLUGINS_DIR` | no | `backend/plugins` | Video plugin directory (where an admin drops plugins) |
+| `NOVA_PLUGINS_DIR` | no | `backend/plugins` | Plugin directory (where an admin drops built-in provider / video plugins) |
+| `NOVA_LOCK_PROVIDERS` | no | `false` | When `true`, locks providers strictly to installed plugins (hot-reloaded) and blocks editing Base URLs or adding external custom URLs |
 | `NOVA_PLUGIN_MEDIA_DIR` | no | `backend/data/plugin-media` | Where uploaded reference media is stored |
 | `NOVA_PLUGIN_MEDIA_TTL_MS` | no | `86400000` | How long orphaned media (not bound to a task) is kept, in ms |
 | `NOVA_MEDIA_MAX_IMAGE_BYTES` | no | `10485760` | Per-file limit for reference images |
@@ -548,7 +582,7 @@ docker push tianjiangqiji/nova-image-studio:latest
 | `NOVA_CDP_DIR` | no | sibling `cdp-products` | Product-asset dump directory (restart) |
 | `NOVA_CHROME_PATH` | no | empty | Override Chrome executable path (restart) |
 
-> Most runtime settings take effect **immediately** after editing `.env` (concurrency, rate limits, queue size, accepting-new-tasks switch, gallery mode, media size limits). Startup-level settings — `PORT`, `HOSTNAME`, `NODE_ENV`, `NOVA_TASK_DB`, `NOVA_IMAGE_DIR`, `NOVA_PLUGINS_DIR` — still need a restart.
+> Most runtime settings take effect **immediately** after editing `.env` (concurrency, rate limits, queue size, accepting-new-tasks switch, gallery mode, `NOVA_LOCK_PROVIDERS`, media size limits). Startup-level settings — `PORT`, `HOSTNAME`, `NODE_ENV`, `NOVA_TASK_DB`, `NOVA_IMAGE_DIR`, `NOVA_PLUGINS_DIR` — still need a restart.
 
 ---
 

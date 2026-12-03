@@ -5,6 +5,7 @@
 // 对应源项目 imagetoslice/src/ui/app.js 的 updateSliceAssetCrop()，含版本守卫防止异步竞态。
 
 import { getSliceRadii, isZeroRadii } from './slice-geometry';
+import { t } from './i18n';
 import { putBlob } from './slice-db';
 import type { SliceAsset, SlicePlacement, SliceRadii, SliceScreen } from './slice-types';
 
@@ -13,7 +14,7 @@ export function canvasToBlob(canvas: HTMLCanvasElement, type = 'image/png'): Pro
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
-      else reject(new Error('canvas.toBlob 返回空'));
+      else reject(new Error(t('slice.errors.canvasToBlobEmpty')));
     }, type);
   });
 }
@@ -74,7 +75,7 @@ export async function renderSliceBlob(
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
 
   const effectiveRadii = radii ?? getSliceRadii({ placement });
   if (!isZeroRadii(effectiveRadii)) {
@@ -189,7 +190,7 @@ export async function renderThumbnailBlob(
   canvas.width = Math.max(1, Math.round(srcW * scale));
   canvas.height = Math.max(1, Math.round(srcH * scale));
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);

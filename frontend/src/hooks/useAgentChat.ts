@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasAnyApiKey } from '@/lib/settings-storage';
 import { generateUUID } from '@/lib/uuid';
+import { getLocale, t } from '@/lib/i18n';
 import { createNovaTask, getNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
 import { fetchImageAsBlob } from '@/lib/image-downloader';
 import {
@@ -133,7 +134,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('图片加载失败'));
+    img.onerror = () => reject(new Error(t('agent.errors.imageLoadFailed')));
     img.src = src;
   });
 }
@@ -274,7 +275,7 @@ export function useAgentChat(sessionId = 'default') {
   const getAgentTextModelConfig = useCallback(() => {
     const configured = getDefaultConfiguredTextModel('agent');
     if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) {
-      throw new Error('请先在设置中完成 Agent 默认文本模型配置');
+      throw new Error(t('agent.errors.needTextModel'));
     }
     return configured;
   }, []);
@@ -376,7 +377,7 @@ export function useAgentChat(sessionId = 'default') {
         setGeneratingTaskId(foreground.taskId);
         setGeneratingStartedAt(foreground.startedAt);
         setGenerationDraft({
-          analysis: foreground.pendingAnalysis || foreground.proposal.reason || '根据你的描述，正在生成图片。',
+          analysis: foreground.pendingAnalysis || foreground.proposal.reason || t('agent.defaultGenDesc'),
           reasoning: foreground.pendingReasoning || undefined,
           prompt: foreground.proposal.prompt,
           parallelCount: foreground.parallelCount,
@@ -474,11 +475,11 @@ export function useAgentChat(sessionId = 'default') {
           configured.baseUrl,
         );
         if (!isSessionCurrent(sessionGeneration)) throw new Error('已停止');
-        return description || '(无描述)';
+        return description || t('agent.noDesc');
       } catch (error) {
         if (!isSessionCurrent(sessionGeneration)) throw error;
-        if (describeSignal?.aborted) return '(无描述)';
-        return '(图片描述生成失败)';
+        if (describeSignal?.aborted) return t('agent.noDesc');
+        return t('agent.descFailed');
       }
     };
 
@@ -486,7 +487,7 @@ export function useAgentChat(sessionId = 'default') {
       imgId,
       source,
       thumbnail: previewDataUrl,
-      description: options?.deferDescribe ? '(识别中)' : '',
+      description: options?.deferDescribe ? t('agent.describing') : '',
       mimeType,
       contentHash,
       sourceTaskId,
@@ -559,7 +560,7 @@ export function useAgentChat(sessionId = 'default') {
           imgId: nextImgId(),
           source: 'uploaded',
           thumbnail: preview.dataUrl,
-          description: sourceTitle ? `商品《${sourceTitle}》的图` : '',
+          description: sourceTitle ? t('agent.chatLog.cdpCapturedItemDesc', { title: sourceTitle }) : '',
           mimeType: blob.type || 'image/jpeg',
           width: preview.width,
           height: preview.height,
@@ -583,12 +584,19 @@ export function useAgentChat(sessionId = 'default') {
     }
     let text = result.text;
     if (ingestedIds.length > 0) {
-      text += `\n\n以上图片已登记进图片目录：${ingestedIds.join('、')}。你可以在 propose_image_action 的 referenced_image_ids 中引用它们。`;
+      const idSep = getLocale() === 'en' ? ', ' : '、';
+      const joinedIds = ingestedIds.join(idSep);
+      text += t('agent.chatLog.cdpRegisteredNotice', { ids: joinedIds });
 
       const persisted = await appendMessage({
         id: generateUUID(),
         role: 'assistant',
-        text: `✓ 已从浏览器抓取${sourceTitle ? `商品《${sourceTitle}》` : ''} ${ingestedIds.length} 张图并登记：${ingestedIds.join('、')}${sourceUrl ? `（来源：${sourceUrl}）` : ''}`,
+        text: t('agent.chatLog.cdpCapturedMsg', {
+          product: sourceTitle ? t('agent.chatLog.cdpCapturedProductPart', { title: sourceTitle }) : '',
+          count: ingestedIds.length,
+          ids: joinedIds,
+          source: sourceUrl ? t('agent.chatLog.cdpCapturedSourcePart', { url: sourceUrl }) : '',
+        }),
         imageIds: [...ingestedIds],
         createdAt: Date.now(),
       }, sessionGeneration);
@@ -601,7 +609,7 @@ export function useAgentChat(sessionId = 'default') {
   const redescribeImage = useCallback(async (imgId: string): Promise<string> => {
     const sessionGeneration = sessionGenerationRef.current;
     const record = images.find(img => img.imgId === imgId);
-    if (!record) throw new Error(`图片 ${imgId} 不存在`);
+    if (!record) throw new Error(t('agent.errors.imageNotFound', { imgId }));
     const configured = getAgentTextModelConfig();
     const newDescription = await describeImage(
       configured.apiKey,
@@ -611,7 +619,7 @@ export function useAgentChat(sessionId = 'default') {
       undefined,
       configured.baseUrl,
     );
-    const description = newDescription || '(无描述)';
+    const description = newDescription || t('agent.noDesc');
     if (!isSessionCurrent(sessionGeneration)) return description;
     await patchImageDescription(imgId, description, sessionGeneration);
     return description;
@@ -626,7 +634,7 @@ export function useAgentChat(sessionId = 'default') {
     void appendMessage({
       id: generateUUID(),
       role: 'system-note',
-      text: `请求失败：${message}`,
+      text: t('agent.errors.requestFailedPrefix', { msg: message }),
       createdAt: Date.now(),
     }, sessionGeneration);
     setPhase('idle');
@@ -639,7 +647,7 @@ export function useAgentChat(sessionId = 'default') {
     try {
       configured = getAgentTextModelConfig();
     } catch (err) {
-      persistStreamFailure(err instanceof Error ? err.message : '请求失败', sessionGeneration);
+      persistStreamFailure(err instanceof Error ? err.message : t('agent.errors.requestFailed'), sessionGeneration);
       return;
     }
     const modelCatalog = buildModelCatalog();
@@ -727,8 +735,8 @@ export function useAgentChat(sessionId = 'default') {
               text: text.length > 0
                 ? text
                 : (reasoning.length > 0
-                  ? '浏览器操作已结束，但模型没有给出文字回复。请再发一条继续。'
-                  : '模型没有返回内容。请重试一次。'),
+                  ? t('agent.errors.browserEmptyReply')
+                  : t('agent.errors.emptyModelReply')),
               reasoning: reasoning.length > 0 ? reasoning : undefined,
               createdAt: Date.now(),
             }, sessionGeneration);
@@ -741,7 +749,7 @@ export function useAgentChat(sessionId = 'default') {
           flushAndCancelRaf();
           setStreamingText('');
           setStreamingReasoning('');
-          persistStreamFailure(err.message || '请求失败', sessionGeneration);
+          persistStreamFailure(err.message || t('agent.errors.requestFailed'), sessionGeneration);
         },
       },
       configured.baseUrl,
@@ -828,7 +836,7 @@ export function useAgentChat(sessionId = 'default') {
               await cleanupUploads();
               return;
             }
-            setError(err instanceof Error ? err.message : '图片处理失败');
+            setError(err instanceof Error ? err.message : t('agent.errors.imageProcessFailed'));
           }
         }
       } finally {
@@ -844,12 +852,12 @@ export function useAgentChat(sessionId = 'default') {
     }
     const uploadedIds = linkedIds;
     const refSuffix = imageReferences && imageReferences.length > 0
-      ? `\n[引用图片: ${imageReferences.join(', ')}]`
+      ? `\n${t('agent.chatLog.refImagesTag', { refs: imageReferences.join(', ') })}`
       : '';
-    const noteSuffix = uploadedIds.length > 0 ? `\n[已上传图片: ${uploadedIds.join(', ')}]` : '';
+    const noteSuffix = uploadedIds.length > 0 ? `\n${t('agent.chatLog.uploadedImagesTag', { ids: uploadedIds.join(', ') })}` : '';
     // 多链接批量轮：显式提醒模型一次出齐所有商品提案（排队确认），避免只出一个再等续跑
     const batchSuffix = links.length > 1
-      ? `\n[系统：本条含 ${links.length} 个商品链接。抓完所有商品后，在同一轮为每个商品各调用一次 propose_image_action（填各自的 product_key/product_name，参考图只用该商品的），一次出齐，不要只出一个。]`
+      ? `\n${t('agent.chatLog.batchLinksHint', { count: links.length })}`
       : '';
     const userMessage: AgentMessage = {
       id: generateUUID(),
@@ -885,7 +893,7 @@ export function useAgentChat(sessionId = 'default') {
     const userMessage: AgentMessage = {
       id: generateUUID(),
       role: 'user',
-      text: '上一张图已完成。对照我最开始的要求（有哪些链接、每个商品要几张、一共要几张）：如果还有没做完的，继续调用 propose_image_action 出下一个方案；如果已经全部做完，直接用文字告诉我完成了，不要再调用工具。',
+      text: t('agent.chatLog.autoContinuePrompt'),
       createdAt: Date.now(),
     };
     appendMessage(userMessage);
@@ -921,7 +929,7 @@ export function useAgentChat(sessionId = 'default') {
     appendMessage({
       id: generateUUID(),
       role: 'system-note',
-      text: wasReedit ? '已取消本次重新编辑。' : '已取消本次生图提案。',
+      text: wasReedit ? t('agent.chatLog.reeditDone') : t('agent.chatLog.proposalCancelled'),
       withdrawable: !wasReedit,
       createdAt: Date.now(),
     });
@@ -942,7 +950,7 @@ export function useAgentChat(sessionId = 'default') {
       appendMessage({
         id: generateUUID(),
         role: 'system-note',
-        text: `已切换到下一个商品的提案（剩余 ${rest.length} 个待确认）。`,
+        text: t('agent.chatLog.switchedNextProposal', { remaining: rest.length }),
         createdAt: Date.now(),
       });
       return;
@@ -1004,7 +1012,7 @@ export function useAgentChat(sessionId = 'default') {
         if (controller.signal.aborted || !mountedRef.current) throw new Error('已停止');
         if (task.status === 'completed') return task;
         if (task.status === 'failed' || task.status === 'expired') {
-          throw new Error(task.error || task.warning || '生图任务失败');
+          throw new Error(task.error || task.warning || t('agent.errors.taskFailed'));
         }
         await new Promise<void>(resolve => {
           const onAbort = () => {
@@ -1112,7 +1120,7 @@ export function useAgentChat(sessionId = 'default') {
         try {
           const settled = blobs[i];
           const blob = settled && settled.status === 'fulfilled' ? settled.value : null;
-          if (!blob) { errors.push('图片下载失败'); continue; }
+          if (!blob) { errors.push(t('agent.errors.imageDownloadFailed')); continue; }
           const preview = await makePreviewFromBlob(blob);
           if (!isGenerationTaskActive(data.taskId, epoch)) throw new Error('已停止');
           const record = await ingestImage(
@@ -1135,7 +1143,7 @@ export function useAgentChat(sessionId = 'default') {
         }
       }
 
-      if (records.length === 0) throw new Error(errors[0] || '图片处理失败');
+      if (records.length === 0) throw new Error(errors[0] || t('agent.errors.imageProcessFailed'));
       if (!isGenerationTaskActive(data.taskId, epoch)) throw new Error('已停止');
 
       const imgIds = records.map(record => record.imgId);
@@ -1147,10 +1155,16 @@ export function useAgentChat(sessionId = 'default') {
         pendingAnalysisRef.current = '';
         pendingReasoningRef.current = '';
       }
-      let generatedText = `分析：${analysis || '根据你的描述，已为你生成图片。'}\n`;
-      generatedText += `优化提示词：${data.proposal.prompt}\n`;
-      generatedText += `结果：已生成图片 ${imgIds.join('、')}。需要继续调整就告诉我。`;
-      if (errors.length > 0) generatedText += `\n（部分图片处理失败：${errors.join('；')}）`;
+      const isEn = getLocale() === 'en';
+      const idSep = isEn ? ', ' : '、';
+      const errSep = isEn ? '; ' : '；';
+      const prefixAnalysis = isEn ? 'Analysis:' : '分析：';
+      const prefixPrompt = isEn ? 'Refined Prompt:' : '优化提示词：';
+      const prefixResult = isEn ? 'Result:' : '结果：';
+      let generatedText = `${prefixAnalysis}${analysis || t('agent.defaultDoneDesc')}\n`;
+      generatedText += `${prefixPrompt}${data.proposal.prompt}\n`;
+      generatedText += `${prefixResult}${t('agent.chatLog.resultSummary', { ids: imgIds.join(idSep) })}`;
+      if (errors.length > 0) generatedText += `\n${t('agent.chatLog.partialFailed', { errors: errors.join(errSep) })}`;
 
       const persisted = await appendMessage({
         id: generateUUID(),
@@ -1206,7 +1220,7 @@ export function useAgentChat(sessionId = 'default') {
     appendMessage({
       id: generateUUID(),
       role: 'system-note',
-      text: `当前商品已生成，继续处理下一个商品的提案（剩余 ${rest.length} 个待确认）。`,
+      text: t('agent.chatLog.currentDoneNextProposal', { remaining: rest.length }),
       createdAt: Date.now(),
     });
   }, [appendMessage, ingestImage, isGenerationTaskActive, isSessionCurrent, maybeAutoContinue, proposalDataFromGeneration, removePendingGenerationForTask]);
@@ -1216,15 +1230,18 @@ export function useAgentChat(sessionId = 'default') {
       const task = await pollTask(data.taskId);
       if (!isGenerationTaskActive(data.taskId, epoch)) return;
       const allImages = task.result?.images;
-      if (!allImages || allImages.length === 0) throw new Error('后端未返回图片');
+      if (!allImages || allImages.length === 0) throw new Error(t('agent.errors.noImagesReturned'));
       await processGeneratedTask(allImages, data, epoch);
     } catch (err) {
       if (!isGenerationTaskActive(data.taskId, epoch) || isStoppedError(err)) return;
-      const message = err instanceof Error ? err.message : '生图失败';
+      const message = err instanceof Error ? err.message : t('agent.errors.genFailed');
       await appendMessage({
         id: generateUUID(),
         role: 'assistant',
-        text: `《${data.proposal.productName || (data.background ? '后台任务' : '当前任务')}》图片生成失败：${message}。可重新编辑后重试。`,
+        text: t('agent.chatLog.taskFailedLine', {
+          name: data.proposal.productName || (data.background ? t('agent.chatLog.bgTaskFallback') : t('agent.chatLog.currentTaskFallback')),
+          msg: message,
+        }),
         taskId: data.taskId,
         proposalData: proposalDataFromGeneration(data),
         createdAt: Date.now(),
@@ -1296,7 +1313,7 @@ export function useAgentChat(sessionId = 'default') {
     const sessionGeneration = sessionGenerationRef.current;
     const prompt = finalPrompt.trim();
     if (prompt.length === 0) {
-      setError('提示词不能为空');
+      setError(t('agent.errors.promptEmpty'));
       return;
     }
     setError(null);
@@ -1325,7 +1342,7 @@ export function useAgentChat(sessionId = 'default') {
     setPhase('generating');
     setGeneratingStartedAt(startedAt);
     setGenerationDraft({
-      analysis: pendingAnalysisRef.current || approvedProposal.reason || '根据你的描述，正在生成图片。',
+      analysis: pendingAnalysisRef.current || approvedProposal.reason || t('agent.defaultGenDesc'),
       reasoning: pendingReasoningRef.current || undefined,
       prompt,
       parallelCount: params.parallelCount,
@@ -1340,7 +1357,7 @@ export function useAgentChat(sessionId = 'default') {
         const bytes = await getAgentImageBase64(imgId, sessionIdRef.current, sessionGeneration);
         if (!isSessionCurrent(sessionGeneration) || generationEpochRef.current !== generationEpoch) return;
         if (!bytes) {
-          throw new Error(`参考图下载失败：${imgId} 不可用，请重新抓取后重试。`);
+          throw new Error(t('agent.errors.refDownloadFailed', { imgId }));
         }
         references.push({ data: bytes.data, mimeType: bytes.mimeType });
       }
@@ -1410,8 +1427,13 @@ export function useAgentChat(sessionId = 'default') {
           id: generateUUID(),
           role: 'system-note',
           text: restQueue.length > 0
-            ? `《${approvedProposal.productName || '当前商品'}》已提交，后台生成中。请继续确认下一张提案（还剩 ${restQueue.length} 张待确认）。`
-            : `《${approvedProposal.productName || '当前商品'}》已提交，后台生成中。下面这张提案还需要你点「允许并生成」。`,
+            ? t('agent.chatLog.bgSubmittedNext', {
+                name: approvedProposal.productName || t('agent.chatLog.currentProductFallback'),
+                remaining: restQueue.length,
+              })
+            : t('agent.chatLog.bgSubmittedLast', {
+                name: approvedProposal.productName || t('agent.chatLog.currentProductFallback'),
+              }),
           createdAt: Date.now(),
         });
         void resumeGeneration(data, generationEpoch);
@@ -1422,7 +1444,7 @@ export function useAgentChat(sessionId = 'default') {
     } catch (err) {
       if (createdTaskId) await removePendingGenerationForTask(createdTaskId, generationEpoch);
       if (!mountedRef.current || generationEpochRef.current !== generationEpoch || isStoppedError(err)) return;
-      const message = err instanceof Error ? err.message : '生图失败';
+      const message = err instanceof Error ? err.message : t('agent.errors.genFailed');
       setError(message);
       setProposal(approvedProposal);
       setGeneratingTaskId(null);
@@ -1509,7 +1531,7 @@ export function useAgentChat(sessionId = 'default') {
       const divider: AgentMessage = {
         id: generateUUID(),
         role: 'context-divider',
-        text: '以下为新对话，助手已不记得上文',
+        text: t('agent.chatLog.contextClearedMarker'),
         createdAt: Date.now(),
       };
       if (mountedRef.current) {
@@ -1584,7 +1606,7 @@ export function useAgentChat(sessionId = 'default') {
       action: pd.action,
       prompt: pd.prompt,
       referencedImageIds: pd.referencedImageIds,
-      reason: '重新编辑之前的生图请求。',
+      reason: t('agent.chatLog.reeditReason'),
       requestedAspectRatio: undefined,
       suggestedAspectRatio: pd.aspectRatio,
       requestedOutputSize: pd.outputSize,

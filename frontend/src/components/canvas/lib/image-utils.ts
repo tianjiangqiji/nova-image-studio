@@ -1,4 +1,5 @@
 import type { ReferenceImage } from "../types-media";
+import { t } from "@/lib/i18n";
 
 export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -27,7 +28,7 @@ export function readFileAsDataUrl(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onerror = () => reject(new Error(t("canvas.imgReadFailed")));
     reader.readAsDataURL(file);
   });
 }
@@ -66,7 +67,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("图片解码失败"));
+    image.onerror = () => reject(new Error(t("canvas.imgDecodeFailed")));
     image.src = src;
   });
 }

@@ -1,3 +1,5 @@
+import { getLocale, t } from '@/lib/i18n';
+
 export const DEFAULT_NATIVE_GIF_FRAME_COUNT = 9;
 export const DEFAULT_NATIVE_GIF_FRAME_DURATION_MS = 200;
 export const MIN_NATIVE_GIF_FRAME_COUNT = 2;
@@ -16,8 +18,8 @@ function isValidFrameDuration(value: unknown): value is number {
 }
 
 export function getNativeGifParamsError(frameCount: unknown, frameDurationMs: unknown): string | undefined {
-  if (!isValidFrameCount(frameCount)) return 'GIF 帧数须为 2–16 的整数。';
-  if (!isValidFrameDuration(frameDurationMs)) return 'GIF 每帧时长须为 20–2000 毫秒的整数。';
+  if (!isValidFrameCount(frameCount)) return t('gif.errors.frameCountRange');
+  if (!isValidFrameDuration(frameDurationMs)) return t('gif.errors.frameDurationRange');
   return undefined;
 }
 
@@ -66,14 +68,20 @@ export async function inspectNativeGif(blob: Blob): Promise<{ mimeType: string; 
   if (frameCount !== null && frameCount > 0) {
     return {
       mimeType: 'image/gif', frameCount,
-      warning: frameCount === 1 ? '上游返回了单帧 GIF，没有可播放的动画。已保留原始文件。' : undefined,
+      warning: frameCount === 1 ? t('gif.errors.singleFrameWarning') : undefined,
     };
   }
   const mimeType = blob.type || 'application/octet-stream';
-  const label = mimeType.split('/')[1]?.toUpperCase() || '未知格式';
-  return { mimeType, warning: `上游返回的是 ${label}，不是有效的多帧 GIF。已保留原始结果，未进行切图；可关闭原生 GIF 模式后重新生成网格图。` };
+  const label = mimeType.split('/')[1]?.toUpperCase() || t('gif.errors.unknownFormat');
+  return { mimeType, warning: t('gif.errors.nonGifWarning', { format: label }) };
 }
 
 export function buildNativeGifPrompt(input: { prompt: string; loop: boolean; closedLoop: boolean }): string {
+  if (getLocale() === 'en') {
+    const parts = ['Generate a smooth, coherent GIF animation.'];
+    if (input.closedLoop) parts.push('Make the first and last frames connect seamlessly.');
+    parts.push(input.loop ? 'Loop continuously.' : 'Play once.');
+    return `${input.prompt.trim()}\n\n${parts.join(' ')}`;
+  }
   return `${input.prompt.trim()}\n\n生成一段动作连贯的 GIF 动画。${input.closedLoop ? '首尾动作无缝衔接。' : ''}${input.loop ? '循环播放。' : '播放一次。'}`;
 }

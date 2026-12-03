@@ -38,6 +38,7 @@ import {
 } from '@/lib/model-capabilities';
 import type { OutputSize, AspectRatio } from '@/lib/job-store';
 import type { ImageFormSettings } from '@/lib/form-settings';
+import { t as translate, useI18n } from '@/lib/i18n';
 
 interface QueuedPrompt {
   id: string;
@@ -69,10 +70,11 @@ const T2I_SETTINGS_KEY = 'nova-t2i-settings';
 type T2ISettings = ImageFormSettings;
 
 export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, onConfigureApiKey, initialData }: TextToImageFormProps) {
+  const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [queue, setQueue] = useState<QueuedPrompt[]>([]);
 
-  const disabledMessage = '请先在设置中配置 Nova API 密钥，配置完成后即可开始生成图片。';
+  const disabledMessage = t('imageGen.disabledMessage');
 
   const [model, setModel] = useState<ModelId>('gemini-3-pro-image-preview');
   const [outputSize, setOutputSize] = useState<OutputSize>('1K');
@@ -277,11 +279,11 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
       await addTextAsset({
         content: prompt,
         sourceKind: 'text-to-image',
-        sourceLabel: '文生图',
+        sourceLabel: translate('imageGen.textToImageSourceLabel'),
       });
-      dispatchImageActionToast('提示词素材已保存', 'success');
+      dispatchImageActionToast(translate('imageGen.promptAssetSaved'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : translate('imageGen.promptAssetSaveFailed'), 'error');
     }
   }, [prompt]);
 
@@ -300,8 +302,8 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
       {queue.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">队列 ({queue.length})</span>
-            <Button variant="ghost" size="xs" onClick={() => setQueue([])}>清空</Button>
+            <span className="text-sm text-muted-foreground">{t('imageGen.queueLabel', { count: queue.length })}</span>
+            <Button variant="ghost" size="xs" onClick={() => setQueue([])}>{t('imageGen.clear')}</Button>
           </div>
           <div className="flex flex-wrap gap-2">
             {queue.map((item) => (
@@ -326,11 +328,11 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               <Info className="h-5 w-5" />
             </div>
             <div className="max-w-md">
-              <p className="text-base font-medium text-foreground">API 密钥未配置</p>
+              <p className="text-base font-medium text-foreground">{t('imageGen.missingKeyTitle')}</p>
               <p className="mt-2 text-sm text-muted-foreground">{disabledMessage}</p>
             </div>
             <Button onClick={() => setMissingApiKeyDialogOpen(true)}>
-              配置
+              {t('imageGen.configure')}
             </Button>
           </div>
         ) : (
@@ -340,7 +342,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="描述你想要生成的图像..."
+              placeholder={t('imageGen.placeholderT2i')}
               rows={3}
               className="border-0 bg-transparent resize-none focus-visible:ring-0 focus-visible:border-0 px-3 pt-3 sm:px-4 sm:pt-4 placeholder:text-placeholder"
             />
@@ -357,7 +359,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               variant="ghost"
               size="icon"
               onClick={() => setQuickPromptOpen(true)}
-              title="快速提示词"
+              title={t('imageGen.quickPromptTitle')}
             >
               <Zap className="w-4 h-4" />
             </Button>
@@ -365,7 +367,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               variant="ghost"
               size="icon"
               onClick={() => setTextAssetPickerOpen(true)}
-              title="导入提示词素材"
+              title={t('imageGen.importTextAssetTitle')}
             >
               <FileText className="w-4 h-4" />
             </Button>
@@ -374,7 +376,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               size="icon"
               onClick={() => void handleSavePromptAsset()}
               disabled={disabled || !prompt.trim()}
-              title="存为提示词素材"
+              title={t('imageGen.savePromptAssetTitle')}
             >
               <Save className="w-4 h-4" />
             </Button>
@@ -383,7 +385,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               size="icon"
               onClick={handleOptimize}
               disabled={disabled || !prompt.trim()}
-              title="优化提示词"
+              title={t('imageGen.optimizePromptTitle')}
             >
               <Sparkles className="w-4 h-4" />
             </Button>
@@ -392,7 +394,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
               size="icon"
               onClick={handleClearDraft}
               disabled={disabled || !canClear}
-              title="清空提示词"
+              title={t('imageGen.clearPromptTitle')}
             >
               <X className="w-5 h-5" />
             </Button>
@@ -436,9 +438,9 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
       />
       {pendingTextAsset && createPortal(
         <ConfirmDialog
-          title="覆盖当前提示词"
-          message="将用素材内容覆盖当前输入框，是否继续？"
-          confirmText="覆盖"
+          title={t('imageGen.overwritePromptTitle')}
+          message={t('imageGen.overwritePromptMessage')}
+          confirmText={t('imageGen.overwriteConfirm')}
           variant="default"
           onConfirm={() => applyTextAsset(pendingTextAsset)}
           onCancel={() => setPendingTextAsset(null)}

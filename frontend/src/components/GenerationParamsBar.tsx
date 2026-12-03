@@ -26,6 +26,7 @@ import {
   type ParallelCount,
 } from '@/lib/model-capabilities';
 import type { OutputSize, AspectRatio } from '@/lib/job-store';
+import { useI18n } from '@/lib/i18n';
 
 export type GenerationParamsValue = {
   model: ModelId;
@@ -51,6 +52,7 @@ interface GenerationParamsBarProps {
  * 模型/分辨率联动级联在内部完成。文生图与无限画布编排节点共用，保证展示一致并支持自定义分辨率。
  */
 export function GenerationParamsBar({ value, onChange, size = 'xs', className }: GenerationParamsBarProps) {
+  const { t } = useI18n();
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
   const [sizePopoverOpen, setSizePopoverOpen] = useState(false);
   const [aspectPopoverOpen, setAspectPopoverOpen] = useState(false);
@@ -123,7 +125,7 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
     <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
       {/* 模型选择 */}
       <Popover modal={false} open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title="模型选择">
+        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={t('params.selectModel')}>
           <Sparkles className="h-3 w-3" />
           <span className="shrink-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
         </PopoverTrigger>
@@ -148,18 +150,18 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
           type="button"
           onClick={() => handleAutoLayoutChange(!autoLayoutLocked)}
           className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1', autoLayoutLocked && 'border-primary text-primary')}
-          title="自动分辨率和比例"
+          title={t('params.autoLayoutTitle')}
         >
           <span className={cn('flex h-3 w-3 items-center justify-center rounded-[3px] border', autoLayoutLocked ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/50')}>
             {autoLayoutLocked && <Check className="h-2.5 w-2.5" />}
           </span>
-          <span className="text-[11px]">自动</span>
+          <span className="text-[11px]">{t('params.auto')}</span>
         </button>
       )}
 
       {showSizeControl && (
         <Popover open={sizePopoverOpen && !autoLayoutLocked} onOpenChange={(open) => setSizePopoverOpen(autoLayoutLocked ? false : open)}>
-          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={autoLayoutLocked ? '自动模式已锁定分辨率' : '输出分辨率'} disabled={autoLayoutLocked}>
+          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={autoLayoutLocked ? t('params.autoLockedSize') : t('params.outputResolution')} disabled={autoLayoutLocked}>
             <Maximize className="h-3 w-3" />
             <span className="text-[11px]">{displaySizeLabel}</span>
           </PopoverTrigger>
@@ -180,7 +182,7 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
                 className={cn('mt-1 flex w-full items-center gap-1.5 rounded-md border-t px-2.5 py-1.5 text-sm hover:bg-muted', value.customSize && 'bg-muted font-medium')}
               >
                 <Maximize className="h-3.5 w-3.5" />
-                自定义{value.customSize ? `（${value.customSize}）` : ''}
+                {value.customSize ? t('params.customSizeWithVal', { size: value.customSize }) : t('params.customSize')}
               </button>
             )}
           </PopoverContent>
@@ -188,7 +190,7 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
       )}
 
       <Popover open={aspectPopoverOpen && !autoLayoutLocked} onOpenChange={(open) => setAspectPopoverOpen(autoLayoutLocked ? false : open)}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={autoLayoutLocked ? '自动模式已锁定比例' : '图像比例'} disabled={autoLayoutLocked}>
+        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={autoLayoutLocked ? t('params.autoLockedRatio') : t('params.aspectRatio')} disabled={autoLayoutLocked}>
           <RectangleHorizontal className="h-3 w-3" />
           <span className="text-[11px]">{value.aspectRatio}</span>
         </PopoverTrigger>
@@ -208,7 +210,7 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
       </Popover>
 
       <Popover open={parallelPopoverOpen} onOpenChange={setParallelPopoverOpen}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title="并行数量">
+        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={t('params.parallelCount')}>
           <Copy className="h-3 w-3" />
           <span className="text-[11px]">x{value.parallelCount}</span>
         </PopoverTrigger>
@@ -219,7 +221,7 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
               onClick={() => handleParallelCountChange(count as ParallelCount)}
               className={cn('flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm hover:bg-muted', value.parallelCount === count && 'bg-muted font-medium')}
             >
-              生成 {count} 张
+              {t('params.generateCount', { count })}
               {value.parallelCount === count && <Check className="h-3.5 w-3.5" />}
             </button>
           ))}
@@ -232,21 +234,21 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
 
       {supportsTemperature && (
         <Popover open={temperaturePopoverOpen} onOpenChange={setTemperaturePopoverOpen}>
-          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title="温度（0=精确，1=均衡，2=创意）">
+          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={t('params.temperatureTitle')}>
             <Thermometer className="h-3 w-3" />
             <span className="text-[11px]">{value.temperature.toFixed(2)}</span>
           </PopoverTrigger>
           <PopoverContent className="w-56" align="start">
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">温度</label>
+                <label className="text-sm font-medium">{t('params.temperature')}</label>
                 <span className="text-sm text-muted-foreground">{value.temperature.toFixed(2)}</span>
               </div>
               <Slider value={[value.temperature]} onValueChange={(v) => onChange({ temperature: v[0] })} min={0} max={2} step={0.01} className="w-full" />
               <div className="flex justify-between gap-2">
-                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 0 })} className="flex-1">精确 (0)</Button>
-                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 1 })} className="flex-1">均衡 (1)</Button>
-                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 2 })} className="flex-1">创意 (2)</Button>
+                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 0 })} className="flex-1">{t('params.tempPrecise')}</Button>
+                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 1 })} className="flex-1">{t('params.tempBalanced')}</Button>
+                <Button variant="outline" size="xs" onClick={() => onChange({ temperature: 2 })} className="flex-1">{t('params.tempCreative')}</Button>
               </div>
             </div>
           </PopoverContent>

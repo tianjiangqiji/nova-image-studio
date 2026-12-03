@@ -13,6 +13,7 @@ import {
   deleteUnreferencedAgentBlobs,
 } from '@/lib/image-downloader';
 import { normalizeProductKey } from '@/lib/agent-chat-config';
+import { t } from '@/lib/i18n';
 import { listAgentSessions } from '@/lib/agent-sessions';
 import type { AgentMessage, AgentImageRecord, AgentProposal } from '@/lib/agent-chat-config';
 import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
@@ -68,10 +69,10 @@ export function setAgentSession(id: string): void {
 /** 删除非默认会话数据库及其图片字节；任何失败都向调用方暴露。 */
 export async function deleteAgentSessionDatabase(id: string): Promise<void> {
   if (id === DEFAULT_SESSION_ID) {
-    throw new Error('默认会话数据库不可删除');
+    throw new Error(t('agent.errors.defaultSessionLocked'));
   }
   if (typeof indexedDB === 'undefined') {
-    throw new Error('IndexedDB 不可用，无法删除会话数据库');
+    throw new Error(t('agent.errors.idbUnavailable'));
   }
 
   invalidateAgentSession(id);
@@ -82,7 +83,7 @@ export async function deleteAgentSessionDatabase(id: string): Promise<void> {
     if (pendingOpen) db = await pendingOpen ?? undefined;
   }
   if (!db) db = await openAgentDB(id) ?? undefined;
-  if (!db) throw new Error(`无法打开会话数据库: ${id}`);
+  if (!db) throw new Error(t('agent.errors.openDbFailed', { id }));
 
   const images = await getAllStrict<AgentImageRecord>(db, IMAGES_STORE);
   if (dbCache.get(dbName) === db) dbCache.delete(dbName);
@@ -92,8 +93,8 @@ export async function deleteAgentSessionDatabase(id: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const req = indexedDB.deleteDatabase(dbName);
     req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error || new Error(`删除会话数据库失败: ${id}`));
-    req.onblocked = () => reject(new Error(`删除会话数据库被阻塞: ${id}`));
+    req.onerror = () => reject(req.error || new Error(t('agent.errors.deleteDbFailed', { id })));
+    req.onblocked = () => reject(new Error(t('agent.errors.deleteDbBlocked', { id })));
   });
 
   // 只有数据库删除成功后才清理共享 blob，失败时保留会话数据可重试。
@@ -162,8 +163,8 @@ function getAllStrict<T>(db: IDBDatabase, storeName: string): Promise<T[]> {
       const tx = db.transaction(storeName, 'readonly');
       const req = tx.objectStore(storeName).getAll();
       req.onsuccess = () => resolve((req.result as T[]) || []);
-      req.onerror = () => reject(req.error || new Error(`读取 ${storeName} 失败`));
-      tx.onerror = () => reject(tx.error || new Error(`读取 ${storeName} 事务失败`));
+      req.onerror = () => reject(req.error || new Error(t('agent.errors.readStoreFailed', { store: storeName })));
+      tx.onerror = () => reject(tx.error || new Error(t('agent.errors.readTxFailed', { store: storeName })));
     } catch (error) {
       reject(error);
     }
@@ -181,15 +182,21 @@ export function backfillProductScopes(
   images: AgentImageRecord[],
 ): { images: AgentImageRecord[]; changedIds: string[] } {
   const scopeByImageId = new Map<string, { productKey: string; productName: string }>();
-  const pattern = /已从浏览器抓取商品《([^》]+)》\s*\d+\s*张图并登记：([^（\n]+)（来源：(https?:\/\/[^）\s]+)）/g;
+  const patterns = [
+    /已从浏览器抓取商品《([^》]+)》\s*\d+\s*张图并登记：([^（\n]+)（来源：(https?:\/\/[^）\s]+)）/g,
+    /Captured\s+\d+\s+image\(s\)\s+for\s+"([^"]+)"\s+from\s+browser\s+and\s+registered:\s*([^(\n]+)\s+\(source:\s*(https?:\/\/[^)\s]+)\)/g,
+  ];
 
   for (const message of messages) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(message.text || '')) !== null) {
-      const productName = match[1].trim();
-      const productKey = normalizeProductKey(match[3]) || match[3].trim();
-      const ids = match[2].split(/[、,，\s]+/).map(id => id.trim()).filter(Boolean);
-      for (const imgId of ids) scopeByImageId.set(imgId, { productKey, productName });
+    for (const pattern of patterns) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(message.text || '')) !== null) {
+        const productName = match[1].trim();
+        const productKey = normalizeProductKey(match[3]) || match[3].trim();
+        const ids = match[2].split(/[、,，\s]+/).map(id => id.trim()).filter(Boolean);
+        for (const imgId of ids) scopeByImageId.set(imgId, { productKey, productName });
+      }
     }
   }
 
@@ -784,7 +791,7 @@ export async function getAgentImageBase64(
     } catch (error) {
       if (!isAgentSessionGenerationCurrent(generation, session)) return null;
       const message = error instanceof Error ? error.message : String(error);
-      throw new Error(`参考图下载失败：${message || '资源不可访问'}，请重新抓取后重试。`);
+      throw new Error(t('agent.errors.refDownloadBlocked', { reason: message || t('agent.errors.refResourceUnavailable') }));
     }
   }
 

@@ -171,6 +171,7 @@ backend/plugins/example-video/
 | 需求 | 去看 |
 | --- | --- |
 | 参考图 / 视频 / 音频上传 | [ui-schema.md](ui-schema.md) 的 `media` 字段 |
+| 为插件提供中/英双语翻译 | [manifest.md 的多语言章节](manifest.md#插件多语言localeslocalejson)（添加 `locales/en.json`） |
 | 某些档位不支持某些模式 | `availableWhen` / `showIf` |
 | 某些档位的名额不一样 | `maxCount.byFacet` |
 | 上游要求某个字段是字符串数字 | `{{string fields.x}}`（[provider.md](provider.md)） |

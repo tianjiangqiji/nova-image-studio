@@ -1,6 +1,7 @@
 'use client';
 
 import { Check } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   availableFacetValues,
@@ -26,7 +27,9 @@ interface SchemaModelPickerProps {
  * 因此插件加一行 variant 就能多一个组合，宿主不用改代码。
  */
 export function SchemaModelPicker({ plugin, facets, onSelectFacet }: SchemaModelPickerProps) {
+  const { t } = useI18n();
   const schema = plugin.uiSchema;
+  if (!schema) return null;
   const primary = schema.modelSelector.facets[0];
   if (!primary) return null;
 
@@ -60,7 +63,7 @@ export function SchemaModelPicker({ plugin, facets, onSelectFacet }: SchemaModel
             key={String(option.value)}
             type="button"
             disabled={!usable}
-            title={usable ? option.description : `${option.fullLabel || option.label}当前不可用`}
+            title={usable ? option.description : t('plugins.modelUnavailable', { name: option.fullLabel || option.label })}
             onClick={() => usable && onSelectFacet(primary.key, option.value)}
             className={cn(
               'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left',
@@ -93,7 +96,7 @@ function firstModelForFacet(
   facetKey: string,
   value: string | number,
 ): string | null {
-  const variant = plugin.uiSchema.modelSelector.variants.find(
+  const variant = plugin.uiSchema?.modelSelector.variants.find(
     item => String(item[facetKey]) === String(value));
   return variant ? variant.model : null;
 }
@@ -106,6 +109,7 @@ export function SchemaFacetList({
   onSelectFacet,
 }: SchemaModelPickerProps & { facetKey: string }) {
   const schema = plugin.uiSchema;
+  if (!schema) return null;
   const available = availableFacetValues(schema, facetKey, facets);
 
   return (

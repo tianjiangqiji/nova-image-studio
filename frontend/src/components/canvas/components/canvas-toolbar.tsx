@@ -5,6 +5,7 @@ import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEn
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/toggle-group";
+import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { CanvasBackgroundMode } from "../lib/canvas-theme";
 import type { CanvasInteractionMode } from "../types";
@@ -70,6 +71,7 @@ export function CanvasToolbar({
   onShowImageInfoChange,
   onInteractionModeChange,
 }: CanvasToolbarProps) {
+  const { t } = useI18n();
   return (
     // 定位用 -translate-x-1/2（Tailwind v4 走独立的 translate 属性），与 animate-in 的 transform 关键帧互不覆盖
     <div
@@ -81,84 +83,84 @@ export function CanvasToolbar({
         value={interactionMode}
         onChange={onInteractionModeChange}
         options={[
-          { value: "select", icon: <MousePointer2 />, title: "选择模式" },
-          { value: "pan", icon: <Hand />, title: "抓手模式" },
+          { value: "select", icon: <MousePointer2 />, title: t("canvas.toolbar.selectMode") },
+          { value: "pan", icon: <Hand />, title: t("canvas.toolbar.panMode") },
         ]}
         className="border-0 bg-transparent p-0"
       />
 
       <div className="mx-1 h-5 w-px bg-border" />
 
-      <CanvasTooltip label="添加图片节点">
-        <Button variant="ghost" size="icon-sm" onClick={onAddImage} aria-label="添加图片节点">
+      <CanvasTooltip label={t("canvas.toolbar.addImage")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddImage} aria-label={t("canvas.toolbar.addImage")}>
           <ImageIcon className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="添加视频节点（可上传参考视频 / 承接视频生成结果）">
-        <Button variant="ghost" size="icon-sm" onClick={onAddVideo} aria-label="添加视频节点">
+      <CanvasTooltip label={t("canvas.toolbar.addVideoTitle")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddVideo} aria-label={t("canvas.toolbar.addVideo")}>
           <Film className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="添加音频节点（上传参考音频素材）">
-        <Button variant="ghost" size="icon-sm" onClick={onAddAudio} aria-label="添加音频节点">
+      <CanvasTooltip label={t("canvas.toolbar.addAudioTitle")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddAudio} aria-label={t("canvas.toolbar.addAudio")}>
           <Music className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="添加文本节点">
-        <Button variant="ghost" size="icon-sm" onClick={onAddText} aria-label="添加文本节点">
+      <CanvasTooltip label={t("canvas.toolbar.addText")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddText} aria-label={t("canvas.toolbar.addText")}>
           <Type className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="添加注释节点">
-        <Button variant="ghost" size="icon-sm" onClick={onAddAnnotation} aria-label="添加注释节点">
+      <CanvasTooltip label={t("canvas.toolbar.addAnnotation")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddAnnotation} aria-label={t("canvas.toolbar.addAnnotation")}>
           <Square className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="添加编排节点（提示词 + 参数 + 生成）">
-        <Button variant="ghost" size="icon-sm" onClick={onAddConfig} aria-label="添加编排节点">
+      <CanvasTooltip label={t("canvas.toolbar.addConfigTitle")}>
+        <Button variant="ghost" size="icon-sm" onClick={onAddConfig} aria-label={t("canvas.toolbar.addConfig")}>
           <Settings2 className="size-4" />
         </Button>
       </CanvasTooltip>
       {showPromptGallery && (
-        <CanvasTooltip label="从提示词广场导入">
-          <Button variant="ghost" size="icon-sm" onClick={onImportPromptGallery} aria-label="从提示词广场导入">
+        <CanvasTooltip label={t("canvas.toolbar.importPromptGallery")}>
+          <Button variant="ghost" size="icon-sm" onClick={onImportPromptGallery} aria-label={t("canvas.toolbar.importPromptGallery")}>
             <LibraryBig className="size-4" />
           </Button>
         </CanvasTooltip>
       )}
-      <CanvasTooltip label="画布流程模板">
-        <Button variant="ghost" size="icon-sm" onClick={onOpenTemplate} aria-label="画布流程模板">
+      <CanvasTooltip label={t("canvas.toolbar.workflowTemplates")}>
+        <Button variant="ghost" size="icon-sm" onClick={onOpenTemplate} aria-label={t("canvas.toolbar.workflowTemplates")}>
           <LayoutDashboard className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="构图模式">
-        <Button variant="ghost" size="icon-sm" onClick={onOpenLayout} aria-label="构图模式">
+      <CanvasTooltip label={t("canvas.toolbar.layoutMode")}>
+        <Button variant="ghost" size="icon-sm" onClick={onOpenLayout} aria-label={t("canvas.toolbar.layoutMode")}>
           <LayoutTemplate className="size-4" />
         </Button>
       </CanvasTooltip>
 
       <div className="mx-1 h-5 w-px bg-border" />
 
-      <CanvasTooltip label="撤销">
-        <Button variant="ghost" size="icon-sm" disabled={!canUndo} onClick={onUndo} aria-label="撤销">
+      <CanvasTooltip label={t("canvas.toolbar.undo")}>
+        <Button variant="ghost" size="icon-sm" disabled={!canUndo} onClick={onUndo} aria-label={t("canvas.toolbar.undo")}>
           <Undo2 className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="重做">
-        <Button variant="ghost" size="icon-sm" disabled={!canRedo} onClick={onRedo} aria-label="重做">
+      <CanvasTooltip label={t("canvas.toolbar.redo")}>
+        <Button variant="ghost" size="icon-sm" disabled={!canRedo} onClick={onRedo} aria-label={t("canvas.toolbar.redo")}>
           <Redo2 className="size-4" />
         </Button>
       </CanvasTooltip>
-      <CanvasTooltip label="搜索节点">
-        <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="搜索节点">
+      <CanvasTooltip label={t("canvas.toolbar.searchNodes")}>
+        <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label={t("canvas.toolbar.searchNodes")}>
           <Search className="size-4" />
         </Button>
       </CanvasTooltip>
 
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label="排列节点"
-          title="排列节点"
+          aria-label={t("canvas.toolbar.arrangeNodes")}
+          title={t("canvas.toolbar.arrangeNodes")}
           disabled={nodeCount < 2}
           className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))}
         >
@@ -166,31 +168,31 @@ export function CanvasToolbar({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center" className="w-48">
           <DropdownMenuGroup>
-            <DropdownMenuLabel>对齐</DropdownMenuLabel>
-            <ArrangeItem label="左对齐" icon={<AlignStartVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-left")} />
-            <ArrangeItem label="水平居中" icon={<AlignCenterVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-center-horizontal")} />
-            <ArrangeItem label="右对齐" icon={<AlignEndVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-right")} />
-            <ArrangeItem label="顶对齐" icon={<AlignStartHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-top")} />
-            <ArrangeItem label="垂直居中" icon={<AlignCenterHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-center-vertical")} />
-            <ArrangeItem label="底对齐" icon={<AlignEndHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-bottom")} />
+            <DropdownMenuLabel>{t("canvas.toolbar.alignLabel")}</DropdownMenuLabel>
+            <ArrangeItem label={t("canvas.toolbar.alignLeft")} icon={<AlignStartVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-left")} />
+            <ArrangeItem label={t("canvas.toolbar.alignCenterH")} icon={<AlignCenterVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-center-horizontal")} />
+            <ArrangeItem label={t("canvas.toolbar.alignRight")} icon={<AlignEndVertical />} disabled={selectedCount < 2} onClick={() => onArrange("align-right")} />
+            <ArrangeItem label={t("canvas.toolbar.alignTop")} icon={<AlignStartHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-top")} />
+            <ArrangeItem label={t("canvas.toolbar.alignCenterV")} icon={<AlignCenterHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-center-vertical")} />
+            <ArrangeItem label={t("canvas.toolbar.alignBottom")} icon={<AlignEndHorizontal />} disabled={selectedCount < 2} onClick={() => onArrange("align-bottom")} />
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuLabel>分布与排列</DropdownMenuLabel>
-            <ArrangeItem label="水平等距" icon={<BetweenHorizontalStart />} disabled={selectedCount < 3} onClick={() => onArrange("distribute-horizontal")} />
-            <ArrangeItem label="垂直等距" icon={<BetweenVerticalStart />} disabled={selectedCount < 3} onClick={() => onArrange("distribute-vertical")} />
-            <ArrangeItem label="横向排列" icon={<Columns3 />} disabled={selectedCount < 2} onClick={() => onArrange("row")} />
-            <ArrangeItem label="纵向排列" icon={<Rows3 />} disabled={selectedCount < 2} onClick={() => onArrange("column")} />
-            <ArrangeItem label="紧凑网格" icon={<Grid2x2 />} disabled={selectedCount < 2} onClick={() => onArrange("grid")} />
+            <DropdownMenuLabel>{t("canvas.toolbar.distributeLabel")}</DropdownMenuLabel>
+            <ArrangeItem label={t("canvas.toolbar.distH")} icon={<BetweenHorizontalStart />} disabled={selectedCount < 3} onClick={() => onArrange("distribute-horizontal")} />
+            <ArrangeItem label={t("canvas.toolbar.distV")} icon={<BetweenVerticalStart />} disabled={selectedCount < 3} onClick={() => onArrange("distribute-vertical")} />
+            <ArrangeItem label={t("canvas.toolbar.row")} icon={<Columns3 />} disabled={selectedCount < 2} onClick={() => onArrange("row")} />
+            <ArrangeItem label={t("canvas.toolbar.column")} icon={<Rows3 />} disabled={selectedCount < 2} onClick={() => onArrange("column")} />
+            <ArrangeItem label={t("canvas.toolbar.grid")} icon={<Grid2x2 />} disabled={selectedCount < 2} onClick={() => onArrange("grid")} />
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <ArrangeItem label="按链路自动布局" icon={<Workflow />} onClick={() => onArrange("graph")} />
+          <ArrangeItem label={t("canvas.toolbar.graph")} icon={<Workflow />} onClick={() => onArrange("graph")} />
         </DropdownMenuContent>
       </DropdownMenu>
 
       {selectedConfigCount > 1 && (
-        <CanvasTooltip label={`生成所选配置（${selectedConfigCount}）`}>
-          <Button variant="ghost" size="icon-sm" onClick={onGenerateSelected} aria-label="生成所选配置">
+        <CanvasTooltip label={t("canvas.toolbar.generateSelected", { count: selectedConfigCount })}>
+          <Button variant="ghost" size="icon-sm" onClick={onGenerateSelected} aria-label={t("canvas.toolbar.generateSelectedAria")}>
             <Sparkles className="size-4" />
           </Button>
         </CanvasTooltip>
@@ -200,24 +202,24 @@ export function CanvasToolbar({
 
       <DropdownMenu>
         <DropdownMenuTrigger
-          aria-label="画布显示设置"
-          title="画布显示设置"
+          aria-label={t("canvas.toolbar.displaySettings")}
+          title={t("canvas.toolbar.displaySettings")}
           className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }))}
         >
           <SlidersHorizontal className="size-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="center" className="w-48">
           <DropdownMenuGroup>
-            <DropdownMenuLabel>画布背景</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("canvas.toolbar.backgroundLabel")}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={backgroundMode} onValueChange={(value) => onBackgroundModeChange(value as CanvasBackgroundMode)}>
-              <DropdownMenuRadioItem value="lines"><Grid2x2 />网格背景</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dots"><CircleDot />圆点背景</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="blank"><Square />空白背景</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="lines"><Grid2x2 />{t("canvas.toolbar.bgLines")}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dots"><CircleDot />{t("canvas.toolbar.bgDots")}</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="blank"><Square />{t("canvas.toolbar.bgBlank")}</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuCheckboxItem checked={showImageInfo} onCheckedChange={(checked) => onShowImageInfoChange(Boolean(checked))}>
-            <Info />显示图片信息
+            <Info />{t("canvas.toolbar.showImageInfo")}
           </DropdownMenuCheckboxItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -225,8 +227,8 @@ export function CanvasToolbar({
       {selectedCount > 0 && (
         <>
           <div className="mx-1 h-5 w-px bg-border" />
-          <CanvasTooltip label={`删除选中（${selectedCount}）`}>
-            <Button variant="destructive" size="icon-sm" onClick={onDelete} aria-label="删除选中">
+          <CanvasTooltip label={t("canvas.toolbar.deleteSelected", { count: selectedCount })}>
+            <Button variant="destructive" size="icon-sm" onClick={onDelete} aria-label={t("canvas.toolbar.deleteSelectedAria")}>
               <Trash2 className="size-4" />
             </Button>
           </CanvasTooltip>

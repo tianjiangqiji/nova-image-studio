@@ -24,6 +24,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { t, useI18n } from '@/lib/i18n';
 import { hasSliceTextModel } from '@/lib/slice-model-config';
 import { handleMarkdownCodeCopyButtonClick } from '@/lib/markdown-code-copy';
 import { renderMarkdown, renderReasoning } from '@/lib/render-reasoning';
@@ -63,7 +64,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(new Error('源图读取失败'));
+    reader.onerror = () => reject(new Error(t('webReplica.sourceReadFailed')));
     reader.readAsDataURL(blob);
   });
 }
@@ -95,6 +96,7 @@ const EMPTY_TURN: LiveTurn = {
 
 /** 可折叠的思考块。结束后自动收起，点击可展开回看。 */
 function ThinkingBlock({ text, live }: { text: string; live: boolean }) {
+  const { t: tr } = useI18n();
   const [open, setOpen] = useState(false);
   const renderedText = useMemo(() => renderReasoning(text), [text]);
   const expanded = live || open;
@@ -107,7 +109,7 @@ function ThinkingBlock({ text, live }: { text: string; live: boolean }) {
         onClick={() => setOpen((v) => !v)}
       >
         <Brain className={cn('size-3.5 shrink-0', live && 'animate-pulse')} />
-        <span>{live ? '思考中…' : '已思考'}</span>
+        <span>{live ? tr('webReplica.thinkingLive') : tr('webReplica.thoughtDone')}</span>
         {expanded ? (
           <ChevronDown className="ml-auto size-3.5 shrink-0" />
         ) : (
@@ -176,6 +178,7 @@ function ActionRow({
  * - 上下文用量取 API 返回的 input_tokens，到 175K 拒绝继续
  */
 export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateChange }: WebReplicaWorkspaceProps) {
+  const { locale, t: tr } = useI18n();
   const workspace = useSliceStore((s) => s.activeWorkspace);
   const setReplicaFiles = useSliceStore((s) => s.setReplicaFiles);
   const setWebAgentMessages = useSliceStore((s) => s.setWebAgentMessages);
@@ -192,7 +195,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
   });
   const [streamText, setStreamText] = useState('');
   const [streamReasoning, setStreamReasoning] = useState('');
-  const [streamPhase, setStreamPhase] = useState('正在准备模型输入');
+  const [streamPhase, setStreamPhase] = useState(() => tr('webReplica.preparingInput'));
   const [editStream, setEditStream] = useState('');
   const [liveTurn, setLiveTurn] = useState<LiveTurn | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -309,10 +312,10 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
 
   const requireApiKey = useCallback((): boolean => {
     if (hasSliceTextModel('sliceReconstruct')) return true;
-    showToast('请先在「设置 → 模型」中为「网页复刻」指定文本模型', 'error');
+    showToast(tr('webReplica.needTextModel'), 'error');
     onConfigureApiKey();
     return false;
-  }, [onConfigureApiKey, showToast]);
+  }, [onConfigureApiKey, showToast, tr]);
 
   // ===== 首次生成 / 重新生成 =====
 
@@ -326,12 +329,12 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
     setElapsed(0);
     setStreamText('');
     setStreamReasoning('');
-    setStreamPhase('正在准备模型输入');
+    setStreamPhase(tr('webReplica.preparingInput'));
 
     try {
       const dataUrl = await getSourceDataUrl(ws);
       if (!dataUrl) {
-        showToast('源图尚未加载完成，请稍后重试', 'error');
+        showToast(tr('webReplica.sourceNotLoaded'), 'error');
         return;
       }
 
@@ -342,10 +345,10 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
         height: ws.screen.height,
         referenceAssets,
         signal: controller.signal,
-        onStreamStart: () => setStreamPhase('已连接，模型思考中'),
+        onStreamStart: () => setStreamPhase(tr('webReplica.connectedThinking')),
         onPhase: (phase) => {
-          if (phase === 'reasoning') setStreamPhase('模型思考中');
-          if (phase === 'responding') setStreamPhase('正在生成 HTML/CSS/JS');
+          if (phase === 'reasoning') setStreamPhase(tr('webReplica.modelThinking'));
+          if (phase === 'responding') setStreamPhase(tr('webReplica.generatingCode'));
         },
         onReasoningDelta: setStreamReasoning,
         onDelta: (_delta, accumulated) => setStreamText(accumulated),
@@ -366,26 +369,28 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
       const unresolved = findUnresolvedAssetIds(result.files['index.html'], referenceAssets);
       if (unresolved.length > 0) {
         showToast(
-          `生成结果引用了 ${unresolved.length} 个不存在的切图（${unresolved.slice(0, 3).join('、')}），` +
-            '这些图位置会是空白，可在对话中要求修正',
+          tr('webReplica.unresolvedWarning', {
+            count: unresolved.length,
+            names: unresolved.slice(0, 3).join(locale === 'en' ? ', ' : '、'),
+          }),
           'error',
         );
       } else if (result.warning) {
         showToast(result.warning, 'info');
       } else {
-        showToast('网页复刻完成', 'success');
+        showToast(tr('webReplica.replicaDoneToast'), 'success');
       }
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-        showToast('已取消网页复刻', 'info');
+        showToast(tr('webReplica.replicaCancelledToast'), 'info');
       } else {
-        showToast(err instanceof Error ? err.message : '网页复刻失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('webReplica.replicaFailedToast'), 'error');
       }
     } finally {
       setGenerating(false);
       abortRef.current = null;
     }
-  }, [clearWebAgentConversation, getSourceDataUrl, requireApiKey, setReplicaFiles, showToast]);
+  }, [clearWebAgentConversation, getSourceDataUrl, locale, requireApiKey, setReplicaFiles, showToast, tr]);
 
   // ===== Agent 对话 =====
 
@@ -449,9 +454,9 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
       if (stopNote) showToast(stopNote, 'info');
     } catch (err) {
       if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
-        showToast('已取消本轮对话', 'info');
+        showToast(tr('webReplica.chatCancelledToast'), 'info');
       } else {
-        showToast(err instanceof Error ? err.message : '对话失败', 'error');
+        showToast(err instanceof Error ? err.message : tr('webReplica.chatFailedToast'), 'error');
       }
     } finally {
       setAgentBusy(false);
@@ -470,13 +475,14 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
     setWebAgentMessages,
     setWebAgentUsage,
     showToast,
+    tr,
   ]);
 
   const handleClearConversation = useCallback(async () => {
     setClearOpen(false);
     await clearWebAgentConversation();
-    showToast('对话已清理，网页文件保留', 'success');
-  }, [clearWebAgentConversation, showToast]);
+    showToast(tr('webReplica.chatClearedToast'), 'success');
+  }, [clearWebAgentConversation, showToast, tr]);
 
   // ===== 预览缩放 =====
 
@@ -503,24 +509,24 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
   const panelLanguage = generating
     ? streamText
       ? 'HTML/CSS/JS'
-      : '思考'
+      : tr('webReplica.thinkingBtn')
     : languageOf(liveTurn?.path || '');
   const panelPhase = generating
     ? streamPhase
-    : `正在编辑 ${liveTurn?.path || '文件'}`;
+    : tr('webReplica.editingPath', { path: liveTurn?.path || tr('webReplica.fileFallback') });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight">网页复刻</h2>
+          <h2 className="text-lg font-semibold tracking-tight">{tr('webReplica.title')}</h2>
           <p className="text-xs text-muted-foreground">
-            生成 index.html / styles.css / script.js 三个文件 · AI 按行编辑 · 实时预览
+            {tr('webReplica.subtitle')}
           </p>
         </div>
         <Button size="sm" onClick={() => setConfirmOpen(true)} disabled={busy || !hasSlices}>
           {generating ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-          {files ? '重新生成' : '开始生成网页复刻'}
+          {files ? tr('webReplica.regenerateBtn') : tr('webReplica.generateBtn')}
         </Button>
       </div>
 
@@ -528,9 +534,9 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
         <div className="grid flex-1 place-items-center rounded-2xl border border-dashed border-border">
           <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
             <Scissors className="size-10 text-muted-foreground" />
-            <h3 className="text-base font-semibold">请先进行切图</h3>
+            <h3 className="text-base font-semibold">{tr('webReplica.sliceFirstTitle')}</h3>
             <p className="text-sm text-muted-foreground">
-              在「图片拆图」子标签中完成切图后，即可开始生成网页复刻。
+              {tr('webReplica.sliceFirstDesc')}
             </p>
           </div>
         </div>
@@ -539,7 +545,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
         <div className="flex min-h-0 flex-1 rounded-2xl border border-border bg-muted/30 p-3">
           <StreamingCodePanel
             className="h-full w-full"
-            title="网页复刻流"
+            title={tr('webReplica.streamTitle')}
             language={panelLanguage}
             text={panelText}
             phase={panelPhase}
@@ -554,22 +560,22 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
           {/* 预览 */}
           <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-muted/30">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-background/80 px-3 py-2">
-              <span className="text-xs font-medium text-muted-foreground">网页预览</span>
+              <span className="text-xs font-medium text-muted-foreground">{tr('webReplica.previewHeading')}</span>
               <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon-sm" onClick={() => adjustPreviewZoom(0.8)} disabled={!previewHtml} title="缩小预览" aria-label="缩小预览">
+                <Button variant="ghost" size="icon-sm" onClick={() => adjustPreviewZoom(0.8)} disabled={!previewHtml} title={tr('webReplica.zoomOutPreview')} aria-label={tr('webReplica.zoomOutPreview')}>
                   <ZoomOut className="size-4" />
                 </Button>
                 <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
                   {Math.round(effectivePreviewZoom * 100)}%
                 </span>
-                <Button variant="ghost" size="icon-sm" onClick={() => adjustPreviewZoom(1.25)} disabled={!previewHtml} title="放大预览" aria-label="放大预览">
+                <Button variant="ghost" size="icon-sm" onClick={() => adjustPreviewZoom(1.25)} disabled={!previewHtml} title={tr('webReplica.zoomInPreview')} aria-label={tr('webReplica.zoomInPreview')}>
                   <ZoomIn className="size-4" />
                 </Button>
                 <div className="mx-1 h-4 w-px bg-border" />
-                <Button variant="ghost" size="icon-sm" onClick={() => setPreviewZoom(1)} disabled={!previewHtml} title="恢复原比例（100%）" aria-label="恢复原比例（100%）">
+                <Button variant="ghost" size="icon-sm" onClick={() => setPreviewZoom(1)} disabled={!previewHtml} title={tr('webReplica.resetZoomPreview')} aria-label={tr('webReplica.resetZoomPreview')}>
                   <RotateCcw className="size-4" />
                 </Button>
-                <Button variant="ghost" size="icon-sm" onClick={() => setPreviewZoom(null)} disabled={!previewHtml} title="适应窗口" aria-label="适应窗口">
+                <Button variant="ghost" size="icon-sm" onClick={() => setPreviewZoom(null)} disabled={!previewHtml} title={tr('webReplica.fitWindow')} aria-label={tr('webReplica.fitWindow')}>
                   <Maximize className="size-4" />
                 </Button>
               </div>
@@ -579,7 +585,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
                 <div className="flex min-h-full min-w-full items-start justify-start p-4">
                   <div className="relative mx-auto shrink-0 overflow-hidden" style={{ width: scaledPreviewWidth, height: scaledPreviewHeight }}>
                     <iframe
-                      title="网页复刻预览"
+                      title={tr('webReplica.previewIframeTitle')}
                       className={cn('absolute left-0 top-0 border-0 transition-opacity', busy && 'opacity-50')}
                       style={{
                         width: previewWidth,
@@ -601,7 +607,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
                 <div className="flex h-full items-center justify-center text-muted-foreground">
                   <div className="flex flex-col items-center gap-2">
                     <Code2 className="size-8" />
-                    <p className="text-sm">点击「开始生成网页复刻」生成预览</p>
+                    <p className="text-sm">{tr('webReplica.emptyPreviewHint')}</p>
                   </div>
                 </div>
               )}
@@ -609,7 +615,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
                 <div className="pointer-events-none absolute inset-3 z-10 md:left-auto md:w-[min(34rem,calc(100%-1.5rem))]">
                   <StreamingCodePanel
                     className="pointer-events-auto"
-                    title="网页复刻流"
+                    title={tr('webReplica.streamTitle')}
                     language={panelLanguage}
                     text={panelText}
                     phase={panelPhase}
@@ -627,12 +633,12 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
           <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border">
             <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
               <MessageSquare className="size-4 shrink-0" />
-              <span className="text-sm font-medium">AI 对话微调</span>
+              <span className="text-sm font-medium">{tr('webReplica.chatTitle')}</span>
               <div
                 className="ml-auto flex items-center gap-1.5"
                 title={
                   contextTokens === null
-                    ? '首轮请求后显示实际用量'
+                    ? tr('webReplica.usagePendingHint')
                     : describeUsage(workspace?.webAgentLastUsage ?? null)
                 }
               >
@@ -654,8 +660,8 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
                 size="icon-sm"
                 onClick={() => setClearOpen(true)}
                 disabled={busy || messages.length === 0}
-                title="清理对话"
-                aria-label="清理对话"
+                title={tr('webReplica.clearChatTitle')}
+                aria-label={tr('webReplica.clearChatTitle')}
               >
                 <Trash2 className="size-4" />
               </Button>
@@ -665,8 +671,8 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
               {messages.length === 0 && !liveTurn ? (
                 <p className="text-xs text-muted-foreground">
                   {files
-                    ? '描述你想修改的内容，例如「把标题改成蓝色」「点击按钮展开详情」。AI 会先阅读相关文件，再按行改动。'
-                    : '先生成网页复刻，之后就可以在这里对话微调。'}
+                    ? tr('webReplica.chatEmptyWithFiles')
+                    : tr('webReplica.chatEmptyNoFiles')}
                 </p>
               ) : (
                 messages.map((msg) => <PersistedMessage key={msg.id} message={msg} />)
@@ -687,7 +693,9 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
                       action={{
                         kind: liveTurn.status === 'editing' ? 'edit' : 'read',
                         path: liveTurn.path,
-                        summary: `${liveTurn.status === 'editing' ? '正在编辑' : '正在阅读'} ${liveTurn.path || '…'}`,
+                        summary: liveTurn.status === 'editing'
+                          ? tr('webReplica.editingPath', { path: liveTurn.path || '…' })
+                          : tr('webReplica.readingPath', { path: liveTurn.path || '…' }),
                         ok: true,
                       }}
                     />
@@ -705,7 +713,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
               <div className="flex shrink-0 items-start gap-1.5 border-t border-border bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                 <span>
-                  上下文已达 {formatTokens(CONTEXT_REFUSE_TOKENS)} 上限，无法继续对话。请点右上角「清理对话」后继续。
+                  {tr('webReplica.contextFullBanner', { limit: formatTokens(CONTEXT_REFUSE_TOKENS) })}
                 </span>
               </div>
             )}
@@ -720,7 +728,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
               <Input
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={contextBlocked ? '上下文已满，请先清理对话' : '输入修改要求…'}
+                placeholder={contextBlocked ? tr('webReplica.chatBlockedPlaceholder') : tr('webReplica.chatPlaceholder')}
                 disabled={busy || !files || contextBlocked}
                 className="h-8"
               />
@@ -735,15 +743,15 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{files ? '确认重新生成？' : '确认生成网页复刻？'}</DialogTitle>
+            <DialogTitle>{files ? tr('webReplica.confirmRegenTitle') : tr('webReplica.confirmGenTitle')}</DialogTitle>
             <DialogDescription>
               {files
-                ? '重新生成会整页替换三个文件。历史对话里的行号会全部失效，因此会一并清空。当前预览保留到新结果生成完成。'
-                : '将根据当前切图资产调用 AI 生成 index.html、styles.css、script.js 三个文件，通常需要 30-120 秒。是否开始？'}
+                ? tr('webReplica.confirmRegenDesc')
+                : tr('webReplica.confirmGenDesc')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>取消</Button>
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>{tr('common.cancel')}</Button>
             <Button
               onClick={() => {
                 setConfirmOpen(false);
@@ -751,7 +759,7 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
               }}
               disabled={busy}
             >
-              确认生成
+              {tr('webReplica.confirmGenBtn')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -760,14 +768,14 @@ export function WebReplicaWorkspace({ onConfigureApiKey, showToast, onTaskStateC
       <Dialog open={clearOpen} onOpenChange={setClearOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>确认清理对话？</DialogTitle>
+            <DialogTitle>{tr('webReplica.confirmClearTitle')}</DialogTitle>
             <DialogDescription>
-              将删除全部对话历史与上下文计数，已生成的网页文件保留不变。
+              {tr('webReplica.confirmClearDesc')}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setClearOpen(false)}>取消</Button>
-            <Button onClick={() => void handleClearConversation()}>确认清理</Button>
+            <Button variant="outline" onClick={() => setClearOpen(false)}>{tr('common.cancel')}</Button>
+            <Button onClick={() => void handleClearConversation()}>{tr('webReplica.confirmClearBtn')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

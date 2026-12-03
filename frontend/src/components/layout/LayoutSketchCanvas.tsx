@@ -19,6 +19,7 @@ import {
   type LayoutBox,
   type LayoutObject,
 } from '@/lib/layout-spec';
+import { t as translate } from '@/lib/i18n';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
@@ -195,7 +196,7 @@ export function LayoutSketchCanvas({
           const used = new Set(objectsRef.current.map((item) => item.id));
           let index = 1;
           while (used.has(`obj_${index}`)) index += 1;
-          const newObject: LayoutObject = { id: `obj_${index}`, label: `物体${index}`, box: clampLayoutBox(box) };
+          const newObject: LayoutObject = { id: `obj_${index}`, label: translate('layoutSpec.objectDefaultName', { index }), box: clampLayoutBox(box) };
           onChange([...objectsRef.current, newObject]);
           onSelect(newObject.id);
         }
@@ -299,7 +300,7 @@ export function LayoutSketchCanvas({
 
           {objects.length === 0 && !draftBox && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-muted-foreground">
-              在有效区域内拖拽即可创建物体包围盒
+              {translate('layoutSpec.sketchDropHint')}
             </div>
           )}
         </div>
@@ -315,8 +316,8 @@ export function LayoutSketchCanvas({
           size="icon-xs"
           variant={tool === 'select' ? 'default' : 'ghost'}
           onClick={() => setTool('select')}
-          aria-label="选择模式"
-          title="选择模式：拖拽新建 / 移动包围盒"
+          aria-label={translate('layoutSpec.selectMode')}
+          title={translate('layoutSpec.selectModeTitle')}
         >
           <MousePointer2 className="size-3.5" />
         </Button>
@@ -325,8 +326,8 @@ export function LayoutSketchCanvas({
           size="icon-xs"
           variant={tool === 'pan' ? 'default' : 'ghost'}
           onClick={() => setTool('pan')}
-          aria-label="平移模式"
-          title="平移模式：拖拽移动视口（也可随时按住 Alt 或用中键）"
+          aria-label={translate('layoutSpec.panMode')}
+          title={translate('layoutSpec.panModeTitle')}
         >
           <Hand className="size-3.5" />
         </Button>
@@ -336,7 +337,7 @@ export function LayoutSketchCanvas({
           size="icon-xs"
           variant="ghost"
           onClick={() => applyZoom(zoom / ZOOM_STEP)}
-          aria-label="缩小"
+          aria-label={translate('results.zoomOut')}
           disabled={zoom <= MIN_ZOOM}
         >
           <ZoomOut className="size-3.5" />
@@ -349,12 +350,12 @@ export function LayoutSketchCanvas({
           size="icon-xs"
           variant="ghost"
           onClick={() => applyZoom(zoom * ZOOM_STEP)}
-          aria-label="放大"
+          aria-label={translate('results.zoomIn')}
           disabled={zoom >= MAX_ZOOM}
         >
           <ZoomIn className="size-3.5" />
         </Button>
-        <Button type="button" size="icon-xs" variant="ghost" onClick={resetView} aria-label="适应窗口" title="适应窗口">
+        <Button type="button" size="icon-xs" variant="ghost" onClick={resetView} aria-label={translate('layoutSpec.fitWindow')} title={translate('layoutSpec.fitWindow')}>
           <Maximize className="size-3.5" />
         </Button>
       </div>

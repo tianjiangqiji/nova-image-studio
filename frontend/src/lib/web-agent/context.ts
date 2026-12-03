@@ -5,6 +5,7 @@
 // 而 usage.input_tokens 就是「这次喂给模型多少」的权威值，正是 200K 窗口要衡量的东西。
 
 import type { NovaAgentUsage } from '@/lib/nova-agent-protocol';
+import { t } from '@/lib/i18n';
 
 /** 上下文窗口上限，仅用于展示分母 */
 export const CONTEXT_LIMIT_TOKENS = 200_000;
@@ -43,16 +44,16 @@ export function contextRatio(inputTokens: number | null | undefined): number {
 
 /** 头部 hover 的用量明细 */
 export function describeUsage(usage: NovaAgentUsage | null | undefined): string {
-  if (!usage) return '尚未收到用量数据';
+  if (!usage) return t('webReplica.usageNone');
   const parts = [
-    `输入 ${formatTokens(usage.inputTokens)}`,
-    `输出 ${formatTokens(usage.outputTokens)}`,
+    t('webReplica.usageInput', { tokens: formatTokens(usage.inputTokens) }),
+    t('webReplica.usageOutput', { tokens: formatTokens(usage.outputTokens) }),
   ];
   if (typeof usage.cachedTokens === 'number' && usage.cachedTokens > 0) {
-    parts.push(`缓存命中 ${formatTokens(usage.cachedTokens)}`);
+    parts.push(t('webReplica.usageCached', { tokens: formatTokens(usage.cachedTokens) }));
   }
   if (typeof usage.reasoningTokens === 'number' && usage.reasoningTokens > 0) {
-    parts.push(`推理 ${formatTokens(usage.reasoningTokens)}`);
+    parts.push(t('webReplica.usageReasoning', { tokens: formatTokens(usage.reasoningTokens) }));
   }
   return parts.join(' · ');
 }

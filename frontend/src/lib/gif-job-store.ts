@@ -1,4 +1,5 @@
 import { isGptImageModel } from '@/lib/gemini-config';
+import { t } from '@/lib/i18n';
 import type { RefImageData } from '@/lib/job-store';
 import { supportsNativeImageOutput, supportsCustomSize, type GptImageBackground, type GptImageQuality, type GptImageStyle } from '@/lib/model-capabilities';
 import { getDefaultImageModel, getCompleteImageModels, loadRegistry } from '@/lib/nova-models';
@@ -92,7 +93,7 @@ function blobToBase64(blob: Blob): Promise<string> {
       const commaIndex = result.indexOf(',');
       resolve(commaIndex >= 0 ? result.substring(commaIndex + 1) : result);
     };
-    reader.onerror = () => reject(reader.error || new Error('读取模板图失败'));
+    reader.onerror = () => reject(reader.error || new Error(t('gif.errors.readTemplateFailed')));
     reader.readAsDataURL(blob);
   });
 }
@@ -105,7 +106,7 @@ export async function loadGifTemplate(): Promise<{ data: string; mimeType: strin
     const response = await fetch(TEMPLATE_URL, { cache: 'force-cache' });
     if (!response.ok) {
       inflightTemplate = null;
-      throw new Error(`无法加载排版模板图 (${response.status})`);
+      throw new Error(t('gif.errors.loadTemplateFailed', { status: response.status }));
     }
     const blob = await response.blob();
     const data = await blobToBase64(blob);

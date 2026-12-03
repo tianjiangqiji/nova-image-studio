@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles, SlidersHorizontal, X } from 'lucide-react';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
+import { useI18n } from '@/lib/i18n';
 
 interface GifModeChoiceDialogProps {
   onAuto: () => void;
@@ -11,6 +12,7 @@ interface GifModeChoiceDialogProps {
 }
 
 export function GifModeChoiceDialog({ onAuto, onTune, onCancel }: GifModeChoiceDialogProps) {
+  const { t } = useI18n();
   const [isClosing, setIsClosing] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
@@ -40,17 +42,17 @@ export function GifModeChoiceDialog({ onAuto, onTune, onCancel }: GifModeChoiceD
         onClick={event => event.stopPropagation()}
       >
         <div className="mb-1 flex items-center justify-between">
-          <h3 className="text-lg font-semibold">生成 GIF</h3>
+          <h3 className="text-lg font-semibold">{t('gif.modeChoiceTitle')}</h3>
           <button
             type="button"
             onClick={() => close(onCancel)}
             className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            title="取消"
+            title={t('common.cancel')}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-        <p className="mb-4 text-sm text-muted-foreground">选择合成方式。</p>
+        <p className="mb-4 text-sm text-muted-foreground">{t('gif.modeChoiceSubtitle')}</p>
 
         <div className="grid gap-3">
           <button
@@ -62,9 +64,9 @@ export function GifModeChoiceDialog({ onAuto, onTune, onCancel }: GifModeChoiceD
               <Sparkles className="h-5 w-5" />
             </span>
             <span className="min-w-0">
-              <span className="block text-sm font-medium text-foreground">自动生成</span>
+              <span className="block text-sm font-medium text-foreground">{t('gif.modeAutoTitle')}</span>
               <span className="mt-0.5 block text-xs text-muted-foreground">
-                按固定网格直接切割 12 帧并立即合成下载。
+                {t('gif.modeAutoDesc')}
               </span>
             </span>
           </button>
@@ -78,9 +80,9 @@ export function GifModeChoiceDialog({ onAuto, onTune, onCancel }: GifModeChoiceD
               <SlidersHorizontal className="h-5 w-5" />
             </span>
             <span className="min-w-0">
-              <span className="block text-sm font-medium text-foreground">微调生成</span>
+              <span className="block text-sm font-medium text-foreground">{t('gif.modeTuneTitle')}</span>
               <span className="mt-0.5 block text-xs text-muted-foreground">
-                打开全屏编辑器，逐帧拖动 / 缩放对齐后再合成。
+                {t('gif.modeTuneDesc')}
               </span>
             </span>
           </button>

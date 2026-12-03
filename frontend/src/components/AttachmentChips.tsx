@@ -8,6 +8,7 @@ import { HistoryImagePreview } from '@/components/workspace/results/HistoryImage
 import { ImageHoverActions } from '@/components/workspace/results/ImageHoverActions';
 import type { AssetSourceKind } from '@/lib/asset-store';
 import type { ImageActionPayload } from '@/lib/image-actions';
+import { useI18n } from '@/lib/i18n';
 
 interface AttachmentChip {
   id: string;
@@ -34,13 +35,15 @@ export function AttachmentChips({
   files,
   onRemove,
   sourceKind = 'upload',
-  sourceLabel = '用户上传',
+  sourceLabel,
   prompt,
   showDownload = true,
   showCopy = false,
   showAddToAssets = true,
   showUseAsReference = true,
 }: AttachmentChipsProps) {
+  const { t } = useI18n();
+  const resolvedSourceLabel = sourceLabel ?? t('imageGen.userUploadLabel');
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 
   if (files.length === 0) return null;
@@ -57,7 +60,7 @@ export function AttachmentChips({
       src: file.preview,
       mimeType: file.mimeType,
       sourceKind,
-      sourceLabel,
+      sourceLabel: resolvedSourceLabel,
       sourceRef: file.id,
       prompt,
     }));
@@ -79,7 +82,7 @@ export function AttachmentChips({
               }}
               className="w-16 h-16 rounded-lg overflow-hidden bg-muted flex items-center justify-center disabled:cursor-default"
               disabled={!file.preview}
-              title={file.preview ? `预览 ${file.name}` : file.name}
+              title={file.preview ? t('imageGen.previewFileTitle', { name: file.name }) : file.name}
             >
               {file.preview ? (
                 <img src={file.preview} alt={file.name} className="w-full h-full object-cover" />
@@ -104,7 +107,7 @@ export function AttachmentChips({
                   src: file.preview,
                   mimeType: file.mimeType,
                   sourceKind,
-                  sourceLabel,
+                  sourceLabel: resolvedSourceLabel,
                   sourceRef: file.id,
                   prompt,
                 }}
@@ -135,7 +138,7 @@ export function AttachmentChips({
       {previewIndex !== null && currentPreviewImageIndex >= 0 && createPortal(
         <HistoryImagePreview
           images={previewImages}
-          alt={files[previewIndex]?.name || '参考图像'}
+          alt={files[previewIndex]?.name || t('imageGen.refImageAlt')}
           initialIndex={currentPreviewImageIndex}
           onClose={() => setPreviewIndex(null)}
           actionPayloads={previewPayloads}

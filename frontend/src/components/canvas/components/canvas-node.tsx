@@ -11,6 +11,7 @@ import { NodeProgressOverlay } from "./canvas-node-progress-overlay";
 import { Spinner } from "./canvas-ui";
 import { CanvasLayoutCardBody } from "./canvas-layout-card";
 import { TextAnnotationNodeBody } from "./canvas-node-text-annotation";
+import { t as translate } from "@/lib/i18n";
 
 export type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
@@ -114,14 +115,14 @@ export const CanvasNode = React.memo(function CanvasNode({
             event.stopPropagation();
             setTitleDraft(data.title);
           }}
-          title={titleDraft === null ? "双击重命名节点" : undefined}
+          title={titleDraft === null ? translate("canvas.doubleClickRenameNode") : undefined}
         >
           {titleDraft === null ? (
             <span className="truncate">{data.title}</span>
           ) : (
             <input
               autoFocus
-              aria-label="节点标题"
+              aria-label={translate("canvas.nodeTitleAria")}
               data-canvas-no-zoom="true"
               value={titleDraft}
               onFocus={(event) => event.currentTarget.select()}
@@ -181,7 +182,7 @@ export const CanvasNode = React.memo(function CanvasNode({
       {/* 连接手柄：选中常驻 / 悬停显示，命中区域更大 */}
       <button
         type="button"
-        aria-label="连接输出"
+        aria-label={translate("canvas.connectOutAria")}
         className={cn(
           "absolute top-1/2 -right-3.5 grid size-7 -translate-y-1/2 place-items-center transition-opacity",
           isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
@@ -195,7 +196,7 @@ export const CanvasNode = React.memo(function CanvasNode({
       </button>
       <button
         type="button"
-        aria-label="连接输入"
+        aria-label={translate("canvas.connectInAria")}
         className={cn(
           "absolute top-1/2 -left-3.5 grid size-7 -translate-y-1/2 place-items-center transition-opacity",
           isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
@@ -274,15 +275,15 @@ function ImageNodeBody({
       {!url && !isGenerating && !isError && (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground" data-canvas-no-zoom>
           <Images className="size-6 opacity-70" />
-          <p className="max-w-[15rem] text-[11px] leading-snug">该节点可作为参考图或目标图节点</p>
+          <p className="max-w-[15rem] text-[11px] leading-snug">{translate("canvas.emptyImageNodeHint")}</p>
           <div className="mt-1 flex flex-row items-center justify-center gap-2">
             <button type="button" className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted" onClick={() => onUploadToNode?.(data.id)}>
               <Upload className="size-3.5" />
-              上传图片
+              {translate("canvas.uploadImage")}
             </button>
             <button type="button" className="inline-flex items-center justify-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted" onClick={() => onImportToNode?.(data.id)}>
               <Images className="size-3.5" />
-              从素材库导入
+              {translate("imageGen.importFromAssetsTitle")}
             </button>
           </div>
         </div>
@@ -292,7 +293,7 @@ function ImageNodeBody({
       {isError && (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
           <AlertCircle className="size-6 text-destructive" />
-          <span className="line-clamp-3 text-xs text-destructive">{data.metadata?.errorDetails || "生成失败"}</span>
+          <span className="line-clamp-3 text-xs text-destructive">{data.metadata?.errorDetails || translate("canvas.genFailed")}</span>
           {onRetry && <RetryButton onRetry={() => onRetry(data)} />}
         </div>
       )}
@@ -305,13 +306,13 @@ function ImageNodeBody({
         <button
           type="button"
           data-canvas-no-zoom
-          title="存入我的素材"
+          title={translate("canvas.saveToMyAssetsTitle")}
           className="absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-1 text-[10px] text-white opacity-0 transition-opacity hover:bg-black/70 group-hover:opacity-100"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => onSaveToAssets(data)}
         >
           <Save className="size-3.5" />
-          存素材
+          {translate("canvas.saveToAssetShort")}
         </button>
       )}
 
@@ -319,8 +320,8 @@ function ImageNodeBody({
         <button
           type="button"
           data-canvas-no-zoom
-          aria-label="重新获取原图"
-          title={data.metadata?.resultCacheError || "重新获取并保存原图"}
+          aria-label={translate("canvas.refetchOrigAria")}
+          title={data.metadata?.resultCacheError || translate("canvas.refetchOrigTitle")}
           disabled={refreshingCache}
           className="absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-md bg-amber-600/90 text-white shadow-sm transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
           onPointerDown={(event) => event.stopPropagation()}
@@ -408,10 +409,10 @@ function VideoNodeBody({
           <div className="absolute inset-0 flex animate-in flex-col items-center justify-center gap-2 bg-background/70 p-3 text-center fade-in-0 backdrop-blur-sm">
             <AlertCircle className="size-6 text-destructive" />
             <span className="text-xs text-foreground">
-              {isLocalMedia ? "本地视频已无法播放，请重新上传" : "视频链接已过期（上游仅保留数小时）"}
+              {isLocalMedia ? translate("canvas.localVideoUnplayable") : translate("canvas.videoUrlExpired")}
             </span>
             {isLocalMedia
-              ? onUploadMediaToNode && <MediaUploadButton label="重新上传" onClick={() => onUploadMediaToNode(data.id)} />
+              ? onUploadMediaToNode && <MediaUploadButton label={translate("canvas.reupload")} onClick={() => onUploadMediaToNode(data.id)} />
               : onRetry && <RetryButton onRetry={() => onRetry(data)} />}
           </div>
         </div>
@@ -421,7 +422,7 @@ function VideoNodeBody({
       {isError && (
         <div className="flex h-full w-full animate-in flex-col items-center justify-center gap-2 p-3 text-center fade-in-0" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
           <AlertCircle className="size-6 text-destructive" />
-          <span className="line-clamp-3 text-xs text-destructive">{data.metadata?.errorDetails || "生成失败"}</span>
+          <span className="line-clamp-3 text-xs text-destructive">{data.metadata?.errorDetails || translate("canvas.genFailed")}</span>
           {onRetry && <RetryButton onRetry={() => onRetry(data)} />}
         </div>
       )}
@@ -430,8 +431,8 @@ function VideoNodeBody({
       {!playUrl && !isGenerating && !isError && (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground" data-canvas-no-zoom>
           <Film className="size-6 opacity-70" />
-          <p className="max-w-[16rem] text-[11px] leading-snug">可上传本地视频作为插件参考素材，也可作为视频生成的结果节点</p>
-          {onUploadMediaToNode && <MediaUploadButton label="上传视频" onClick={() => onUploadMediaToNode(data.id)} />}
+          <p className="max-w-[16rem] text-[11px] leading-snug">{translate("canvas.emptyVideoNodeHint")}</p>
+          {onUploadMediaToNode && <MediaUploadButton label={translate("canvas.ctxUploadVideo")} onClick={() => onUploadMediaToNode(data.id)} />}
         </div>
       )}
 
@@ -449,12 +450,12 @@ function VideoNodeBody({
           {isLocalMedia && onUploadMediaToNode && (
             <button
               type="button"
-              title="替换本地视频"
+              title={translate("canvas.replaceLocalVideo")}
               className="inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-1 text-[10px] text-white transition-colors hover:bg-black/70 active:scale-95"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => onUploadMediaToNode(data.id)}
             >
-              <Upload className="size-3.5" /> 替换
+              <Upload className="size-3.5" /> {translate("canvas.replaceShort")}
             </button>
           )}
           <a
@@ -462,11 +463,11 @@ function VideoNodeBody({
             download={isLocalMedia ? data.metadata?.mediaName || undefined : undefined}
             target={isLocalMedia ? undefined : "_blank"}
             rel="noopener noreferrer"
-            title="下载视频"
+            title={translate("canvas.downloadVideo")}
             className="inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-1 text-[10px] text-white transition-colors hover:bg-black/70 active:scale-95"
             onPointerDown={(event) => event.stopPropagation()}
           >
-            <Download className="size-3.5" /> 下载
+            <Download className="size-3.5" /> {translate("results.download")}
           </a>
         </div>
       )}
@@ -494,8 +495,8 @@ function AudioNodeBody({
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground" data-canvas-no-zoom>
         <Music className="size-6 opacity-70" />
-        <p className="max-w-[16rem] text-[11px] leading-snug">上传本地音频，作为插件的参考音频素材</p>
-        {onUploadMediaToNode && <MediaUploadButton label="上传音频" onClick={() => onUploadMediaToNode(data.id)} />}
+        <p className="max-w-[16rem] text-[11px] leading-snug">{translate("canvas.emptyAudioNodeHint")}</p>
+        {onUploadMediaToNode && <MediaUploadButton label={translate("canvas.ctxUploadAudio")} onClick={() => onUploadMediaToNode(data.id)} />}
       </div>
     );
   }
@@ -509,12 +510,12 @@ function AudioNodeBody({
       <div className="flex min-w-0 items-center gap-1.5">
         <Music className="size-3.5 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground" title={data.metadata?.mediaName}>
-          {data.metadata?.mediaName || "音频素材"}
+          {data.metadata?.mediaName || translate("canvas.audioAssetFallback")}
         </span>
         {onUploadMediaToNode && (
           <button
             type="button"
-            title="替换本地音频"
+            title={translate("canvas.replaceLocalAudio")}
             className="shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-all duration-150 group-hover:opacity-100 hover:bg-muted hover:text-foreground active:scale-95"
             onClick={() => onUploadMediaToNode(data.id)}
           >
@@ -570,7 +571,7 @@ function RetryButton({ onRetry }: { onRetry: () => void }) {
       disabled={cooldown > 0}
     >
       <RefreshCw className={cn("size-3.5", cooldown > 0 && "animate-spin")} />
-      {cooldown > 0 ? `${cooldown}s` : "重新生成"}
+      {cooldown > 0 ? `${cooldown}s` : translate("canvas.regenerate")}
     </button>
   );
 }
@@ -607,7 +608,7 @@ function TextNodeBody({
           data-canvas-no-zoom
           value={content}
           onChange={(event) => onContentChange(data.id, event.target.value)}
-          placeholder="输入文本…"
+          placeholder={translate("canvas.textNodePlaceholder")}
           className="h-full w-full cursor-text resize-none bg-transparent px-2.5 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
           style={{ fontSize: data.metadata?.fontSize || 14 }}
           onPointerDown={() => onSelectNode(data.id)}
@@ -619,7 +620,7 @@ function TextNodeBody({
         {onToggleRenderMode && (
           <button
             type="button"
-            title={isMarkdown ? "切换为纯文本" : "切换为 Markdown 预览"}
+            title={isMarkdown ? translate("canvas.switchToPlainText") : translate("canvas.switchToMarkdown")}
             className="inline-flex items-center justify-center rounded-md bg-background/90 p-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onToggleRenderMode(data.id)}
@@ -630,7 +631,7 @@ function TextNodeBody({
         {onAiGenerate && (
           <button
             type="button"
-            title="AI 生成文本"
+            title={translate("canvas.aiGenText")}
             className="inline-flex items-center justify-center rounded-md bg-background/90 p-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onAiGenerate?.(data.id)}
@@ -640,7 +641,7 @@ function TextNodeBody({
         )}
         <button
           type="button"
-          title="导入提示词素材"
+          title={translate("imageGen.importTextAssetTitle")}
           className="inline-flex items-center justify-center rounded-md bg-background/90 p-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => onImportTextToNode?.(data.id)}
@@ -650,7 +651,7 @@ function TextNodeBody({
         {content.trim() && (
           <button
             type="button"
-            title="存为提示词素材"
+            title={translate("imageGen.savePromptAssetTitle")}
             className="inline-flex items-center justify-center rounded-md bg-background/90 p-1 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onSaveTextToAssets?.(data)}

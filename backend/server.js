@@ -115,6 +115,33 @@ function resolveNovaApiBaseUrl() {
   return normalizeBaseUrl(getRuntimeEnv().NOVA_API_BASE_URL) || 'https://api.openai.com';
 }
 
+function isProvidersLocked() {
+  return String(getRuntimeEnv().NOVA_LOCK_PROVIDERS ?? 'false').trim().toLowerCase() === 'true';
+}
+
+function assertProviderUrlAllowed(url, requiredCapabilities) {
+  if (!isProvidersLocked()) return;
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    throw createHttpError(403, 'PROVIDER_LOCKED', '当前服务器已锁定供应商，请求地址不合法');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw createHttpError(403, 'PROVIDER_LOCKED', '当前服务器已锁定供应商，仅允许 http/https 地址');
+  }
+  if (
+    pluginExecutor.isLocallyScopedHost(parsed.hostname) ||
+    !pluginRegistry.isHostAllowedForCapability(parsed.toString(), requiredCapabilities)
+  ) {
+    throw createHttpError(
+      403,
+      'PROVIDER_LOCKED',
+      `当前服务器已锁定供应商，禁止访问外部或不支持该能力的地址（${parsed.hostname}）`,
+    );
+  }
+}
+
 function hashPromptGalleryPassword(password) {
   return createHash('sha256')
     .update(`${PROMPT_GALLERY_PASSWORD_SALT}${String(password || '')}`)
@@ -1127,6 +1154,7 @@ function validateCreatePayload(body) {
   if (!Array.isArray(body.images)) body.images = [];
   body.baseUrl = normalizeProtocolBaseUrl(body.protocol, body.baseUrl);
   if (!body.baseUrl) throw new Error('缺少 API 基础地址');
+  assertProviderUrlAllowed(body.baseUrl, 'image');
   validateGptImageMarkup(body);
   body.gptImageOutputFormat = validateImageOutput(body);
   // 开源版：不做模型级参数规范化，前端负责传递正确的参数，后端无条件透传
@@ -1699,8 +1727,9 @@ function createGrokImageRequestInit(apiKey, request, options = {}) {
     if (dataUrls.length === 0) {
       throw new Error('参考图数据无效');
     }
-    if (dataUrls.length > 3) {
-      throw new Error('Grok 图生图最多支持 3 张参考图');
+    const maxGrokRefs = String(request.model || '').toLowerCase() === 'grok-imagine-image-2.0' ? 5 : 3;
+    if (dataUrls.length > maxGrokRefs) {
+      throw new Error(`Grok 图生图最多支持 ${maxGrokRefs} 张参考图`);
     }
     const payload = {
       model: request.model,
@@ -2146,6 +2175,9 @@ function createPluginTask(body, req) {
   if (!plugin) {
     throw createHttpError(404, 'PLUGIN_NOT_FOUND', `插件 ${body.pluginId || ''} 未安装或加载失败`);
   }
+  if (!plugin.capabilities.includes('video')) {
+    throw createHttpError(400, 'PLUGIN_UNSUPPORTED_CAPABILITY', `插件 ${plugin.id} 未提供视频生成能力`);
+  }
 
   // 权威校验：前端也做同一套判断，但那只是为了即时反馈
   let normalized;
@@ -2158,7 +2190,17 @@ function createPluginTask(body, req) {
     throw error;
   }
 
-  const baseUrl = normalizeBaseUrl(body.baseUrl) || plugin.manifest.credential.defaultBaseUrl || '';
+  const defaultBaseUrl = normalizeBaseUrl(plugin.manifest.credential.defaultBaseUrl || '');
+  const baseUrlEditable = pluginRegistry.resolveCredentialBaseUrlEditable(plugin.manifest);
+  const submittedBaseUrl = normalizeBaseUrl(body.baseUrl);
+  if (defaultBaseUrl && !baseUrlEditable && submittedBaseUrl && submittedBaseUrl !== defaultBaseUrl) {
+    throw createHttpError(
+      403,
+      'PLUGIN_BASE_URL_LOCKED',
+      `插件 ${plugin.id} 未开放修改 API 基地址，仅允许使用默认地址`,
+    );
+  }
+  const baseUrl = (!baseUrlEditable && defaultBaseUrl) ? defaultBaseUrl : (submittedBaseUrl || defaultBaseUrl);
   if (!baseUrl) {
     throw new Error('缺少 API 基地址，请在设置中填写');
   }
@@ -2848,6 +2890,7 @@ async function handleApi(req, res, pathname, searchParams) {
         {
           promptGalleryMode: mode,
           promptGalleryPasswordEnabled: String(env.PROMPT_GALLERY_PASSWORD || '').trim().length > 0,
+          providersLocked: isProvidersLocked(),
         },
         {
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2944,8 +2987,9 @@ async function handleApi(req, res, pathname, searchParams) {
           return true;
         }
 
-        const rawBody = await readRawBody(req, MAX_IMAGE_EDIT_BODY_BYTES);
         const normalizedBaseUrl = normalizeProtocolBaseUrl('openai', String(baseUrl));
+        assertProviderUrlAllowed(normalizedBaseUrl, 'image');
+        const rawBody = await readRawBody(req, MAX_IMAGE_EDIT_BODY_BYTES);
 
         const upstream = await fetchWithTimeout(`${normalizedBaseUrl}/v1/images/edits`, {
           method: 'POST',
@@ -2967,7 +3011,9 @@ async function handleApi(req, res, pathname, searchParams) {
         });
         res.end(buffer);
       } catch (error) {
-        if (error && error.statusCode === 413) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else if (error && error.statusCode === 413) {
           sendJson(res, 413, { error: error.message });
         } else if (error && error.message && /abort|timeout/i.test(error.message)) {
           sendJson(res, 504, { error: '图片编辑请求上游超时' });
@@ -2989,6 +3035,7 @@ async function handleApi(req, res, pathname, searchParams) {
         }
 
         const normalizedBaseUrl = normalizeProtocolBaseUrl(protocol, baseUrl);
+        assertProviderUrlAllowed(normalizedBaseUrl, 'text');
         let targetUrl;
         const authHeaders = { 'Content-Type': 'application/json' };
 
@@ -3058,7 +3105,9 @@ async function handleApi(req, res, pathname, searchParams) {
         try { data = await upstream.json(); } catch { /* ignore */ }
         sendJson(res, upstream.status, data || { error: `上游返回 ${upstream.status}` });
       } catch (error) {
-        if (error && error.message && /abort|timeout/i.test(error.message)) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else if (error && error.message && /abort|timeout/i.test(error.message)) {
           sendJson(res, 504, { error: '代理请求上游超时' });
         } else {
           sendJson(res, 502, { error: normalizeError(error) });
@@ -3088,6 +3137,7 @@ async function handleApi(req, res, pathname, searchParams) {
         }
 
         const normalizedBaseUrl = normalizeProtocolBaseUrl(protocol, baseUrl);
+        assertProviderUrlAllowed(normalizedBaseUrl, ['text', 'image']);
         let modelsUrl = `${normalizedBaseUrl}/v1/models`;
         const headers = {};
 
@@ -3107,7 +3157,11 @@ async function handleApi(req, res, pathname, searchParams) {
         try { data = await response.json(); } catch { /* ignore */ }
         sendJson(res, response.status, data);
       } catch (error) {
-        sendJson(res, 502, { error: normalizeError(error) });
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else {
+          sendJson(res, 502, { error: normalizeError(error) });
+        }
       }
       return true;
     }
@@ -3482,6 +3536,7 @@ async function handleApi(req, res, pathname, searchParams) {
       sendJson(res, 200, {
         ...pluginRegistry.describeRegistryForClient(),
         mediaLimits: pluginMedia.getLimitsForClient(),
+        providersLocked: isProvidersLocked(),
       });
       return true;
     }

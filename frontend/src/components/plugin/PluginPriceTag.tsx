@@ -1,5 +1,6 @@
 'use client';
 
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { findModel, type InstalledPlugin } from '@/lib/plugin-schema';
 
@@ -23,9 +24,10 @@ export function PluginPriceTag({
   modelId: string;
   className?: string;
 }) {
+  const { t } = useI18n();
   const price = findModel(plugin, modelId)?.price;
   if (!price) return null;
-  const unit = price.unit === 'per-second' ? '/秒' : '/次';
+  const unit = price.unit === 'per-second' ? t('plugins.priceUnit.perSecond') : t('plugins.priceUnit.perCall');
   return (
     <span className={cn('font-mono text-[10px] tabular-nums text-muted-foreground', className)}>
       {symbolFor(price.currency)}{price.amount}{unit}
@@ -48,6 +50,7 @@ export function PluginTotalPrice({
   parallelCount?: number;
   className?: string;
 }) {
+  const { t } = useI18n();
   const price = findModel(plugin, modelId)?.price;
   if (cost === null) return null;
   const total = cost * Math.max(1, parallelCount);
@@ -56,7 +59,7 @@ export function PluginTotalPrice({
       {symbolFor(price?.currency)}{total.toFixed(2)}
       {parallelCount > 1 && (
         <span className="ml-1 text-[11px] text-muted-foreground/80">
-          ({symbolFor(price?.currency)}{cost.toFixed(2)} × {parallelCount}个)
+          ({symbolFor(price?.currency)}{cost.toFixed(2)} × {t('plugins.countTimes', { count: parallelCount })})
         </span>
       )}
     </span>

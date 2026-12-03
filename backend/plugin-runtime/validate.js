@@ -11,7 +11,16 @@ const PLUGIN_API_VERSION = 1;
 const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const HOSTNAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+const LOCALE_TAG_PATTERN = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 
+const PLUGIN_CAPABILITIES = ['text', 'image', 'video'];
+const PLUGIN_KINDS = ['video', 'text', 'image', 'provider'];
+const PROVIDER_KINDS = ['openai-compatible', 'google', 'anthropic-messages', 'grok', 'doubao', 'alibaba-dashscope'];
+const LIST_PROTOCOLS = ['openai', 'google', 'anthropic-messages'];
+const TEXT_PROTOCOLS = ['openai-responses', 'openai-chat-completions', 'anthropic-messages', 'google-gemini'];
+const IMAGE_PROTOCOLS = ['google', 'openai', 'grok', 'doubao', 'alibaba-dashscope'];
+const MODEL_USES = ['text', 'image', 'video', 'audio'];
+const IMAGE_OUTPUT_SIZES = ['512', '1K', '2K', '4K'];
 const MEDIA_KINDS = ['images', 'videos', 'audios'];
 const FIELD_TYPES = ['textarea', 'text', 'select', 'select-grid', 'media', 'switch'];
 const PRICE_UNITS = ['per-second', 'per-call'];
@@ -31,6 +40,156 @@ function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
+function isValidHttpUrl(value) {
+  if (!isNonEmptyString(value)) return null;
+  try {
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析插件声明的能力集合（text / image / video）。
+ * 兼容旧版只写 kind: "video" 而未写 capabilities 的插件包。
+ */
+function resolveManifestCapabilities(manifest) {
+  if (Array.isArray(manifest?.capabilities) && manifest.capabilities.length > 0) {
+    return Array.from(new Set(manifest.capabilities.filter(cap => PLUGIN_CAPABILITIES.includes(cap))));
+  }
+  const kind = manifest?.kind;
+  if (kind === 'text') return ['text'];
+  if (kind === 'image') return ['image'];
+  if (kind === 'provider') return ['text', 'image'];
+  return ['video'];
+}
+
+function validateModelRuleItem(entry, at, errors, { requireUses }) {
+  if (entry.uses !== undefined) {
+    if (!Array.isArray(entry.uses) || entry.uses.length === 0) {
+      errors.add(`${at}.uses 必须是非空数组`);
+    } else {
+      for (const use of entry.uses) {
+        if (!MODEL_USES.includes(use)) {
+          errors.add(`${at}.uses 含未知类型: ${use}（可选 ${MODEL_USES.join(' / ')}）`);
+        }
+      }
+    }
+  } else if (requireUses) {
+    errors.add(`${at}.uses 不能为空`);
+  }
+
+  if (entry.textProtocol !== undefined && !TEXT_PROTOCOLS.includes(entry.textProtocol)) {
+    errors.add(`${at}.textProtocol 必须是 ${TEXT_PROTOCOLS.join(' / ')}`);
+  }
+  if (entry.imageProtocol !== undefined && !IMAGE_PROTOCOLS.includes(entry.imageProtocol)) {
+    errors.add(`${at}.imageProtocol 必须是 ${IMAGE_PROTOCOLS.join(' / ')}`);
+  }
+  if (entry.maxRefImages !== undefined && (!Number.isInteger(entry.maxRefImages) || entry.maxRefImages < 0)) {
+    errors.add(`${at}.maxRefImages 必须是非负整数`);
+  }
+  if (entry.maxOutputSize !== undefined && !IMAGE_OUTPUT_SIZES.includes(entry.maxOutputSize)) {
+    errors.add(`${at}.maxOutputSize 必须是 ${IMAGE_OUTPUT_SIZES.join(' / ')}`);
+  }
+  if (entry.supportsAdvancedParams !== undefined && typeof entry.supportsAdvancedParams !== 'boolean') {
+    errors.add(`${at}.supportsAdvancedParams 必须是布尔值`);
+  }
+}
+
+function validateSponsor(sponsor, errors) {
+  if (!isPlainObject(sponsor)) {
+    return void errors.add('manifest.sponsor 必须是对象');
+  }
+  if (sponsor.badge !== undefined && !isNonEmptyString(sponsor.badge)) {
+    errors.add('manifest.sponsor.badge 必须是非空字符串');
+  }
+  if (sponsor.summary !== undefined && typeof sponsor.summary !== 'string') {
+    errors.add('manifest.sponsor.summary 必须是字符串');
+  }
+  if (sponsor.highlights !== undefined) {
+    if (!Array.isArray(sponsor.highlights)) {
+      errors.add('manifest.sponsor.highlights 必须是字符串数组');
+    } else {
+      sponsor.highlights.forEach((item, index) => {
+        if (!isNonEmptyString(item)) errors.add(`manifest.sponsor.highlights[${index}] 必须是非空字符串`);
+      });
+    }
+  }
+  if (sponsor.perks !== undefined) {
+    if (typeof sponsor.perks === 'string') {
+      if (!isNonEmptyString(sponsor.perks)) errors.add('manifest.sponsor.perks 不能为空字符串');
+    } else if (isPlainObject(sponsor.perks)) {
+      if (sponsor.perks.url !== undefined && !isValidHttpUrl(sponsor.perks.url)) {
+        errors.add('manifest.sponsor.perks.url 必须是合法的 http/https 地址');
+      }
+    } else {
+      errors.add('manifest.sponsor.perks 必须是字符串或对象');
+    }
+  }
+  if (sponsor.links !== undefined) {
+    if (!Array.isArray(sponsor.links)) {
+      errors.add('manifest.sponsor.links 必须是数组');
+    } else {
+      sponsor.links.forEach((link, index) => {
+        const at = `manifest.sponsor.links[${index}]`;
+        if (!isPlainObject(link)) return void errors.add(`${at} 必须是对象`);
+        if (!isNonEmptyString(link.label)) errors.add(`${at}.label 不能为空`);
+        if (!isValidHttpUrl(link.url)) errors.add(`${at}.url 必须是合法的 http/https 地址`);
+      });
+    }
+  }
+}
+
+function validateProviderProfile(profile, errors) {
+  if (!isPlainObject(profile)) {
+    return void errors.add('manifest.provider 必须是对象');
+  }
+  if (profile.defaultKind !== undefined && !PROVIDER_KINDS.includes(profile.defaultKind)) {
+    errors.add(`manifest.provider.defaultKind 必须是 ${PROVIDER_KINDS.join(' / ')}`);
+  }
+  if (profile.listProtocol !== undefined && !LIST_PROTOCOLS.includes(profile.listProtocol)) {
+    errors.add(`manifest.provider.listProtocol 必须是 ${LIST_PROTOCOLS.join(' / ')}`);
+  }
+  if (profile.presetModels !== undefined) {
+    if (!Array.isArray(profile.presetModels)) {
+      errors.add('manifest.provider.presetModels 必须是数组');
+    } else {
+      profile.presetModels.forEach((entry, index) => {
+        const at = `manifest.provider.presetModels[${index}]`;
+        if (!isPlainObject(entry)) return void errors.add(`${at} 必须是对象`);
+        if (!isNonEmptyString(entry.modelId)) errors.add(`${at}.modelId 不能为空`);
+        if (entry.name !== undefined && !isNonEmptyString(entry.name)) errors.add(`${at}.name 必须是非空字符串`);
+        validateModelRuleItem(entry, at, errors, { requireUses: false });
+      });
+    }
+  }
+  if (profile.modelRules !== undefined) {
+    if (!Array.isArray(profile.modelRules)) {
+      errors.add('manifest.provider.modelRules 必须是数组');
+    } else {
+      profile.modelRules.forEach((rule, index) => {
+        const at = `manifest.provider.modelRules[${index}]`;
+        if (!isPlainObject(rule)) return void errors.add(`${at} 必须是对象`);
+        if (!isNonEmptyString(rule.match)) {
+          errors.add(`${at}.match 不能为空`);
+        } else {
+          try {
+            new RegExp(rule.match, 'i');
+          } catch (err) {
+            errors.add(`${at}.match 不是合法的正则表达式: ${err.message}`);
+          }
+        }
+        if (rule.ignore !== undefined && typeof rule.ignore !== 'boolean') {
+          errors.add(`${at}.ignore 必须是布尔值`);
+        }
+        validateModelRuleItem(rule, at, errors, { requireUses: rule.ignore !== true });
+      });
+    }
+  }
+}
+
 /** manifest.json */
 function validateManifest(manifest, dirName, errors) {
   if (!isPlainObject(manifest)) return errors.add('manifest.json 必须是一个 JSON 对象');
@@ -47,19 +206,52 @@ function validateManifest(manifest, dirName, errors) {
   if (!SEMVER_PATTERN.test(String(manifest.version || ''))) {
     errors.add('manifest.version 必须是语义化版本，如 1.0.0');
   }
-  if (manifest.kind !== 'video') errors.add('manifest.kind 目前只支持 "video"');
+
+  if (manifest.capabilities !== undefined) {
+    if (!Array.isArray(manifest.capabilities) || manifest.capabilities.length === 0) {
+      errors.add(`manifest.capabilities 必须是非空数组（可选 ${PLUGIN_CAPABILITIES.join(' / ')}）`);
+    } else {
+      for (const cap of manifest.capabilities) {
+        if (!PLUGIN_CAPABILITIES.includes(cap)) {
+          errors.add(`manifest.capabilities 含未知能力: ${cap}（可选 ${PLUGIN_CAPABILITIES.join(' / ')}）`);
+        }
+      }
+    }
+  }
+
+  if (manifest.kind !== undefined && !PLUGIN_KINDS.includes(manifest.kind)) {
+    errors.add(`manifest.kind 只支持 ${PLUGIN_KINDS.join(' / ')}`);
+  } else if (manifest.kind === undefined && manifest.capabilities === undefined) {
+    errors.add(`manifest.kind 缺失（可选 ${PLUGIN_KINDS.join(' / ')}）`);
+  }
+
+  const capabilities = resolveManifestCapabilities(manifest);
+  const hasVideo = capabilities.includes('video');
+  const hasModelProviderCap = capabilities.includes('text') || capabilities.includes('image');
+
   if (manifest.mode !== undefined && manifest.mode !== 'declarative' && manifest.mode !== 'script') {
     errors.add('manifest.mode 目前只支持 "declarative" 或 "script"');
   }
 
   const credential = manifest.credential;
+  let parsedDefaultUrl = null;
   if (!isPlainObject(credential)) {
     errors.add('manifest.credential 缺失');
   } else {
     if (credential.source !== 'client') errors.add('manifest.credential.source 目前只支持 "client"');
     if (!isNonEmptyString(credential.label)) errors.add('manifest.credential.label 不能为空');
-    if (credential.defaultBaseUrl !== undefined && !isNonEmptyString(credential.defaultBaseUrl)) {
-      errors.add('manifest.credential.defaultBaseUrl 必须是字符串');
+    if (credential.baseUrlEditable !== undefined && typeof credential.baseUrlEditable !== 'boolean') {
+      errors.add('manifest.credential.baseUrlEditable 必须是布尔值');
+    }
+    if (credential.defaultBaseUrl !== undefined) {
+      if (!isNonEmptyString(credential.defaultBaseUrl)) {
+        errors.add('manifest.credential.defaultBaseUrl 必须是字符串');
+      } else {
+        parsedDefaultUrl = isValidHttpUrl(credential.defaultBaseUrl);
+        if (!parsedDefaultUrl) errors.add('manifest.credential.defaultBaseUrl 必须是合法的 http/https 地址');
+      }
+    } else if (hasModelProviderCap) {
+      errors.add('支持文本或图像能力的插件必须声明 manifest.credential.defaultBaseUrl');
     }
   }
 
@@ -70,6 +262,12 @@ function validateManifest(manifest, dirName, errors) {
     for (const host of hosts) {
       if (!isNonEmptyString(host) || !HOSTNAME_PATTERN.test(host)) {
         errors.add(`manifest.permissions.hosts 含非法主机名: ${JSON.stringify(host)}`);
+      }
+    }
+    if (parsedDefaultUrl) {
+      const normalizedHosts = new Set(hosts.map(host => String(host).toLowerCase()));
+      if (!normalizedHosts.has(parsedDefaultUrl.hostname.toLowerCase())) {
+        errors.add(`manifest.credential.defaultBaseUrl 的主机名 (${parsedDefaultUrl.hostname}) 必须在 manifest.permissions.hosts 中申报`);
       }
     }
   }
@@ -88,9 +286,14 @@ function validateManifest(manifest, dirName, errors) {
     }
   }
 
-  if (!Array.isArray(manifest.models) || manifest.models.length === 0) {
-    errors.add('manifest.models 至少要有一个模型');
-  } else {
+  if (manifest.sponsor !== undefined) validateSponsor(manifest.sponsor, errors);
+  if (manifest.provider !== undefined) validateProviderProfile(manifest.provider, errors);
+
+  if (hasVideo && (!Array.isArray(manifest.models) || manifest.models.length === 0)) {
+    errors.add('manifest.models 至少要有一个视频模型');
+  } else if (manifest.models !== undefined && !Array.isArray(manifest.models)) {
+    errors.add('manifest.models 必须是数组');
+  } else if (Array.isArray(manifest.models)) {
     const seen = new Set();
     manifest.models.forEach((model, index) => {
       const at = `manifest.models[${index}]`;
@@ -349,35 +552,96 @@ function validateScriptDriver(driver, errors) {
   }
 }
 
-/**
- * 整包校验。
- * @returns {{ ok: boolean, message: string, messages: string[], uiSchema?: object }}
- */
-function validatePluginPackage({ manifest, uiSchema, provider, dirName, driver, hasScriptDriver }) {
-  const errors = new ValidationErrors();
-  validateManifest(manifest, dirName, errors);
-
-  let effectiveUiSchema = uiSchema;
-  if (!effectiveUiSchema && manifest) {
-    try {
-      const { synthesizeUiSchema } = require('./schema-synthesizer');
-      effectiveUiSchema = synthesizeUiSchema(manifest);
-    } catch (err) {
-      errors.add(`自动合成 ui.schema 失败: ${err.message}`);
+/** 校验插件目录下 locales/<locale>.json 语言包 */
+function validateLocales(locales, errors) {
+  if (locales === undefined || locales === null) return;
+  if (!isPlainObject(locales)) {
+    return void errors.add('locales 必须是按语言代码索引的对象');
+  }
+  for (const [locale, bundle] of Object.entries(locales)) {
+    const at = `locales/${locale}.json`;
+    if (!LOCALE_TAG_PATTERN.test(locale)) {
+      errors.add(`${at} 文件名不是合法的语言标签（如 en.json、zh-CN.json）`);
+      continue;
+    }
+    if (!isPlainObject(bundle)) {
+      errors.add(`${at} 必须是一个 JSON 对象`);
+      continue;
+    }
+    if (bundle.name !== undefined && !isNonEmptyString(bundle.name)) {
+      errors.add(`${at}.name 必须是非空字符串`);
+    }
+    if (bundle.description !== undefined && typeof bundle.description !== 'string') {
+      errors.add(`${at}.description 必须是字符串`);
+    }
+    if (bundle.credential !== undefined) {
+      if (!isPlainObject(bundle.credential)) errors.add(`${at}.credential 必须是对象`);
+      else if (bundle.credential.label !== undefined && !isNonEmptyString(bundle.credential.label)) {
+        errors.add(`${at}.credential.label 必须是非空字符串`);
+      }
+    }
+    if (bundle.sponsor !== undefined) {
+      if (!isPlainObject(bundle.sponsor)) {
+        errors.add(`${at}.sponsor 必须是对象`);
+      } else if (bundle.sponsor.highlights !== undefined && !Array.isArray(bundle.sponsor.highlights)) {
+        errors.add(`${at}.sponsor.highlights 必须是字符串数组`);
+      }
+    }
+    if (bundle.provider !== undefined) {
+      if (!isPlainObject(bundle.provider)) {
+        errors.add(`${at}.provider 必须是对象`);
+      } else if (bundle.provider.presetModels !== undefined && !isPlainObject(bundle.provider.presetModels)) {
+        errors.add(`${at}.provider.presetModels 必须是按模型 ID 索引的对象`);
+      }
+    }
+    if (bundle.models !== undefined && !isPlainObject(bundle.models)) {
+      errors.add(`${at}.models 必须是按模型 ID 索引的对象`);
+    }
+    if (bundle.uiSchema !== undefined && !isPlainObject(bundle.uiSchema)) {
+      errors.add(`${at}.uiSchema 必须是对象`);
     }
   }
+}
 
-  if (effectiveUiSchema) {
-    validateUiSchema(effectiveUiSchema, manifest, errors);
-  } else if (!uiSchema) {
-    errors.add('缺少 ui.schema.json 且无法自动合成');
-  }
+/**
+ * 整包校验。
+ * @returns {{ ok: boolean, message: string, messages: string[], uiSchema?: object | null, capabilities: string[] }}
+ */
+function validatePluginPackage({ manifest, uiSchema, provider, dirName, driver, hasScriptDriver, locales }) {
+  const errors = new ValidationErrors();
+  validateManifest(manifest, dirName, errors);
+  validateLocales(locales, errors);
 
-  const isScript = Boolean((manifest && manifest.mode === 'script') || hasScriptDriver || driver);
-  if (isScript) {
-    validateScriptDriver(driver, errors);
+  const capabilities = resolveManifestCapabilities(manifest);
+  const hasVideo = capabilities.includes('video');
+
+  let effectiveUiSchema = uiSchema || null;
+  if (hasVideo) {
+    if (!effectiveUiSchema && manifest) {
+      try {
+        const { synthesizeUiSchema } = require('./schema-synthesizer');
+        effectiveUiSchema = synthesizeUiSchema(manifest);
+      } catch (err) {
+        errors.add(`自动合成 ui.schema 失败: ${err.message}`);
+      }
+    }
+
+    if (effectiveUiSchema) {
+      validateUiSchema(effectiveUiSchema, manifest, errors);
+    } else if (!uiSchema) {
+      errors.add('缺少 ui.schema.json 且无法自动合成');
+    }
+
+    const isScript = Boolean((manifest && manifest.mode === 'script') || hasScriptDriver || driver);
+    if (isScript) {
+      validateScriptDriver(driver, errors);
+    } else {
+      validateProvider(provider, manifest, errors);
+    }
   } else {
-    validateProvider(provider, manifest, errors);
+    if (effectiveUiSchema) validateUiSchema(effectiveUiSchema, manifest, errors);
+    if (driver) validateScriptDriver(driver, errors);
+    if (provider) validateProvider(provider, manifest, errors);
   }
 
   return {
@@ -385,16 +649,20 @@ function validatePluginPackage({ manifest, uiSchema, provider, dirName, driver, 
     message: errors.message,
     messages: errors.messages,
     uiSchema: effectiveUiSchema,
+    capabilities,
   };
 }
 
 module.exports = {
   PLUGIN_API_VERSION,
+  PLUGIN_CAPABILITIES,
   MEDIA_KINDS,
   FIELD_TYPES,
+  resolveManifestCapabilities,
   validatePluginPackage,
   validateManifest,
   validateUiSchema,
   validateProvider,
   validateScriptDriver,
+  validateLocales,
 };

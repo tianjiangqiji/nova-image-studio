@@ -8,6 +8,8 @@
  * GIF 例外：canvas 只能取到第一帧，重编码会把动图压成静图，所以原样放行。
  */
 
+import { t } from '@/lib/i18n';
+
 const WEBP_QUALITY = 0.92;
 /** 单轮压缩后仍超限时的降采样步长 */
 const DOWNSCALE_STEP = 0.85;
@@ -21,7 +23,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('图片读取失败，文件可能已损坏'));
+    img.onerror = () => reject(new Error(t('errors.imageReadCorrupt')));
     img.src = url;
   });
 }
@@ -55,7 +57,7 @@ export async function compressImageToWebp(
   const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
   if (isGif || typeof document === 'undefined') {
     if (originalBytes > maxBytes) {
-      throw new Error(`该图片 ${(originalBytes / 1024 / 1024).toFixed(1)}MB，超过上限且无法自动压缩，请手动压缩后重试`);
+      throw new Error(t('errors.imageTooLargeUncompressible', { sizeMb: (originalBytes / 1024 / 1024).toFixed(1) }));
     }
     return { file, compressed: false, originalBytes };
   }
@@ -66,7 +68,7 @@ export async function compressImageToWebp(
     const baseWidth = img.naturalWidth || img.width;
     const baseHeight = img.naturalHeight || img.height;
     if (!baseWidth || !baseHeight) {
-      throw new Error('无法读取图片尺寸');
+      throw new Error(t('errors.imageCannotReadDims'));
     }
 
     let scale = 1;
@@ -78,11 +80,11 @@ export async function compressImageToWebp(
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('浏览器不支持 canvas，无法压缩图片');
+      if (!ctx) throw new Error(t('errors.imageCanvasUnsupported'));
       ctx.drawImage(img, 0, 0, width, height);
 
       const blob = await canvasToBlob(canvas, 'image/webp', quality);
-      if (!blob) throw new Error('图片压缩失败');
+      if (!blob) throw new Error(t('errors.imageCompressFailed'));
 
       if (blob.size <= maxBytes) {
         return {
@@ -94,7 +96,7 @@ export async function compressImageToWebp(
       scale *= DOWNSCALE_STEP;
     }
 
-    throw new Error(`该图片压缩后仍超过 ${(maxBytes / 1024 / 1024).toFixed(0)}MB，请先手动压缩或裁剪`);
+    throw new Error(t('errors.imageCompressedStillTooLarge', { maxMb: (maxBytes / 1024 / 1024).toFixed(0) }));
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

@@ -20,6 +20,7 @@ import {
 } from '@/lib/model-capabilities';
 import { generateUUID } from '@/lib/uuid';
 import { downloadAndStoreImages, type DownloadResult, type ImageDownloadProgressItem } from '@/lib/image-downloader';
+import { t } from '@/lib/i18n';
 
 export interface TextToImageSubmitInput {
   gptImageOutputFormat?: GptImageOutputFormat;
@@ -167,7 +168,7 @@ export function buildCompletedJobFromTask(job: StoredJob, task: NovaTaskResponse
   return {
     ...job,
     status: 'failed',
-    error: task.error || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败'),
+    error: task.error || (task.status === 'expired' ? t('workspace.taskExpired') : t('errors.backendTaskFailed')),
   };
 }
 
@@ -227,8 +228,8 @@ export async function finalizeCompletedServerTask(
       warning: allCached
         ? task.warning
         : result.successCount === 0
-          ? '本地缓存创建失败，已通过远程 URL 渲染。可点击「重新下载」重试缓存，或尽快保存图片（约 12 小时后服务端清理）。'
-          : `${result.failCount} 张图片本地缓存失败（已通过远程 URL 渲染），已完成 ${result.successCount} 张。可点击「重新下载」重试缓存。`,
+          ? t('errors.cacheAllFailed')
+          : t('errors.cachePartialFailed', { failCount: result.failCount, successCount: result.successCount }),
       serverTaskAcked: allCached,
       blobUrls: blobUrls.length > 0 ? blobUrls : undefined,
       imageDownloadProgress: allCached ? undefined : buildImageDownloadProgress(result.items),
@@ -244,9 +245,9 @@ export async function finalizeCompletedServerTask(
   const finalJob: StoredJob = {
     ...job,
     status: 'failed',
-    error: task.error || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败'),
+    error: task.error || (task.status === 'expired' ? t('workspace.taskExpired') : t('errors.backendTaskFailed')),
   };
-  await actions.failJob(job.id, finalJob.error || '任务失败');
+  await actions.failJob(job.id, finalJob.error || t('workspace.taskFailed'));
 }
 
 export interface RetryDownloadResult {
@@ -305,7 +306,7 @@ export async function retryDownloadCachedImages(
     imageData: mergedImages[0],
     warning: allCached
       ? undefined
-      : `${remainingUrlCount} 张图片本地缓存仍未成功（已通过远程 URL 渲染），可继续点击「重新下载」重试。`,
+      : t('errors.cacheRetryRemaining', { count: remainingUrlCount }),
     serverTaskAcked: allCached ? true : false,
     blobUrls: combinedBlobUrls.length > 0 ? combinedBlobUrls : undefined,
     imageDownloadProgress: allCached ? undefined : buildImageDownloadProgress(result.items),
@@ -333,7 +334,7 @@ export async function submitTextToImage(
   const apiKey = provider.apiKey;
 
   if (!apiKey) {
-    onError('请先配置 API 密钥');
+    onError(t('missingApiKey.title'));
     return;
   }
 
@@ -393,7 +394,7 @@ export async function submitImageToImage(
   onError: (message: string) => void
 ): Promise<void> {
   if (input.gptImageOutputFormat === 'svg') {
-    onError('原生 SVG 仅支持文生图，请移除参考图或切换为普通图片输出');
+    onError(t('errors.svgTextToImageOnly'));
     return;
   }
 
@@ -401,7 +402,7 @@ export async function submitImageToImage(
   const apiKey = provider.apiKey;
 
   if (!apiKey) {
-    onError('请先配置 API 密钥');
+    onError(t('missingApiKey.title'));
     return;
   }
 

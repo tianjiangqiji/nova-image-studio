@@ -1,6 +1,7 @@
 import { imageReferenceLabel } from "../lib/image-reference-prompt";
 import { buildLayoutPromptSection } from "@/lib/layout-spec";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "../types";
+import { t } from "@/lib/i18n";
 
 export type CanvasResourceKind = "image" | "text";
 
@@ -107,7 +108,7 @@ function nodeTextForReference(node: CanvasNodeData) {
 
 function labelForKind(kind: CanvasResourceKind, index: number) {
   if (kind === "image") return imageReferenceLabel(index);
-  return `文本${index + 1}`;
+  return t("canvas.textRefLabel", { index: index + 1 });
 }
 
 function isResourceNode(node: CanvasNodeData) {

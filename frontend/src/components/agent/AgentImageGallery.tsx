@@ -19,8 +19,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
 import { ImageHoverActions } from '@/components/workspace/results/ImageHoverActions';
 import { getAgentImageBytes } from '@/lib/agent-context-store';
-import type { AgentImageRecord } from '@/lib/agent-chat-config';
+import {
+  getAgentImageSourceBadge,
+  getAgentImageSourceLabel,
+  getUsableAgentImageDescription,
+  isPlaceholderAgentDescription,
+  type AgentImageRecord,
+} from '@/lib/agent-chat-config';
 import type { ImageActionPayload } from '@/lib/image-actions';
+import { useI18n } from '@/lib/i18n';
 import { cn, clampIndex } from '@/lib/utils';
 import { createPortal } from 'react-dom';
 
@@ -31,32 +38,8 @@ interface AgentImageGalleryProps {
   onRedescribe?: (imgId: string) => Promise<string>;
 }
 
-function getUsableDescription(description: string): string {
-  const trimmed = description.trim();
-  if (
-    !trimmed ||
-    trimmed === 'AI 未生成描述' ||
-    trimmed === '(无描述)' ||
-    trimmed === '(图片描述生成失败)'
-  ) {
-    return '';
-  }
-  return trimmed;
-}
-
-function getAgentImageSourceLabel(source: AgentImageRecord['source']): string {
-  if (source === 'generated') return 'Agent 生成图片';
-  if (source === 'asset') return '素材库导入';
-  return 'Agent 上传图片';
-}
-
-function getAgentImageSourceBadge(source: AgentImageRecord['source']): string {
-  if (source === 'generated') return '生成';
-  if (source === 'asset') return '素材';
-  return '上传';
-}
-
 export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImageGalleryProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewImages, setPreviewImages] = useState<string[] | null>(null);
@@ -114,8 +97,8 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
     sourceKind: 'agent',
     sourceLabel: getAgentImageSourceLabel(img.source),
     sourceRef: img.imgId,
-    prompt: getUsableDescription(img.description) || img.description,
-    note: getUsableDescription(img.description),
+    prompt: getUsableAgentImageDescription(img.description) || img.description,
+    note: getUsableAgentImageDescription(img.description),
     sessionId,
   }), [sessionId]);
 
@@ -163,10 +146,10 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
       );
       const validEntries = entries.filter(Boolean);
       // 添加描述文件
-      let readme = 'Agent 对话图片导出\n\n';
+      let readme = t('agent.galleryExportHeader');
       for (const entry of validEntries) {
         readme += `${entry!.imgId}.${entry!.ext}\n`;
-        readme += `  描述: ${entry!.description}\n\n`;
+        readme += t('agent.galleryExportDesc', { desc: entry!.description });
         zip.file(`${entry!.imgId}.${entry!.ext}`, entry!.blob);
       }
       zip.file('README.txt', readme);
@@ -180,7 +163,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
     } finally {
       setDownloading(false);
     }
-  }, [selectedIds, images, sessionId]);
+  }, [selectedIds, images, sessionId, t]);
 
   // 关闭对话框时清空选择
   const handleOpenChange = useCallback((nextOpen: boolean) => {
@@ -201,10 +184,10 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
         className="gap-1 text-muted-foreground"
         disabled={images.length === 0}
         onClick={() => setOpen(true)}
-        title="查看当前对话的所有图片"
+        title={t('agent.galleryTriggerTitle')}
       >
         <ImageIcon className="h-3.5 w-3.5" />
-        此对话包含的图片
+        {t('agent.galleryTitle')}
         {images.length > 0 && (
           <span className="ml-0.5 rounded-full bg-muted-foreground/10 px-1 text-[10px] tabular-nums">
             {images.length}
@@ -216,9 +199,9 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Grid3X3 className="h-4 w-4" />
-              此对话包含的图片
+              {t('agent.galleryTitle')}
               <span className="text-xs font-normal text-muted-foreground">
-                ({images.length} 张)
+                {t('agent.galleryCount', { count: images.length })}
               </span>
             </DialogTitle>
           </DialogHeader>
@@ -231,7 +214,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="搜索 img_id 或描述..."
+                placeholder={t('agent.gallerySearchPlaceholder')}
                 className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
               />
               {searchQuery && (
@@ -251,8 +234,8 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
             >
               <Check className="h-3.5 w-3.5" />
               {selectedCount === filteredImages.length && filteredImages.length > 0
-                ? '取消全选'
-                : '全选'}
+                ? t('agent.galleryDeselectAll')
+                : t('agent.gallerySelectAll')}
             </Button>
             <Button
               variant="default"
@@ -267,10 +250,10 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                 <FileArchive className="h-3.5 w-3.5" />
               )}
               {downloading
-                ? '打包中…'
+                ? t('agent.galleryZipping')
                 : selectedCount > 0
-                  ? `打包下载 (${selectedCount})`
-                  : '打包下载'}
+                  ? t('agent.galleryZipSelected', { count: selectedCount })
+                  : t('agent.galleryZipAll')}
             </Button>
           </div>
 
@@ -279,7 +262,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
             <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
               <ImageIcon className="mb-2 h-8 w-8 opacity-40" />
               <p className="text-sm">
-                {searchQuery ? '没有匹配的图片' : '暂无图片'}
+                {searchQuery ? t('agent.galleryNoMatch') : t('agent.galleryEmpty')}
               </p>
             </div>
           ) : (
@@ -336,10 +319,10 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                           onClick={event => {
                             event.preventDefault();
                             event.stopPropagation();
-                            setDescDialogImg({ imgId: img.imgId, description: img.description || '(无描述)' });
+                            setDescDialogImg({ imgId: img.imgId, description: img.description || t('agent.noDesc') });
                           }}
                           className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-                          title="查看描述"
+                          title={t('agent.viewDescTitle')}
                         >
                           <FileText className="h-3.5 w-3.5" />
                         </button>
@@ -354,10 +337,10 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                       checked={selectedIds.has(img.imgId)}
                       onChange={() => toggleSelect(img.imgId)}
                       className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
-                      title="选择此图片"
+                      title={t('agent.selectImageTitle')}
                     />
                     <p className="line-clamp-2 min-w-0 text-[11px] leading-relaxed text-muted-foreground">
-                      {img.description || '(无描述)'}
+                      {img.description || t('agent.noDesc')}
                     </p>
                   </div>
                 </div>
@@ -371,7 +354,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
       {previewImages && createPortal(
         <HistoryImagePreview
           images={previewImages}
-          alt="agent 图片"
+          alt={t('agent.agentImageAlt')}
           initialIndex={previewIndex}
           onClose={closePreview}
           actionPayloads={previewSourceImages.map(makeActionPayload)}
@@ -384,16 +367,13 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
         <Dialog open={!!descDialogImg} onOpenChange={(open) => { if (!open) { setDescDialogImg(null); setDescCopied(false); } }}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>图片描述 — {descDialogImg.imgId}</DialogTitle>
+              <DialogTitle>{t('agent.descDialogTitle', { imgId: descDialogImg.imgId })}</DialogTitle>
             </DialogHeader>
             <div className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
               {descDialogImg.description}
             </div>
             <div className="mt-2 flex items-center justify-end gap-2 border-t pt-3">
-              {(!descDialogImg.description ||
-                descDialogImg.description === 'AI 未生成描述' ||
-                descDialogImg.description === '(无描述)' ||
-                descDialogImg.description === '(图片描述生成失败)') && onRedescribe && (
+              {isPlaceholderAgentDescription(descDialogImg.description) && onRedescribe && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -403,7 +383,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                     setIsRedescribing(true);
                     try {
                       const newDesc = await onRedescribe(descDialogImg.imgId);
-                      setDescDialogImg(prev => prev ? { ...prev, description: newDesc || '(无描述)' } : null);
+                      setDescDialogImg(prev => prev ? { ...prev, description: newDesc || t('agent.noDesc') } : null);
                     } catch {
                       // redescribeImage 内部已处理异常
                     } finally {
@@ -412,7 +392,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                   }}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${isRedescribing ? 'animate-spin' : ''}`} />
-                  {isRedescribing ? '生成中…' : '重新生成描述'}
+                  {isRedescribing ? t('agent.redescribing') : t('agent.redescribeBtn')}
                 </Button>
               )}
               <Button
@@ -426,7 +406,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                 }}
               >
                 {descCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {descCopied ? '已复制' : '复制描述'}
+                {descCopied ? t('agent.copiedShort') : t('agent.copyDescBtn')}
               </Button>
             </div>
           </DialogContent>

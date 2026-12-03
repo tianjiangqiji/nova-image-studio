@@ -6,6 +6,7 @@ import { localForageStorage } from "../lib/localforage-storage";
 import { cleanupUnusedCanvasStorage } from "../lib/canvas-storage-gc";
 import type { CanvasBackgroundMode } from "../lib/canvas-theme";
 import type { CanvasConnection, CanvasNodeData, ViewportTransform } from "../types";
+import { t } from "@/lib/i18n";
 
 export type CanvasProject = {
   id: string;
@@ -92,12 +93,12 @@ export const useCanvasStore = create<CanvasStore>()(
       hydrated: false,
       saveStatus: "saved",
       projects: [],
-      createProject: (title = "未命名画布") => {
+      createProject: (title?: string) => {
         const now = new Date().toISOString();
         const id = nanoid();
         const project: CanvasProject = {
           id,
-          title,
+          title: title ?? t("canvas.untitledCanvas"),
           createdAt: now,
           updatedAt: now,
           nodes: [],
@@ -113,7 +114,7 @@ export const useCanvasStore = create<CanvasStore>()(
         const now = new Date().toISOString();
         const project: CanvasProject = {
           id: nanoid(),
-          title: source.title || "导入画布",
+          title: source.title || t("canvas.importedCanvasTitle"),
           createdAt: source.createdAt || now,
           updatedAt: now,
           nodes: source.nodes || [],

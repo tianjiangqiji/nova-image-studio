@@ -1,5 +1,6 @@
 'use client';
 
+import { getLocale } from '@/lib/i18n';
 import {
   getTextProviderDescription,
   isTextProviderProtocol,
@@ -257,6 +258,20 @@ export const BUILTIN_IMAGE_PRESET_OPTIONS = Object.values(BUILTIN_IMAGE_PRESETS)
   label: preset.name,
 }));
 
+const EN_BUILTIN_IMAGE_PRESET_NAMES: Partial<Record<BuiltinImagePresetId, string>> = {
+  'doubao-seedream': 'Seedream (Doubao)',
+  'alibaba-qwen-image': 'Qwen Image 3.0 Pro (Alibaba)',
+  'alibaba-wan-image': 'Wan2.7 Image (Alibaba)',
+};
+
+export function getBuiltinImagePresetOptions() {
+  const isEn = getLocale() === 'en';
+  return Object.values(BUILTIN_IMAGE_PRESETS).map((preset) => ({
+    value: preset.id,
+    label: (isEn && EN_BUILTIN_IMAGE_PRESET_NAMES[preset.id]) || preset.name,
+  }));
+}
+
 export const DEFAULT_TEXT_MODEL_TEMPLATES = [
   {
     protocol: 'openai-responses' as const,
@@ -289,7 +304,11 @@ export const DEFAULT_TEXT_MODEL_TEMPLATES = [
 ];
 
 export function getDefaultTextModelTemplate(protocol: TextProviderProtocol) {
-  return DEFAULT_TEXT_MODEL_TEMPLATES.find((item) => item.protocol === protocol) || DEFAULT_TEXT_MODEL_TEMPLATES[0];
+  const found = DEFAULT_TEXT_MODEL_TEMPLATES.find((item) => item.protocol === protocol) || DEFAULT_TEXT_MODEL_TEMPLATES[0];
+  return {
+    ...found,
+    note: getTextProviderDescription(found.protocol),
+  };
 }
 
 export const DEFAULT_DEFAULTS: DefaultModels = {
@@ -506,7 +525,9 @@ export function resolveDerivedImageProtocol(
   kind: ProviderConfig['kind'],
   modelId: string,
   presetId: BuiltinImagePresetId,
+  explicitProtocol?: ProviderProtocol,
 ): ProviderProtocol {
+  if (explicitProtocol) return explicitProtocol;
   if (presetId.startsWith('grok-') || /grok-imagine-image|grok-imagine-edit/.test(modelId.toLowerCase())) return 'grok';
   if (presetId.startsWith('doubao') || modelId.toLowerCase().includes('seedream')) return 'doubao';
   if (presetId.startsWith('alibaba') || /qwen-image|^wan2/.test(modelId.toLowerCase())) return 'alibaba-dashscope';
@@ -551,9 +572,11 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
 
     for (const entry of provider.models) {
       if (entry.uses.includes('image')) {
-        const presetId = resolveDerivedImagePreset(provider.kind, entry.modelId, entry.builtinPreset);
+        const effectiveKind = entry.imageProtocol === 'google' ? 'google' : provider.kind;
+        const presetId = resolveDerivedImagePreset(effectiveKind, entry.modelId, entry.builtinPreset);
         const preset = BUILTIN_IMAGE_PRESETS[presetId];
-        const protocol = resolveDerivedImageProtocol(provider.kind, entry.modelId, presetId);
+        const protocol = resolveDerivedImageProtocol(provider.kind, entry.modelId, presetId, entry.imageProtocol);
+        const defaultMaxRefs = entry.modelId.toLowerCase() === 'grok-imagine-image-2.0' ? 5 : preset.maxRefImages;
         imageModels.push({
           id: entry.imageConfigId || `${provider.id}::img::${entry.modelId}`,
           protocol,
@@ -564,7 +587,7 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
           builtinPreset: presetId,
           maxRefImages: Number.isFinite(entry.maxRefImages) && Number(entry.maxRefImages) >= 0
             ? Math.floor(Number(entry.maxRefImages))
-            : preset.maxRefImages,
+            : defaultMaxRefs,
           maxOutputSize: entry.maxOutputSize || preset.maxOutputSize,
           supportsAdvancedParams: protocol === 'openai'
             ? (typeof entry.supportsAdvancedParams === 'boolean'

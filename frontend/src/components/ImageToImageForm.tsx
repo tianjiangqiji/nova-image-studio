@@ -53,6 +53,7 @@ import { dispatchImageActionToast } from '@/lib/image-actions';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
 import type { RefImageData, OutputSize, AspectRatio } from '@/lib/job-store';
 import type { ImageFormSettings } from '@/lib/form-settings';
+import { t as translate, useI18n } from '@/lib/i18n';
 
 
 const I2I_SETTINGS_KEY = 'nova-i2i-settings';
@@ -114,10 +115,11 @@ export function ImageToImageForm({
   initialData,
   referenceDraft,
 }: ImageToImageFormProps) {
+  const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);
 
-  const disabledMessage = '请先在设置中配置 Nova API 密钥，配置完成后即可开始转换图片。';
+  const disabledMessage = t('imageGen.disabledI2iMessage');
 
   // 先使用稳定默认值，避免 SSR/CSR 首帧不一致；挂载后再恢复缓存
   const [model, setModel] = useState<ModelId>('gemini-3-pro-image-preview');
@@ -130,7 +132,7 @@ export function ImageToImageForm({
   const [settingsReady, setSettingsReady] = useState(false);
 
   // 根据当前模型限制上传数量
-  const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: 1, description: '最多 1 张参考图片' };
+  const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: 1, description: t('imageGen.defaultRefLimitDesc') };
   const maxImages = modelLimit.max;
 
   const [isDragOver, setIsDragOver] = useState(false);
@@ -305,7 +307,7 @@ export function ImageToImageForm({
         const filesWithPreview: UploadedFile[] = initialData.refImages.map(img => ({
           ...img,
           preview: img.dataUrl, // 使用 dataUrl 作为 preview
-          badge: '已恢复',
+          badge: translate('imageGen.restoredBadge'),
         }));
         setPendingFiles(filesWithPreview);
       }
@@ -376,7 +378,10 @@ export function ImageToImageForm({
       const existingIds = new Set(prev.map(file => file.id));
       const remainingSlots = Math.max(0, maxImages - prev.length);
       if (remainingSlots <= 0) {
-        setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图`);
+        setUploadError(translate('imageGen.maxRefsExceeded', {
+          model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+          max: maxImages,
+        }));
         return prev;
       }
       const incoming: UploadedFile[] = referenceDraft.refImages
@@ -388,10 +393,13 @@ export function ImageToImageForm({
           preview: img.dataUrl,
           dataUrl: img.dataUrl,
           mimeType: img.mimeType,
-          badge: img.badge || '参考',
+          badge: img.badge || translate('imageGen.refBadge'),
         }));
       if (incoming.length < referenceDraft.refImages.length) {
-        setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图，已添加可容纳的图片`);
+        setUploadError(translate('imageGen.maxRefsPartial', {
+          model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+          max: maxImages,
+        }));
       } else {
         setUploadError(null);
       }
@@ -418,7 +426,7 @@ export function ImageToImageForm({
     const filesToProcess = Array.from(fileList).filter(f => f.type.startsWith('image/'));
 
     if (filesToProcess.length === 0) {
-      setUploadError('请选择图像文件');
+      setUploadError(translate('imageGen.selectImageFile'));
       return;
     }
 
@@ -441,7 +449,7 @@ export function ImageToImageForm({
 
         // 改为“先压缩再校验”：允许原图超限但压缩后可通过
         if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-          setUploadError(`文件过大: ${file.name}，压缩后仍超过 10MB`);
+          setUploadError(translate('imageGen.fileTooLarge', { name: file.name }));
           continue;
         }
 
@@ -471,7 +479,7 @@ export function ImageToImageForm({
         setAspectRatio(firstDetectedRatio);
       }
     } catch {
-      setUploadError('文件读取失败');
+      setUploadError(translate('imageGen.fileReadFailed'));
     } finally {
       setLoading(false);
     }
@@ -482,7 +490,10 @@ export function ImageToImageForm({
 
     const remainingSlots = Math.max(0, maxImages - pendingFiles.length);
     if (remainingSlots <= 0) {
-      setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图`);
+      setUploadError(translate('imageGen.maxRefsExceeded', {
+        model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+        max: maxImages,
+      }));
       return;
     }
 
@@ -501,7 +512,7 @@ export function ImageToImageForm({
         const optimized = await prepareUploadImage(file);
 
         if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-          setUploadError(`文件过大: ${asset.name}，压缩后仍超过 10MB`);
+          setUploadError(translate('imageGen.fileTooLarge', { name: asset.name }));
           continue;
         }
 
@@ -515,7 +526,7 @@ export function ImageToImageForm({
           preview: optimized.preview,
           dataUrl: optimized.dataUrl,
           mimeType: optimized.mimeType,
-          badge: '素材库',
+          badge: translate('imageGen.assetLibBadge'),
         });
       }
 
@@ -530,10 +541,13 @@ export function ImageToImageForm({
       }
 
       if (selectedAssets.length > remainingSlots) {
-        setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图，已导入可容纳的图片`);
+        setUploadError(translate('imageGen.maxRefsImportPartial', {
+          model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+          max: maxImages,
+        }));
       }
     } catch {
-      setUploadError('素材导入失败');
+      setUploadError(translate('imageGen.assetImportFailed'));
     } finally {
       setLoading(false);
     }
@@ -558,11 +572,11 @@ export function ImageToImageForm({
       await addTextAsset({
         content: prompt,
         sourceKind: 'image-to-image',
-        sourceLabel: '图生图',
+        sourceLabel: translate('imageGen.imageToImageSourceLabel'),
       });
-      dispatchImageActionToast('提示词素材已保存', 'success');
+      dispatchImageActionToast(translate('imageGen.promptAssetSaved'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : translate('imageGen.promptAssetSaveFailed'), 'error');
     }
   }, [prompt]);
 
@@ -630,11 +644,11 @@ export function ImageToImageForm({
               <Info className="h-5 w-5" />
             </div>
             <div className="max-w-md">
-              <p className="text-base font-medium text-foreground">需要先配置令牌</p>
+              <p className="text-base font-medium text-foreground">{t('imageGen.missingKeyTokenTitle')}</p>
               <p className="mt-2 text-sm text-muted-foreground">{disabledMessage}</p>
             </div>
             <Button onClick={() => setMissingApiKeyDialogOpen(true)}>
-              配置
+              {t('imageGen.configure')}
             </Button>
           </div>
         ) : (
@@ -661,23 +675,23 @@ export function ImageToImageForm({
                   />
                   <CloudUpload className={`w-6 h-6 mx-auto mb-1 ${isDragOver ? 'text-primary' : 'text-muted-foreground'}`} />
                   <p className="text-sm font-medium">
-                    {loading ? '读取中...' : isDragOver ? '将图像拖放到这里' : '拖放图像到此处'}
+                    {loading ? t('imageGen.reading') : isDragOver ? t('imageGen.dropImagesHere') : t('imageGen.refImagesOptional')}
                   </p>
-                  <p className="text-xs text-muted-foreground">点击选择 · 拖放 · Ctrl+V 粘贴</p>
+                  <p className="text-xs text-muted-foreground">{t('imageGen.refImagesHintSupported')}</p>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {pendingFiles.length} / {maxImages} 张
+                    {t('imageGen.refImagesCount', { current: pendingFiles.length, max: maxImages })}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAssetPickerOpen(true)}
                   disabled={loading || pendingFiles.length >= maxImages}
-                  title="从素材库导入参考图"
+                  title={t('imageGen.importFromAssetsTitle')}
                   className="flex-1 flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-primary/30 bg-primary/5 px-3 py-4 text-center transition-all hover:bg-primary/10 hover:border-primary/50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ImagePlus className="h-6 w-6 text-muted-foreground" />
-                  <span className="text-sm font-medium">素材库</span>
-                  <span className="text-xs text-muted-foreground">导入素材</span>
+                  <span className="text-sm font-medium">{t('imageGen.assetsTitle')}</span>
+                  <span className="text-xs text-muted-foreground">{t('imageGen.importFromAssetsDesc')}</span>
                 </button>
               </div>
             </div>
@@ -688,7 +702,7 @@ export function ImageToImageForm({
                   files={pendingFiles}
                   onRemove={handleRemovePending}
                   sourceKind="upload"
-                  sourceLabel="图生图参考图"
+                  sourceLabel={t('imageGen.refImageSourceLabel')}
                   prompt={prompt}
                   showDownload={false}
                   showCopy
@@ -700,7 +714,7 @@ export function ImageToImageForm({
             <Textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="描述如何转换图像..."
+              placeholder={t('imageGen.placeholderI2i')}
               rows={2}
               className="border-0 bg-transparent resize-none focus-visible:ring-0 focus-visible:border-0 rounded-none px-3 pt-3 sm:px-4 sm:pt-4 placeholder:text-placeholder"
             />
@@ -710,7 +724,7 @@ export function ImageToImageForm({
           <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
             <PopoverTrigger
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="模型选择"
+              title={t('params.selectModel')}
             >
               <Sparkles className="h-3 w-3" />
               <span className="shrink-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
@@ -743,7 +757,7 @@ export function ImageToImageForm({
                 'gap-1',
                 autoLayoutLocked && 'border-primary text-primary'
               )}
-              title="自动分辨率和比例"
+              title={t('params.autoLayoutTitle')}
             >
               <span className={cn(
                 'flex h-3 w-3 items-center justify-center rounded-[3px] border',
@@ -751,7 +765,7 @@ export function ImageToImageForm({
               )}>
                 {autoLayoutLocked && <Check className="h-2.5 w-2.5" />}
               </span>
-              <span className="text-[11px]">自动</span>
+              <span className="text-[11px]">{t('params.auto')}</span>
             </button>
           )}
 
@@ -759,7 +773,7 @@ export function ImageToImageForm({
             <Popover open={sizePopoverOpen && !autoLayoutLocked} onOpenChange={(open) => setSizePopoverOpen(autoLayoutLocked ? false : open)}>
               <PopoverTrigger
                 className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-                title={autoLayoutLocked ? "自动模式已锁定分辨率" : "输出分辨率"}
+                title={autoLayoutLocked ? t('params.autoLockedSize') : t('params.outputResolution')}
                 disabled={autoLayoutLocked}
               >
                 <Maximize className="h-3 w-3" />
@@ -788,7 +802,7 @@ export function ImageToImageForm({
                     )}
                   >
                     <Maximize className="h-3.5 w-3.5" />
-                    自定义{customSize ? `（${customSize}）` : ''}
+                    {customSize ? t('params.customSizeWithVal', { size: customSize }) : t('params.customSize')}
                   </button>
                 )}
               </PopoverContent>
@@ -798,7 +812,7 @@ export function ImageToImageForm({
           <Popover open={aspectPopoverOpen && !autoLayoutLocked} onOpenChange={(open) => setAspectPopoverOpen(autoLayoutLocked ? false : open)}>
             <PopoverTrigger
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title={autoLayoutLocked ? "自动模式已锁定比例" : "图像比例"}
+              title={autoLayoutLocked ? t('params.autoLockedRatio') : t('params.aspectRatio')}
               disabled={autoLayoutLocked}
             >
               <RectangleHorizontal className="h-3 w-3" />
@@ -825,7 +839,7 @@ export function ImageToImageForm({
           <Popover open={parallelPopoverOpen} onOpenChange={setParallelPopoverOpen}>
             <PopoverTrigger
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="并行数量"
+              title={t('params.parallelCount')}
             >
               <Copy className="h-3 w-3" />
               <span className="text-[11px]">x{parallelCount}</span>
@@ -840,7 +854,7 @@ export function ImageToImageForm({
                     parallelCount === count && 'bg-muted font-medium'
                   )}
                 >
-                  生成 {count} 张
+                  {t('params.generateCount', { count })}
                   {parallelCount === count && <Check className="h-3.5 w-3.5" />}
                 </button>
               ))}
@@ -860,7 +874,7 @@ export function ImageToImageForm({
           {supportsTemperature && <Popover open={temperaturePopoverOpen} onOpenChange={setTemperaturePopoverOpen}>
             <PopoverTrigger
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="温度（0=精确，1=均衡，2=创意）"
+              title={t('params.temperatureTitle')}
             >
               <Thermometer className="h-3 w-3" />
               <span className="text-[11px]">{temperature.toFixed(2)}</span>
@@ -868,7 +882,7 @@ export function ImageToImageForm({
             <PopoverContent className="w-56" align="start">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">温度</label>
+                  <label className="text-sm font-medium">{t('params.temperature')}</label>
                   <span className="text-sm text-muted-foreground">{temperature.toFixed(2)}</span>
                 </div>
                 <Slider
@@ -880,9 +894,9 @@ export function ImageToImageForm({
                   className="w-full"
                 />
                 <div className="flex justify-between gap-2">
-                  <Button variant="outline" size="xs" onClick={() => setTemperature(0)} className="flex-1">精确 (0)</Button>
-                  <Button variant="outline" size="xs" onClick={() => setTemperature(1)} className="flex-1">均衡 (1)</Button>
-                  <Button variant="outline" size="xs" onClick={() => setTemperature(2)} className="flex-1">创意 (2)</Button>
+                  <Button variant="outline" size="xs" onClick={() => setTemperature(0)} className="flex-1">{t('params.tempPrecise')}</Button>
+                  <Button variant="outline" size="xs" onClick={() => setTemperature(1)} className="flex-1">{t('params.tempBalanced')}</Button>
+                  <Button variant="outline" size="xs" onClick={() => setTemperature(2)} className="flex-1">{t('params.tempCreative')}</Button>
                 </div>
               </div>
             </PopoverContent>
@@ -894,7 +908,7 @@ export function ImageToImageForm({
               variant="ghost"
               size="icon"
               onClick={() => setQuickPromptOpen(true)}
-              title="快速提示词"
+              title={t('imageGen.quickPromptTitle')}
             >
               <Zap className="w-4 h-4" />
             </Button>
@@ -902,7 +916,7 @@ export function ImageToImageForm({
               variant="ghost"
               size="icon"
               onClick={() => setTextAssetPickerOpen(true)}
-              title="导入提示词素材"
+              title={t('imageGen.importTextAssetTitle')}
             >
               <FileText className="w-4 h-4" />
             </Button>
@@ -911,7 +925,7 @@ export function ImageToImageForm({
               size="icon"
               onClick={() => void handleSavePromptAsset()}
               disabled={disabled || !prompt.trim()}
-              title="存为提示词素材"
+              title={t('imageGen.savePromptAssetTitle')}
             >
               <Save className="w-4 h-4" />
             </Button>
@@ -920,7 +934,7 @@ export function ImageToImageForm({
               size="icon"
               onClick={handleOptimize}
               disabled={disabled || !prompt.trim()}
-              title="优化提示词"
+              title={t('imageGen.optimizePromptTitle')}
             >
               <Sparkles className="w-4 h-4" />
             </Button>
@@ -929,7 +943,7 @@ export function ImageToImageForm({
               size="icon"
               onClick={handleClearDraft}
               disabled={disabled || (!prompt.trim() && pendingFiles.length === 0)}
-              title="清空提示词和图片"
+              title={t('imageGen.clearDraftTitle')}
             >
               <X className="w-5 h-5" />
             </Button>
@@ -992,9 +1006,9 @@ export function ImageToImageForm({
       />
       {pendingTextAsset && createPortal(
         <ConfirmDialog
-          title="覆盖当前提示词"
-          message="将用素材内容覆盖当前输入框，是否继续？"
-          confirmText="覆盖"
+          title={t('imageGen.overwritePromptTitle')}
+          message={t('imageGen.overwritePromptMessage')}
+          confirmText={t('imageGen.overwriteConfirm')}
           variant="default"
           onConfirm={() => applyTextAsset(pendingTextAsset)}
           onCancel={() => setPendingTextAsset(null)}

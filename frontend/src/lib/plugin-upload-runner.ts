@@ -11,6 +11,7 @@
  * 而后端的素材绑定只在创建任务时才跑，这些孤儿文件要等 TTL 才清。
  */
 
+import { t } from '@/lib/i18n';
 import { addPluginJob, loadPluginJobs, updatePluginJob, type PluginJob, type PluginSubTask } from '@/lib/plugin-job-store';
 import { createPluginTask, uploadPluginMedia, type CreatePluginTaskPayload } from '@/lib/plugin-task-client';
 import type { MediaKind } from '@/lib/plugin-schema';
@@ -131,13 +132,13 @@ async function run(jobId: string): Promise<void> {
         progress.url = url;
         emit(jobId);
       } catch (error) {
-        const message = error instanceof Error ? error.message : '上传失败';
+        const message = error instanceof Error ? error.message : t('plugins.runner.uploadFailed');
         progress.status = 'failed';
         progress.error = message;
         emit(jobId);
         updatePluginJob(jobId, {
           status: 'failed',
-          error: `素材「${item.file.name}」上传失败：${message}`,
+          error: t('plugins.runner.mediaUploadFailed', { name: item.file.name, message }),
           completedAt: new Date().toISOString(),
         });
         return;
@@ -175,7 +176,7 @@ async function run(jobId: string): Promise<void> {
         const subTasks: PluginSubTask[] = results.map((result, idx) =>
           result.status === 'fulfilled'
             ? { serverTaskId: result.value, status: 'processing' as const }
-            : { serverTaskId: `failed_${idx}`, status: 'failed' as const, error: result.reason instanceof Error ? result.reason.message : '创建任务失败' },
+            : { serverTaskId: `failed_${idx}`, status: 'failed' as const, error: result.reason instanceof Error ? result.reason.message : t('plugins.runner.createTaskFailed') },
         );
         const anyCreated = subTasks.some(st => st.status === 'processing');
         if (anyCreated) {
@@ -185,7 +186,7 @@ async function run(jobId: string): Promise<void> {
             subTasks,
           });
         } else {
-          throw new Error(subTasks[0]?.error || '全部并发任务创建失败');
+          throw new Error(subTasks[0]?.error || t('plugins.runner.allSubtasksFailed'));
         }
       }
       // 任务已交给后端，素材已绑定，内存里的 File 不再需要
@@ -194,7 +195,7 @@ async function run(jobId: string): Promise<void> {
     } catch (error) {
       updatePluginJob(jobId, {
         status: 'failed',
-        error: error instanceof Error ? error.message : '创建任务失败',
+        error: error instanceof Error ? error.message : t('plugins.runner.createTaskFailed'),
         completedAt: new Date().toISOString(),
       });
     }
@@ -259,7 +260,7 @@ export function reconcileInterruptedUploads(): void {
     if (job.status !== 'uploading' || entries.has(job.id)) continue;
     updatePluginJob(job.id, {
       status: 'failed',
-      error: '素材上传中断（页面已刷新），请重新提交任务',
+      error: t('plugins.runner.interruptedRefresh'),
       completedAt: new Date().toISOString(),
     });
   }

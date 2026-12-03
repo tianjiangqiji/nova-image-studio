@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot, Film, Frame, Images, LibraryBig, ScanSearch, Scissors, Sparkles, Video } from 'lucide-react';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 interface WorkspaceModeTabsProps {
@@ -11,22 +12,25 @@ interface WorkspaceModeTabsProps {
 }
 
 const tabs = [
-  { value: 'agent', icon: Bot, label: 'Agent' },
-  { value: 'image-generation', icon: Sparkles, label: '生图工作台' },
+  { value: 'agent', icon: Bot, labelKey: 'tabs.agent' },
+  { value: 'image-generation', icon: Sparkles, labelKey: 'tabs.imageGeneration' },
   // 视频能力全部来自插件包；没装插件时这个 tab 仍在，里面给出安装引导
-  { value: 'video-generation', icon: Video, label: '视频工作台' },
-  { value: 'canvas', icon: Frame, label: '无限画布' },
-  { value: 'image-to-slice', icon: Scissors, label: 'UI设计模式' },
-  { value: 'assets', icon: Images, label: '我的素材' },
-  { value: 'reverse-prompt', icon: ScanSearch, label: '反推提示词' },
-  { value: 'gif', icon: Film, label: '动图生成' },
+  { value: 'video-generation', icon: Video, labelKey: 'tabs.videoGeneration' },
+  { value: 'canvas', icon: Frame, labelKey: 'tabs.canvas' },
+  { value: 'image-to-slice', icon: Scissors, labelKey: 'tabs.slice' },
+  { value: 'assets', icon: Images, labelKey: 'tabs.assets' },
+  { value: 'reverse-prompt', icon: ScanSearch, labelKey: 'tabs.reversePrompt' },
+  { value: 'gif', icon: Film, labelKey: 'tabs.gif' },
 ] as const;
 
-const galleryTab = { value: 'prompt-gallery', icon: LibraryBig, label: '提示词广场' } as const;
+const galleryTab = { value: 'prompt-gallery', icon: LibraryBig, labelKey: 'tabs.promptGallery' } as const;
 
 export function WorkspaceModeTabs({ wideMode = false, showPromptGallery = false }: WorkspaceModeTabsProps) {
+  const { locale, t } = useI18n();
   const gridCols = showPromptGallery ? 'sm:grid-cols-9' : 'sm:grid-cols-8';
-  const allTabs = showPromptGallery ? [...tabs, galleryTab] : tabs;
+  const allTabs = showPromptGallery
+    ? [...tabs, galleryTab].map(item => ({ ...item, label: t(item.labelKey) }))
+    : tabs.map(item => ({ ...item, label: t(item.labelKey) }));
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [isCompact, setIsCompact] = useState(false);
@@ -108,7 +112,7 @@ export function WorkspaceModeTabs({ wideMode = false, showPromptGallery = false 
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
     };
-  }, [checkOverflow, wideMode, showPromptGallery]);
+  }, [checkOverflow, wideMode, showPromptGallery, locale]);
 
   useEffect(() => {
     if (!isCompact || !containerRef.current) return;

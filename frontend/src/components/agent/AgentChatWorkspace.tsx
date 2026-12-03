@@ -38,6 +38,7 @@ import { MemoizedAgentMessageBubble } from '@/components/agent/AgentMessageBubbl
 import { AgentInputEditor, type AgentInputEditorHandle } from '@/components/agent/AgentInputEditor';
 import { AgentAssetPickerDialog, AgentTextAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { cn } from '@/lib/utils';
+import { t, useI18n } from '@/lib/i18n';
 import { renderReasoning, renderMarkdown } from '@/lib/render-reasoning';
 import { handleMarkdownCodeCopyButtonClick } from '@/lib/markdown-code-copy';
 import { generateUUID } from '@/lib/uuid';
@@ -101,10 +102,10 @@ interface AgentChatWorkspaceProps {
 
 function phaseLabel(phase: AgentPhase): string | null {
   switch (phase) {
-    case 'loading': return '正在加载图片...';
-    case 'describing': return '正在识别图片...';
-    case 'streaming': return '正在思考...';
-    case 'generating': return '正在生成图片...';
+    case 'loading': return t('agent.statusLoading');
+    case 'describing': return t('agent.statusDescribing');
+    case 'streaming': return t('agent.statusStreaming');
+    case 'generating': return t('agent.statusGenerating');
     default: return null;
   }
 }
@@ -116,6 +117,7 @@ export function AgentChatWorkspace({
   onConfigureApiKey,
   onToggleSidebar,
 }: AgentChatWorkspaceProps) {
+  const { t: tr, locale } = useI18n();
   const agent = useAgentChat(activeSessionId);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -274,24 +276,24 @@ export function AgentChatWorkspace({
     const result = await agent.checkNow();
     switch (result) {
       case 'completed':
-        showToast('生成完成，正在取回图片…', 'success');
+        showToast(tr('agent.taskDoneFetching'), 'success');
         break;
       case 'processing':
-        showToast('任务正在生成中，请稍候…', 'info');
+        showToast(tr('agent.taskRunning'), 'info');
         break;
       case 'queued':
-        showToast('任务排队中，请耐心等待…', 'info');
+        showToast(tr('agent.taskQueued'), 'info');
         break;
       case 'failed':
-        showToast('任务失败，请重试', 'error');
+        showToast(tr('agent.taskFailedRetry'), 'error');
         break;
       case 'error':
-        showToast('查询失败，请稍后重试', 'error');
+        showToast(tr('agent.pollFailedRetry'), 'error');
         break;
       default:
         break;
     }
-  }, [agent, onCooldown, showToast]);
+  }, [agent, onCooldown, showToast, tr]);
 
   const handleImportAssets = useCallback(async (selectedAssets: ImageAsset[]) => {
     if (!agent.hasApiKey) {
@@ -341,11 +343,11 @@ export function AgentChatWorkspace({
         sourceKind: 'agent',
         sourceLabel: 'Agent',
       });
-      showToast('提示词素材已保存', 'success');
+      showToast(tr('agent.promptSavedToast'), 'success');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      showToast(error instanceof Error ? error.message : tr('agent.promptSaveFailedToast'), 'error');
     }
-  }, [showToast]);
+  }, [showToast, tr]);
 
   const handleFiles = useCallback(async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -489,10 +491,10 @@ export function AgentChatWorkspace({
 
     let context = '';
     if (recentMessages.length > 0) {
-      const lines: string[] = ['--- 对话上下文（供参考） ---'];
+      const lines: string[] = [tr('agent.contextHeader')];
       for (const msg of recentMessages) {
-        const roleLabel = msg.role === 'user' ? '用户' : '助手';
-        let line = `${roleLabel}：${msg.text}`;
+        const roleLabel = msg.role === 'user' ? tr('agent.roleUser') : tr('agent.roleAssistant');
+        let line = `${roleLabel}: ${msg.text}`;
         if (msg.imageIds && msg.imageIds.length > 0) {
           const descs: string[] = [];
           for (const imgId of msg.imageIds) {
@@ -502,7 +504,7 @@ export function AgentChatWorkspace({
             }
           }
           if (descs.length > 0) {
-            line += `\n  （关联图片描述：${descs.join('；')}）`;
+            line += `\n  ${tr('agent.linkedImageDesc', { descs: descs.join(locale === 'zh-CN' ? '；' : '; ') })}`;
           }
         }
         lines.push(line);
@@ -527,7 +529,7 @@ export function AgentChatWorkspace({
       textModel.baseUrl,
     );
     optimizeHandleRef.current = handle;
-  }, [agent.messages, agent.images]);
+  }, [agent.messages, agent.images, locale, tr]);
 
   const handleClearDraft = useCallback(() => {
     const editor = editorRef.current;
@@ -600,8 +602,8 @@ export function AgentChatWorkspace({
               type="button"
               onClick={onToggleSidebar}
               className="md:hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95 transition-all -ml-1 mr-0.5"
-              aria-label="打开会话列表"
-              title="切换会话"
+              aria-label={tr('agent.openSessionsAria')}
+              title={tr('agent.switchSessionTitle')}
             >
               <PanelLeft className="h-4 w-4 text-primary" />
             </button>
@@ -616,10 +618,10 @@ export function AgentChatWorkspace({
             className="gap-1 text-muted-foreground"
             onClick={() => agent.clearContext()}
             disabled={!canClearContext}
-            title="保留聊天记录，但让助手忘掉上文，开始一段干净对话"
+            title={tr('agent.clearContextTitle')}
           >
             <Eraser className="h-3.5 w-3.5" />
-            清理上下文
+            {tr('agent.clearContextBtn')}
           </Button>
           <AgentImageGallery
             images={agent.images}
@@ -634,7 +636,7 @@ export function AgentChatWorkspace({
             disabled={agent.messages.length === 0 && agent.images.length === 0}
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            清空重开
+            {tr('agent.resetSessionBtn')}
           </Button>
         </div>
       </div>
@@ -646,8 +648,8 @@ export function AgentChatWorkspace({
         {agent.messages.length === 0 && !agent.streamingText && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
             <Sparkles className="h-8 w-8 opacity-40" />
-            <p className="text-sm">和我聊聊你想画什么，或上传图片让我帮你修改。</p>
-            <p className="text-xs opacity-70">我会判断你的意图，并在生成前请你确认。</p>
+            <p className="text-sm">{tr('agent.emptyGreeting1')}</p>
+            <p className="text-xs opacity-70">{tr('agent.emptyGreeting2')}</p>
           </div>
         )}
 
@@ -663,7 +665,7 @@ export function AgentChatWorkspace({
             reeditDisabled={agent.phase !== 'idle'}
             onCopy={() => {
               navigator.clipboard.writeText(message.text).catch(() => {});
-              showToast('已复制到剪贴板', 'success');
+              showToast(tr('agent.copiedClipboard'), 'success');
             }}
             onDelete={agent.messageActionsDisabled ? undefined : () => setDeleteConfirmMsgId(message.id)}
             onRollback={agent.messageActionsDisabled ? undefined : () => setRollbackConfirmMsgId(message.id)}
@@ -686,12 +688,12 @@ export function AgentChatWorkspace({
                 <div className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   <div className="mb-1 flex items-center gap-1.5 font-medium">
                     <Brain className="h-3.5 w-3.5" />
-                    思考中
+                    {tr('agent.thinking')}
                   </div>
                   <div className="leading-relaxed opacity-90">
                     {agent.streamingReasoning
                       ? <div dangerouslySetInnerHTML={{ __html: renderReasoning(agent.streamingReasoning) }} />
-                      : '正在连接模型…'}
+                      : tr('agent.connectingModel')}
                   </div>
                 </div>
               )}
@@ -759,7 +761,7 @@ export function AgentChatWorkspace({
                 taskId={agent.generationDraft.taskId || agent.generatingTaskId || undefined}
                 isSyncing={agent.isSyncing}
                 checkNowDisabled={agent.isSyncing || onCooldown}
-                checkNowLabel={onCooldown ? '稍候…' : '主动查询'}
+                checkNowLabel={onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
                 onCheckNow={() => void handleCheckNow()}
                 onSkipDescribing={() => agent.skipDescribing()}
               />
@@ -777,14 +779,14 @@ export function AgentChatWorkspace({
                 size="sm"
                 onClick={() => setSkipConfirmOpen(true)}
                 className="h-6 gap-1 px-2 text-xs"
-                title="跳过图片识别，直接显示图片"
+                title={tr('agent.skipDescribeTitle')}
               >
                 <X className="h-3 w-3" />
-                跳过识别
+                {tr('agent.skipDescribeBtn')}
               </Button>
             )}
             {agent.phase === 'generating' && (
-              <span className="tabular-nums">已用 {elapsedSeconds}s</span>
+              <span className="tabular-nums">{tr('agent.elapsedSeconds', { seconds: elapsedSeconds })}</span>
             )}
             {agent.phase === 'generating' && agent.generatingTaskId && (
               <Button
@@ -793,12 +795,12 @@ export function AgentChatWorkspace({
                 onClick={() => void handleCheckNow()}
                 disabled={agent.isSyncing || onCooldown}
                 className="h-6 gap-1 px-2 text-xs"
-                title={onCooldown ? '请稍候再查询' : '立即查询任务状态'}
+                title={onCooldown ? tr('agent.pollWaitTitle') : tr('agent.pollNowTitle')}
               >
                 {agent.isSyncing
                   ? <Loader2 className="h-3 w-3 animate-spin" />
                   : <RefreshCw className="h-3 w-3" />}
-                {onCooldown ? '稍候…' : '主动查询'}
+                {onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
               </Button>
             )}
           </div>
@@ -821,7 +823,7 @@ export function AgentChatWorkspace({
               files={uploads}
               onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
               sourceKind="agent"
-              sourceLabel="Agent 上传图片"
+              sourceLabel={tr('agent.agentUploadSource')}
             />
           </div>
         )}
@@ -841,7 +843,7 @@ export function AgentChatWorkspace({
             ref={editorRef}
             images={agent.images}
             disabled={interactionDisabled}
-            placeholder={disabled ? '请先配置 API 密钥' : '描述你想要的画面，或上传图片...'}
+            placeholder={disabled ? tr('missingApiKey.title') : tr('agent.inputPlaceholder')}
             onSubmit={handleEditorSubmit}
             onInputChange={(hasContent) => setHasEditorContent(hasContent)}
           />
@@ -851,7 +853,7 @@ export function AgentChatWorkspace({
               size="icon-sm"
               className="shrink-0"
               onClick={() => setStopConfirmOpen(true)}
-              title="停止"
+              title={tr('agent.stopBtn')}
             >
               <Square className="h-3.5 w-3.5" />
             </Button>
@@ -863,7 +865,7 @@ export function AgentChatWorkspace({
                 className="shrink-0"
                 onClick={handleOptimize}
                 disabled={!hasEditorContent || interactionDisabled || busy}
-                title="优化提示词"
+                title={tr('imageGen.optimizePromptTitle')}
               >
                 <Sparkles className="h-4 w-4" />
               </Button>
@@ -873,7 +875,7 @@ export function AgentChatWorkspace({
                 className="shrink-0"
                 onClick={handleClearDraft}
                 disabled={!hasEditorContent && uploads.length === 0 || interactionDisabled}
-                title="清空输入"
+                title={tr('agent.clearInputTitle')}
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -882,7 +884,7 @@ export function AgentChatWorkspace({
                 className="shrink-0"
                 onClick={handleSend}
                 disabled={!canSend || interactionDisabled}
-                title="发送"
+                title={tr('agent.sendTitle')}
               >
                 <ArrowUp className="h-4 w-4" />
               </Button>
@@ -899,10 +901,10 @@ export function AgentChatWorkspace({
             className="shrink-0 gap-1.5 text-muted-foreground"
             onClick={() => fileInputRef.current?.click()}
             disabled={busy || uploading || interactionDisabled}
-            title="上传图片"
+            title={tr('agent.uploadImage')}
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
-            <span className="text-xs">上传图片</span>
+            <span className="text-xs">{tr('agent.uploadImage')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -916,10 +918,10 @@ export function AgentChatWorkspace({
               setAssetPickerOpen(true);
             }}
             disabled={busy || uploading || interactionDisabled}
-            title="从素材库导入图片"
+            title={tr('agent.importImageAsset')}
           >
             <ImagePlus className="h-4 w-4" />
-            <span className="text-xs">图片素材</span>
+            <span className="text-xs">{tr('agent.imageAssetsBtn')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -927,10 +929,10 @@ export function AgentChatWorkspace({
             className="shrink-0 gap-1.5 text-muted-foreground"
             onClick={() => setTextAssetPickerOpen(true)}
             disabled={busy || interactionDisabled}
-            title="导入提示词素材"
+            title={tr('agent.importPromptAsset')}
           >
             <FileText className="h-4 w-4" />
-            <span className="text-xs">提示词素材</span>
+            <span className="text-xs">{tr('agent.promptAssetsBtn')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -938,10 +940,10 @@ export function AgentChatWorkspace({
             className="shrink-0 gap-1.5 text-muted-foreground"
             onClick={() => void handleSavePromptAsset()}
             disabled={!hasEditorContent || busy || interactionDisabled}
-            title="存为提示词素材"
+            title={tr('agent.savePromptAsset')}
           >
             <Save className="h-4 w-4" />
-            <span className="text-xs">存提示词</span>
+            <span className="text-xs">{tr('agent.savePromptBtn')}</span>
           </Button>
 
           {agent.agentSupportsWebSearch && (
@@ -956,10 +958,10 @@ export function AgentChatWorkspace({
               )}
               onClick={() => agent.toggleWebSearch()}
               disabled={busy || interactionDisabled}
-              title={agent.webSearchEnabled ? '已开启联网搜索' : '联网搜索'}
+              title={agent.webSearchEnabled ? tr('agent.webSearchOnTitle') : tr('agent.webSearchOffTitle')}
             >
               <Globe className="h-4 w-4" />
-              <span className="text-xs">联网检索</span>
+              <span className="text-xs">{tr('agent.webSearchBtn')}</span>
             </Button>
           )}
 
@@ -974,10 +976,10 @@ export function AgentChatWorkspace({
             )}
             onClick={() => agent.toggleCdp()}
             disabled={busy || interactionDisabled}
-            title={agent.cdpEnabled ? '已开启浏览器操作（Agent 可通过 CDP 打开/读取你浏览器里的页面）' : '浏览器操作（用你浏览器的登录态打开和读取页面）'}
+            title={agent.cdpEnabled ? tr('agent.cdpOnTitle') : tr('agent.cdpOffTitle')}
           >
             <Chrome className="h-4 w-4" />
-            <span className="text-xs">浏览器</span>
+            <span className="text-xs">{tr('agent.cdpBtn')}</span>
           </Button>
 
           {/* 意图识别开关 */}
@@ -991,10 +993,10 @@ export function AgentChatWorkspace({
                 : 'border-destructive/30 bg-destructive/5 text-destructive'
             )}
             onClick={() => agent.toggleIntentRecognition()}
-            title={intentRecognition ? '开启后由 Agent 自动分析意图并建议参数' : '关闭后使用下方手动参数，忽略 Agent 建议'}
+            title={intentRecognition ? tr('agent.intentOnTitle') : tr('agent.intentOffTitle')}
           >
             <Brain className="h-3 w-3" />
-            意图识别
+            {tr('agent.intentBtn')}
             <span className={cn(
               'ml-0.5 rounded-full px-1 text-[10px] font-medium',
               intentRecognition ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'
@@ -1079,7 +1081,7 @@ export function AgentChatWorkspace({
                       )}
                     >
                       <Maximize className="h-3.5 w-3.5" />
-                      自定义{userCustomSize ? `（${userCustomSize}）` : ''}
+                      {userCustomSize ? tr('agent.customSizeWithVal', { val: userCustomSize }) : tr('agent.customOption')}
                     </button>
                   )}
                 </PopoverContent>
@@ -1126,7 +1128,7 @@ export function AgentChatWorkspace({
                 <PopoverContent className="w-56" align="start">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <label className="text-sm font-medium">温度</label>
+                      <label className="text-sm font-medium">{tr('agent.temperatureLabel')}</label>
                       <span className="text-sm text-muted-foreground">{userTemperature.toFixed(2)}</span>
                     </div>
                     <Slider
@@ -1138,9 +1140,9 @@ export function AgentChatWorkspace({
                       className="w-full"
                     />
                     <div className="flex justify-between gap-2">
-                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(0)} className="flex-1">精确 (0)</Button>
-                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(1)} className="flex-1">均衡 (1)</Button>
-                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(2)} className="flex-1">创意 (2)</Button>
+                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(0)} className="flex-1">{tr('agent.tempExact')}</Button>
+                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(1)} className="flex-1">{tr('agent.tempBalanced')}</Button>
+                      <Button variant="outline" size="xs" onClick={() => setUserTemperature(2)} className="flex-1">{tr('agent.tempCreative')}</Button>
                     </div>
                   </div>
                 </PopoverContent>
@@ -1176,7 +1178,7 @@ export function AgentChatWorkspace({
                         count === userParallelCount && 'bg-muted font-medium'
                       )}
                     >
-                      生成 {count} 张
+                      {tr('agent.genCountImages', { count })}
                       {count === userParallelCount && <Check className="h-3.5 w-3.5" />}
                     </button>
                   ))}
@@ -1207,9 +1209,9 @@ export function AgentChatWorkspace({
 
       {pendingTextAsset && createPortal(
         <ConfirmDialog
-          title="覆盖当前输入"
-          message="将用素材内容覆盖当前输入框，是否继续？"
-          confirmText="覆盖"
+          title={tr('agent.overwriteInputTitle')}
+          message={tr('agent.overwriteInputMsg')}
+          confirmText={tr('agent.overwriteInputBtn')}
           variant="default"
           onConfirm={() => applyTextAsset(pendingTextAsset)}
           onCancel={() => setPendingTextAsset(null)}
@@ -1219,9 +1221,9 @@ export function AgentChatWorkspace({
 
       {clearDialogOpen && createPortal(
         <ConfirmDialog
-          title="清空对话"
-          message="确定要清空当前 agent 会话吗？所有对话和图片记录将被删除，此操作无法撤销。"
-          confirmText="清空"
+          title={tr('agent.clearChatTitle')}
+          message={tr('agent.clearChatMsg')}
+          confirmText={tr('agent.clearChatBtn')}
           onConfirm={() => {
             setClearDialogOpen(false);
             void agent.clearSession();
@@ -1233,11 +1235,11 @@ export function AgentChatWorkspace({
 
       {stopConfirmOpen && createPortal(
         <ConfirmDialog
-          title="停止当前任务"
+          title={tr('agent.stopTaskTitle')}
           message={agent.phase === 'generating'
-            ? '确定要停止吗？正在生成的图片任务会被中断，已消耗的额度不会退回。'
-            : '确定要停止吗？当前的思考会被中断。'}
-          confirmText="停止"
+            ? tr('agent.stopGeneratingMsg')
+            : tr('agent.stopThinkingMsg')}
+          confirmText={tr('agent.stopBtn')}
           onConfirm={() => {
             setStopConfirmOpen(false);
             agent.stopStreaming();
@@ -1249,9 +1251,9 @@ export function AgentChatWorkspace({
 
       {skipConfirmOpen && createPortal(
         <ConfirmDialog
-          title="跳过图片识别"
-          message="跳过后图片将直接显示，但不会生成文字描述。确定要跳过吗？"
-          confirmText="跳过"
+          title={tr('agent.skipDescribeDialogTitle')}
+          message={tr('agent.skipDescribeConfirmMsg')}
+          confirmText={tr('agent.skipBtn')}
           onConfirm={() => {
             setSkipConfirmOpen(false);
             agent.skipDescribing();
@@ -1263,9 +1265,9 @@ export function AgentChatWorkspace({
 
       {deleteConfirmMsgId && createPortal(
         <ConfirmDialog
-          title="删除消息"
-          message="确定要删除本条消息吗？其中引用的图片资源（含已上传和已生成的图片）若未被其他消息使用也将被一并删除，此操作无法撤销。"
-          confirmText="删除"
+          title={tr('agent.deleteMsgTitle')}
+          message={tr('agent.deleteMsgConfirm')}
+          confirmText={tr('common.delete')}
           onConfirm={() => {
             agent.deleteMessage(deleteConfirmMsgId);
             setDeleteConfirmMsgId(null);
@@ -1277,9 +1279,9 @@ export function AgentChatWorkspace({
 
       {retryConfirmMsgId && createPortal(
         <ConfirmDialog
-          title="重试这条消息"
-          message="将用这条消息重新向模型提问，并丢弃它之后的回复与提案。你发送的内容与其中的图片会保留。"
-          confirmText="重试"
+          title={tr('agent.retryMsgTitle')}
+          message={tr('agent.retryMsgConfirm')}
+          confirmText={tr('agent.retryBtn')}
           onConfirm={() => {
             agent.retryMessage(retryConfirmMsgId);
             setRetryConfirmMsgId(null);
@@ -1291,9 +1293,9 @@ export function AgentChatWorkspace({
 
       {rollbackConfirmMsgId && createPortal(
         <ConfirmDialog
-          title="撤回消息"
-          message="确定要撤回从此条开始（含本条）之后的所有消息吗？其中引用的图片资源（含已上传和已生成的图片）若未被其他消息使用也将被一并删除，此操作无法撤销。"
-          confirmText="撤回"
+          title={tr('agent.recallMsgTitle')}
+          message={tr('agent.recallMsgConfirm')}
+          confirmText={tr('agent.recallBtn')}
           onConfirm={() => {
             agent.rollbackMessages(rollbackConfirmMsgId);
             setRollbackConfirmMsgId(null);

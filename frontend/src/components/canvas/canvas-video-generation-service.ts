@@ -33,12 +33,13 @@ import { imageToDataUrl } from "./lib/image-storage";
 import { mediaToFile } from "./lib/media-storage";
 import { initUploadProgress, updateUploadProgress } from "./lib/canvas-video-upload-store";
 import type { ReferenceImage } from "./types-media";
+import { t } from "@/lib/i18n";
 
 /** 插件凭据缺失（未在设置里配置该插件的 API Key）。复用图片模式的「需要密钥」回调通道。 */
 export class CanvasVideoCredentialMissingError extends CanvasApiKeyMissingError {
   constructor(pluginName: string) {
     super();
-    this.message = `请先在设置中配置「${pluginName}」的 API 密钥`;
+    this.message = t("canvas.missingPluginKey", { name: pluginName });
     this.name = "CanvasVideoCredentialMissingError";
   }
 }
@@ -83,7 +84,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 主提示词字段约定（与宿主 PluginWorkbench 相同）：第一个 textarea 绑定画布提示词。 */
 export function findCanvasPromptField(plugin: InstalledPlugin): PluginField | undefined {
-  return plugin.uiSchema.fields.find(field => field.type === "textarea");
+  return plugin.uiSchema?.fields.find(field => field.type === "textarea");
 }
 
 /** 当前 facet/字段组合下要显示且有名次的素材槽。 */
@@ -93,6 +94,7 @@ export function visibleCanvasMediaFields(
   fields: FieldValues,
 ): { field: PluginField; maxCount: number }[] {
   const schema = plugin.uiSchema;
+  if (!schema) return [];
   const scope = buildScope(facets, fields);
   const result: { field: PluginField; maxCount: number }[] = [];
   for (const field of schema.fields) {
@@ -131,8 +133,9 @@ export async function submitCanvasVideoGeneration(args: {
   throwIfAborted(args.signal);
 
   const schema = args.plugin.uiSchema;
+  if (!schema) throw new Error(t("canvas.pluginNoVideo", { name: args.plugin.name }));
   const model = resolveModel(schema, args.facets);
-  if (!model) throw new Error("当前参数组合没有对应的模型");
+  if (!model) throw new Error(t("canvas.noModelForParams"));
 
   // 第一个 textarea 字段绑定画布提示词（面板不单独渲染它）
   const promptField = findCanvasPromptField(args.plugin);
@@ -172,7 +175,7 @@ export async function submitCanvasVideoGeneration(args: {
         if (args.signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const message = error instanceof Error ? error.message : String(error);
         updateUploadProgress(args.resultNodeId, item.id, { status: "failed", error: message });
-        throw new Error(`素材「${item.name}」上传失败：${message}`);
+        throw new Error(t("canvas.assetUploadFailed", { name: item.name, message }));
       }
       updateUploadProgress(args.resultNodeId, item.id, { status: "done", loaded: item.file?.size ?? item.bytes ?? 0 });
       media[slotKey].push(uploaded.url);
@@ -212,15 +215,15 @@ export async function pollCanvasVideoTask(
     onProgress(progress);
     if (task.status === "completed") {
       const result = extractVideoAsset(task.result?.assets);
-      if (!result) throw new Error("生成完成但未返回视频地址");
+      if (!result) throw new Error(t("canvas.genResultNoVideoUrl"));
       void ackPluginTask(taskId);
       return result;
     }
     if (task.status === "failed" || task.status === "expired") {
       void ackPluginTask(taskId);
-      throw new Error(task.error || (task.status === "expired" ? "该任务已超出取回时间" : "生成失败"));
+      throw new Error(task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")));
     }
-    if (Date.now() > deadline) throw new Error("生成超时，请稍后重试");
+    if (Date.now() > deadline) throw new Error(t("canvas.genTimeout"));
     await delay(POLL_INTERVAL, signal);
   }
 }
@@ -234,11 +237,11 @@ export async function checkExistingVideoTask(taskId: string): Promise<CanvasVide
       void ackPluginTask(taskId);
       return { ...toTaskProgress(task), result };
     }
-    return { ...toTaskProgress(task), error: "生成完成但未返回视频地址" };
+    return { ...toTaskProgress(task), error: t("canvas.genResultNoVideoUrl") };
   }
   if (task.status === "failed" || task.status === "expired") {
     void ackPluginTask(taskId);
-    return { ...toTaskProgress(task), error: task.error || (task.status === "expired" ? "该任务已超出取回时间" : "生成失败") };
+    return { ...toTaskProgress(task), error: task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")) };
   }
   return toTaskProgress(task);
 }
@@ -267,7 +270,7 @@ async function resolveMediaFile(item: CanvasVideoMediaItem): Promise<File> {
   // 画布视频/音频素材节点：文件本体在 IndexedDB（media-storage），刷新后依然可用
   if (item.mediaStorageKey) return mediaToFile(item.mediaStorageKey, item.name, item.mimeType);
   const ref = item.referenceImage;
-  if (!ref) throw new Error(`素材「${item.name}」缺少可上传的文件`);
+  if (!ref) throw new Error(t("canvas.assetMissingFile", { name: item.name }));
   const dataUrl = await imageToDataUrl(ref);
   const blob = await (await fetch(dataUrl)).blob();
   return new File([blob], item.name, { type: blob.type || ref.type });

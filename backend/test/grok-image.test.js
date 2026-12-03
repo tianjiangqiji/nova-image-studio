@@ -201,3 +201,65 @@ test('Grok image-to-image rejects more than 3 reference images', async t => {
   assert.match(task.error, /最多.*3|3 张/);
   assert.equal(upstreamRequests.length, 0);
 });
+
+test('grok-imagine-image-2.0 accepts up to 5 reference images and rejects 6', async t => {
+  const upstreamRequests = [];
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    upstreamRequests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ b64_json: Buffer.from('image').toString('base64') }] }));
+  });
+  const upstreamPort = await listen(upstream);
+  t.after(() => close(upstream));
+
+  const { backendUrl, backendOutput } = await startBackend(t);
+  const baseUrl = `http://127.0.0.1:${upstreamPort}`;
+
+  const fiveRes = await fetch(`${backendUrl}/api/nova/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiKey: 'test-key',
+      baseUrl,
+      protocol: 'grok',
+      mode: 'image-to-image',
+      prompt: 'blend 5 refs',
+      model: 'grok-imagine-image-2.0',
+      parallelCount: 1,
+      outputSize: '2K',
+      aspectRatio: '16:9',
+      images: [pngImage('1'), pngImage('2'), pngImage('3'), pngImage('4'), pngImage('5')],
+    }),
+  });
+  assert.equal(fiveRes.status, 202);
+  const { taskId: okTaskId } = await fiveRes.json();
+  const okTask = await waitTask(backendUrl, okTaskId, backendOutput);
+  assert.equal(okTask.status, 'completed', backendOutput());
+  assert.equal(upstreamRequests.length, 1);
+  assert.equal(upstreamRequests[0].images.length, 5);
+
+  const sixRes = await fetch(`${backendUrl}/api/nova/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiKey: 'test-key',
+      baseUrl,
+      protocol: 'grok',
+      mode: 'image-to-image',
+      prompt: 'too many refs',
+      model: 'grok-imagine-image-2.0',
+      parallelCount: 1,
+      outputSize: '2K',
+      aspectRatio: '16:9',
+      images: [pngImage('1'), pngImage('2'), pngImage('3'), pngImage('4'), pngImage('5'), pngImage('6')],
+    }),
+  });
+  assert.equal(sixRes.status, 202);
+  const { taskId: failTaskId } = await sixRes.json();
+  const failTask = await waitTask(backendUrl, failTaskId, backendOutput);
+  assert.equal(failTask.status, 'failed', backendOutput());
+  assert.match(failTask.error, /最多.*5|5 张/);
+});
+

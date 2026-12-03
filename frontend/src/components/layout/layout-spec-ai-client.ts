@@ -5,6 +5,7 @@
 
 import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
 import { streamPromptOptimize, type StreamPromptOptimizeHandle } from '@/lib/prompt-optimize-client';
+import { t } from '@/lib/i18n';
 
 export interface LayoutSpecGenerateCallbacks {
   onDelta(token: string): void;
@@ -17,7 +18,7 @@ export interface LayoutSpecGenerateHandle {
   promise: Promise<void>;
 }
 
-export const LAYOUT_SPEC_MISSING_KEY_MESSAGE = '请先在设置中完成默认文本模型配置，配置完成后即可使用 AI 生成构图。';
+export const LAYOUT_SPEC_MISSING_KEY_MESSAGE = t('layoutSpec.missingKeyMessage');
 
 /** 是否具备调用 AI 生成构图的鉴权条件 */
 export function canGenerateLayoutSpec(): boolean {

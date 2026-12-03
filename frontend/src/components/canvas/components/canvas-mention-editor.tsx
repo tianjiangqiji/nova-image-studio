@@ -7,6 +7,7 @@ import { FileText, Image as ImageIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+import { t } from "@/lib/i18n";
 
 type MentionState = { query: string; rect: DOMRect };
 
@@ -46,7 +47,7 @@ function valueToHtml(value: string, labelByNodeId: Map<string, string>) {
   while ((match = TOKEN_REGEX.exec(value))) {
     html += textToHtml(value.slice(lastIndex, match.index));
     const id = match[1];
-    html += chipHtml(id, labelByNodeId.get(id) || "已失效");
+    html += chipHtml(id, labelByNodeId.get(id) || t("canvas.mentionExpired"));
     lastIndex = match.index + match[0].length;
   }
   html += textToHtml(value.slice(lastIndex));
@@ -164,7 +165,7 @@ export function CanvasMentionEditor({ value, references, onChange, onSubmit, pla
       const id = span.dataset.mentionId;
       if (!id) return;
       const labelEl = span.querySelector<HTMLElement>("[data-mention-label]");
-      const label = labelByNodeId.get(id) || "已失效";
+      const label = labelByNodeId.get(id) || t("canvas.mentionExpired");
       if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
     });
   }, [labelByNodeId]);

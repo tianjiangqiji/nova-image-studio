@@ -17,6 +17,7 @@ import {
   runImageAction,
   type ImageActionPayload,
 } from '@/lib/image-actions';
+import { t as translate, useI18n } from '@/lib/i18n';
 
 interface CompletedJobCardProps {
   job: StoredJob;
@@ -57,9 +58,13 @@ function getDownloadProgressSummary(progress: StoredJob['imageDownloadProgress']
   const percent = bytePercent ?? completionPercent;
   const message = active
     ? knownTotalBytes > 0
-      ? `正在取回 ${formatBytes(loadedBytes)} / ${formatBytes(knownTotalBytes)}，${percent}%`
-      : `正在取回 ${formatBytes(loadedBytes)}`
-    : `取回失败 ${failed} 张，已缓存 ${progress.completed} 张`;
+      ? translate('results.fetchingProgress', {
+          loaded: formatBytes(loadedBytes),
+          total: formatBytes(knownTotalBytes),
+          percent,
+        })
+      : translate('results.fetchingProgressUnknown', { loaded: formatBytes(loadedBytes) })
+    : translate('results.fetchingFailedStats', { failed, completed: progress.completed });
 
   return {
     active,
@@ -70,6 +75,7 @@ function getDownloadProgressSummary(progress: StoredJob['imageDownloadProgress']
 }
 
 export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, onRetry, onRetryDownload }: CompletedJobCardProps) {
+  const { t } = useI18n();
   const [imgCopied, setImgCopied] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -88,7 +94,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
     name: `nova-image-${job.id.slice(0, 8)}${sourceImages.length > 1 ? `-${index + 1}` : ''}`,
     storedRef: { jobId: job.id, imageRef, imageIndex: index },
     sourceKind: job.mode === 'image-to-image' ? 'image-to-image' : 'text-to-image',
-    sourceLabel: job.mode === 'image-to-image' ? '图生图历史结果' : '文生图历史结果',
+    sourceLabel: job.mode === 'image-to-image' ? translate('results.sourceI2i') : translate('results.sourceT2i'),
     sourceRef: `${job.id}:${index}`,
     prompt: job.prompt,
   })), [job.id, job.mode, job.prompt, sourceImages]);
@@ -207,11 +213,11 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
       setImgCopied(true);
       setTimeout(() => setImgCopied(false), 2000);
       setCopyMenuOpen(false);
-      dispatchImageActionToast('图片已复制', 'success');
+      dispatchImageActionToast(t('errors.toastImageCopied'), 'success');
     } catch (error) {
       setCopyMenuOpen(false);
-      const message = error instanceof Error ? error.message : '图片复制失败';
-      dispatchImageActionToast(message.includes('Failed to fetch') ? '该图片源不允许本地保存或复制，请直接右键/长摁复制' : message, 'error');
+      const message = error instanceof Error ? error.message : t('results.copyImageFailed');
+      dispatchImageActionToast(message.includes('Failed to fetch') ? t('errors.imageCorsSaveCopyBlocked') : message, 'error');
     }
   };
 
@@ -243,7 +249,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
         <button
           type="button"
           onClick={() => setDeleteDialogOpen(true)}
-          title="移除"
+          title={t('results.remove')}
           className="absolute -right-2 -top-2 z-20 flex size-6 items-center justify-center rounded-full border border-border bg-card text-muted-foreground opacity-0 shadow-sm transition-all hover:border-destructive hover:bg-destructive hover:text-white group-hover:opacity-100"
         >
           <X className="w-3.5 h-3.5" />
@@ -257,7 +263,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
               type="button"
               onClick={() => void openPreview()}
               className="absolute inset-0 h-full w-full border-0 p-0"
-              title="看大图"
+              title={t('results.viewLarge')}
             >
               {isMultiple ? (
                 <div className="relative h-full w-full">
@@ -265,7 +271,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                   <img
                     key={`${job.id}-${index}`}
                     src={lazyLoad.isVisible ? (getImageSrc(image) || undefined) : undefined}
-                    alt={`生成的图像 ${index + 1}`}
+                    alt={t('results.generatedImageIndex', { index: index + 1 })}
                     className={`absolute h-full w-full object-cover transition-all duration-300 ${
                       loadedImageIndices.has(index) ? 'opacity-100' : 'opacity-0'
                     }`}
@@ -287,7 +293,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                 <>
                 <img
                   src={lazyLoad.isVisible ? (getImageSrc(images[0]) || undefined) : undefined}
-                  alt="生成的图像"
+                  alt={t('results.generatedImage')}
                   className={`h-full w-full object-cover transition-opacity duration-300 ${lazyLoad.isLoaded ? 'opacity-100' : 'opacity-0'}`}
                   onLoad={lazyLoad.handleImageLoad}
                 />
@@ -308,7 +314,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
               <button
                 onClick={copyPrompt}
                 className="flex-shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                title="复制提示词"
+                title={t('results.copyPrompt')}
               >
                 {promptCopied ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
               </button>
@@ -371,7 +377,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                   size="icon-sm"
                   onClick={() => void handleRetryDownload()}
                   disabled={retryingDownload || isDownloadingImages}
-                  title={isDownloadingImages ? '正在取回图片' : '重新下载到本地缓存'}
+                  title={isDownloadingImages ? t('results.fetchingImages') : t('results.redownloadCache')}
                   className="text-warning hover:text-warning/80"
                 >
                   <RefreshCw className={`w-4 h-4 ${retryingDownload || isDownloadingImages ? 'animate-spin' : ''}`} />
@@ -380,7 +386,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
 
               {isMultiple ? (
                 <DropdownMenu open={assetMenuOpen} onOpenChange={setAssetMenuOpen}>
-                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title="添加到素材库">
+                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title={t('results.addToAssets')}>
                     <ImagePlus className="w-4 h-4" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -389,12 +395,12 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                         addImageToAssets(index);
                         setAssetMenuOpen(false);
                       }}>
-                        保存图片 {index + 1}
+                        {t('results.saveImageIndex', { index: index + 1 })}
                       </DropdownMenuItem>
                     ))}
                     <DropdownMenuItem onClick={addAllToAssets} className="font-medium text-primary">
                       <ImagePlus className="mr-1.5 w-3.5 h-3.5" />
-                      保存全部
+                      {t('results.saveAll')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -403,7 +409,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                   variant="ghost"
                   size="icon-sm"
                   onClick={() => addImageToAssets(0)}
-                  title="添加到素材库"
+                  title={t('results.addToAssets')}
                 >
                   <ImagePlus className="w-4 h-4" />
                 </Button>
@@ -411,7 +417,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
 
               {isMultiple ? (
                 <DropdownMenu open={downloadMenuOpen} onOpenChange={setDownloadMenuOpen}>
-                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title="下载">
+                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title={t('results.download')}>
                     <Download className="w-4 h-4" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -420,17 +426,17 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                         downloadImage(index);
                         setDownloadMenuOpen(false);
                       }}>
-                        下载图片 {index + 1}
+                        {t('results.downloadImageIndex', { index: index + 1 })}
                       </DropdownMenuItem>
                     ))}
                     <DropdownMenuItem onClick={downloadAll} className="font-medium text-primary">
                       <Download className="mr-1.5 w-3.5 h-3.5" />
-                      下载全部
+                      {t('results.downloadAll')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
-                <Button variant="ghost" size="icon-sm" onClick={() => downloadImage(0)} title="下载">
+                <Button variant="ghost" size="icon-sm" onClick={() => downloadImage(0)} title={t('results.download')}>
                   <Download className="w-4 h-4" />
                 </Button>
               )}
@@ -439,19 +445,19 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
             <div className="flex items-center gap-1">
               {isMultiple ? (
                 <DropdownMenu open={copyMenuOpen} onOpenChange={setCopyMenuOpen}>
-                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title="复制图片">
+                  <DropdownMenuTrigger className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} title={t('results.copyImage')}>
                     {imgCopied ? <Check className="w-4 h-4 text-success" /> : <Clipboard className="w-4 h-4" />}
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     {sourceImages.map((_, index) => (
                       <DropdownMenuItem key={index} onClick={() => copyImage(index)}>
-                        复制图片 {index + 1}
+                        {t('results.copyImageIndex', { index: index + 1 })}
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
-                <Button variant="ghost" size="icon-sm" onClick={() => copyImage(0)} title="复制图片">
+                <Button variant="ghost" size="icon-sm" onClick={() => copyImage(0)} title={t('results.copyImage')}>
                   {imgCopied ? <Check className="w-4 h-4 text-success" /> : <Clipboard className="w-4 h-4" />}
                 </Button>
               )}
@@ -460,7 +466,7 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => onRetry(job)}
-                title="重试"
+                title={t('results.retry')}
               >
                 <RotateCcw className="w-4 h-4" />
               </Button>
@@ -481,14 +487,14 @@ export const CompletedJobCard = memo(function CompletedJobCard({ job, onClear, o
 
       {deleteDialogOpen && createPortal(
         <ConfirmDialog
-          title="删除记录"
+          title={t('results.deleteRecordTitle')}
           message={
             <>
-              确定要删除这条记录吗？此操作无法撤销。
-              {isMultiple && <span className="mt-1 block text-warning">这将删除 {sourceImages.length} 张图片。</span>}
+              {t('results.deleteRecordMessage')}
+              {isMultiple && <span className="mt-1 block text-warning">{t('results.deleteRecordMultiWarning', { count: sourceImages.length })}</span>}
             </>
           }
-          confirmText="删除"
+          confirmText={t('results.delete')}
           onConfirm={onClear}
           onCancel={() => setDeleteDialogOpen(false)}
         />,

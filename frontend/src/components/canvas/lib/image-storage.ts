@@ -4,6 +4,7 @@ import localforage from "localforage";
 
 import { nanoid } from "nanoid";
 import { readImageMeta } from "./image-utils";
+import { t } from "@/lib/i18n";
 
 export type UploadedImage = {
   url: string;
@@ -57,7 +58,7 @@ export async function imageToDataUrl(image: { url?: string; dataUrl?: string; st
     if (blob) return blobToDataUrl(blob);
   }
   const url = image.dataUrl || image.url || "";
-  if (!url) throw new Error("图片数据不可用（可能已刷新丢失），请重新上传或从素材库导入");
+  if (!url) throw new Error(t("canvas.imgDataUnavailable"));
   if (url.startsWith("data:")) return url;
   // blob: URL 可能已失效（刷新后），尝试 fetch
   try {
@@ -65,7 +66,7 @@ export async function imageToDataUrl(image: { url?: string; dataUrl?: string; st
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return blobToDataUrl(await response.blob());
   } catch {
-    throw new Error("图片加载失败（blob URL 可能已失效），请重新上传或从素材库导入");
+    throw new Error(t("canvas.imgLoadBlobExpired"));
   }
 }
 
@@ -100,7 +101,7 @@ function blobToDataUrl(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.onerror = () => reject(new Error(t("canvas.imgReadFailed")));
     reader.readAsDataURL(blob);
   });
 }

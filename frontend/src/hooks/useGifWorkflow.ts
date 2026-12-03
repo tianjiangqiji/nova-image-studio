@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from '@/lib/i18n';
 import { createNovaTask, getNovaTask, ackNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
 import { novaTaskSocket } from '@/lib/ccode-task-socket';
 import { resolveImagePayloadToBlob } from '@/lib/image-actions';
@@ -163,7 +164,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         persistJob({
           ...target,
           status: 'failed',
-          error: '后端返回的图片为空',
+          error: t('gif.errors.emptyResult'),
           updatedAt: nowIso(),
         });
         return;
@@ -218,7 +219,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         if (target.nativeGif && url) await restoreNativeResult(completed, url);
       }
     } catch (error) {
-      if (jobRef.current?.id === target.id) updateJob(prev => ({ ...prev, status: 'failed', error: `读取生成结果失败：${error instanceof Error ? error.message : String(error)}`, updatedAt: nowIso() }));
+      if (jobRef.current?.id === target.id) updateJob(prev => ({ ...prev, status: 'failed', error: t('gif.errors.readResultFailed', { msg: error instanceof Error ? error.message : String(error) }), updatedAt: nowIso() }));
     } finally {
       finalizingRef.current.delete(serverTaskId);
     }
@@ -239,7 +240,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         persistJob({
           ...current,
           status: 'failed',
-          error: task.error || task.warning || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败'),
+          error: task.error || task.warning || (task.status === 'expired' ? t('gif.errors.taskExpired') : t('gif.errors.backendFailed')),
           updatedAt: nowIso(),
         });
         clearSubscription();
@@ -270,7 +271,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         setGridImageUrl(url);
         if (initial.nativeGif && url) await restoreNativeResult(initial, url);
       }).catch(() => {
-        if (jobRef.current?.id === initial.id) updateJob(prev => ({ ...prev, warning: '本地结果读取失败，请主动同步或重新生成。' }));
+        if (jobRef.current?.id === initial.id) updateJob(prev => ({ ...prev, warning: t('gif.errors.localLoadWarning') }));
       });
     }
 
@@ -286,7 +287,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
             persistJob({
               ...current,
               status: 'failed',
-              error: task.error || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败'),
+              error: task.error || (task.status === 'expired' ? t('gif.errors.taskExpired') : t('gif.errors.backendFailed')),
               updatedAt: nowIso(),
             });
           } else {
@@ -323,11 +324,11 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       provider = resolveImageTaskProvider(input.model);
     } catch {
       setIsApiKeyMissing(true);
-      throw new Error('请先完成 GIF 图片模型配置');
+      throw new Error(t('gif.errors.needGifModel'));
     }
     if (!provider.apiKey || !provider.baseUrl) {
       setIsApiKeyMissing(true);
-      throw new Error('请先完成 GIF 图片模型配置');
+      throw new Error(t('gif.errors.needGifModel'));
     }
     setIsApiKeyMissing(false);
 
@@ -429,7 +430,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       if (imageUrl) setGridImageUrl(imageUrl);
     }
     if (!imageUrl) {
-      updateJob(prev => ({ ...prev, status: 'failed', error: '无法读取网格图，请重新生成', updatedAt: nowIso() }));
+      updateJob(prev => ({ ...prev, status: 'failed', error: t('gif.errors.cannotReadGrid'), updatedAt: nowIso() }));
       return;
     }
 
@@ -514,27 +515,27 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     const current = jobRef.current;
     if (!current?.serverTaskId || isSyncing) return;
     setIsSyncing(true);
-    onStatus?.('正在查询任务状态…');
+    onStatus?.(t('gif.errors.pollQuerying'));
     try {
       const task = await getNovaTask(current.serverTaskId);
       if (task.status === 'completed') {
-        onStatus?.('生成完成，正在下载图片…');
+        onStatus?.(t('gif.errors.pollDownloading'));
         await finalizeGrid(current, task.result?.images || [], current.serverTaskId);
       } else if (task.status === 'failed' || task.status === 'expired') {
-        const errorMsg = task.error || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败');
+        const errorMsg = task.error || (task.status === 'expired' ? t('gif.errors.taskExpired') : t('gif.errors.backendFailed'));
         persistJob({
           ...current,
           status: 'failed',
           error: errorMsg,
           updatedAt: nowIso(),
         });
-        onStatus?.(`任务失败：${errorMsg}`);
+        onStatus?.(t('gif.errors.pollFailed', { msg: errorMsg }));
       } else if (task.status === 'processing') {
         persistJob({ ...current, status: 'generating_grid', updatedAt: nowIso() });
-        onStatus?.('任务正在生成中，请稍候…');
+        onStatus?.(t('gif.errors.pollProcessing'));
       } else if (task.status === 'queued' || task.status === '排队中') {
         persistJob({ ...current, status: 'generating_grid', updatedAt: nowIso() });
-        onStatus?.('任务排队中，请耐心等待…');
+        onStatus?.(t('gif.errors.pollQueued'));
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -544,7 +545,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         error: message,
         updatedAt: nowIso(),
       });
-      onStatus?.(`查询失败：${message}`);
+      onStatus?.(t('gif.errors.pollError', { msg: message }));
     } finally {
       setIsSyncing(false);
     }

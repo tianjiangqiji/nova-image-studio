@@ -1,4 +1,5 @@
 import { decodeSvgSourceValue, getSvgViewBox } from '@/lib/svg-preview';
+import { t } from '@/lib/i18n';
 
 export interface PreparedUploadImage {
     id: string;
@@ -167,7 +168,7 @@ function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error('图片加载失败'));
+        img.onerror = () => reject(new Error(t('errors.imageLoadFailed')));
         img.src = dataUrl;
     });
 }
@@ -181,7 +182,7 @@ async function canvasToDataUrl(canvas: HTMLCanvasElement, mimeType: string, qual
     return new Promise((resolve, reject) => {
         canvas.toBlob((blob) => {
             if (!blob) {
-                reject(new Error('图片导出失败'));
+                reject(new Error(t('errors.imageExportFailed')));
                 return;
             }
 
@@ -396,7 +397,7 @@ export function getOptimizationBadge(
   processedSize: number,
   cacheHit: boolean,
 ): string | undefined {
-  if (cacheHit) return '缓存';
+  if (cacheHit) return t('errors.cacheBadge');
   if (originalSize <= 0 || processedSize >= originalSize) return undefined;
   const savedPercent = Math.round((1 - processedSize / originalSize) * 100);
   return savedPercent >= 5 ? `-${savedPercent}%` : undefined;

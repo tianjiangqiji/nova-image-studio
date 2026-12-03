@@ -13,6 +13,7 @@ import {
   normalizeTextModelBaseUrl,
 } from '@/lib/model-endpoints';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { t } from '@/lib/i18n';
 
 export interface ImageReference {
   data: string;
@@ -116,7 +117,7 @@ async function parseTaskResponse<T>(response: Response): Promise<T> {
     const code = getObjectProperty(data, 'code');
     const retryAfter = getObjectProperty(data, 'retryAfter');
     throw new NovaTaskError(
-      typeof error === 'string' ? error : `任务请求失败: ${response.status}`,
+      typeof error === 'string' ? error : t('errors.taskRequestFailed', { status: response.status }),
       response.status,
       typeof code === 'string' ? code : undefined,
       typeof retryAfter === 'number' ? retryAfter : undefined,
@@ -148,7 +149,7 @@ function normalizeModelCheckError(error: unknown): Error {
     lowerMessage.includes('abort') ||
     lowerMessage.includes('请求超时')
   ) {
-    return new Error('模型检查超时，请稍后重试。');
+    return new Error(t('errors.modelCheckTimeout'));
   }
 
   if (
@@ -162,7 +163,7 @@ function normalizeModelCheckError(error: unknown): Error {
     lowerMessage.includes('socket hang up') ||
     lowerMessage.includes('terminated')
   ) {
-    return new Error('网络连接失败。请检查网络连接或稍后重试。');
+    return new Error(t('errors.networkConnectionFailed'));
   }
 
   return error instanceof Error ? error : new Error(errorMessage);
@@ -183,7 +184,7 @@ async function fetchWithTimeout(
     });
   } catch (error) {
     if (isAbortError(error)) {
-      throw new Error('请求超时');
+      throw new Error(t('errors.requestTimeout'));
     }
 
     throw error;
@@ -201,7 +202,7 @@ export async function createNovaTask(input: CreateNovaTaskInput): Promise<string
     body: JSON.stringify(payload),
   }, CREATE_TASK_TIMEOUT);
   const data = await parseTaskResponse<CreateTaskResponse>(response);
-  if (!data?.taskId) throw new Error('创建任务失败：后端未返回任务 ID');
+  if (!data?.taskId) throw new Error(t('errors.createTaskNoId'));
   return data.taskId;
 }
 
@@ -249,7 +250,7 @@ export async function checkModelsAvailability(
             modelId: model.id,
             actualName: model.name,
             available: false,
-            message: '模型配置不完整',
+            message: t('errors.incompleteModelConfig'),
           };
         }
 
@@ -288,7 +289,7 @@ export async function checkModelsAvailability(
           modelId: model.id,
           actualName: model.name,
           available: exists,
-          message: exists ? model.modelId : `未在 /models 中找到 ${model.modelId}`,
+          message: exists ? model.modelId : t('errors.modelNotFoundInList', { modelId: model.modelId }),
         };
       } catch (error) {
         return {
@@ -307,7 +308,7 @@ export async function checkModelsAvailability(
 export function resolveImageTaskProvider(modelId: string): { apiKey: string; baseUrl: string; protocol: ProviderProtocol; modelId: string } {
   const registry = loadRegistry();
   const model = getImageModelById(registry, modelId);
-  if (!model) throw new Error(`未找到图片模型配置: ${modelId}`);
+  if (!model) throw new Error(t('errors.imageModelNotFound', { modelId }));
   const normalizedBaseUrl = normalizeModelBaseUrl(model.protocol, model.baseUrl);
   return {
     apiKey: model.apiKey,
@@ -320,7 +321,7 @@ export function resolveImageTaskProvider(modelId: string): { apiKey: string; bas
 export function resolveTextTaskProvider(modelId: string): { apiKey: string; baseUrl: string; protocol: TextProviderProtocol } {
   const registry = loadRegistry();
   const model = getTextModelById(registry, modelId);
-  if (!model) throw new Error(`未找到文本模型配置: ${modelId}`);
+  if (!model) throw new Error(t('errors.textModelNotFound', { modelId }));
   const normalizedBaseUrl = normalizeTextModelBaseUrl(model.protocol, model.baseUrl);
   return {
     apiKey: model.apiKey,

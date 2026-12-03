@@ -6,6 +6,7 @@ import { CheckCheck, Loader2, Square, SquareCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { SliceAsset } from '@/lib/slice-types';
 
@@ -45,6 +46,7 @@ export function DecomposeReviewDialog({
   busy,
   onConfirm,
 }: DecomposeReviewDialogProps) {
+  const { t } = useI18n();
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<'append' | 'replace'>('append');
 
@@ -72,12 +74,12 @@ export function DecomposeReviewDialog({
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>确认 AI 拆图结果</DialogTitle>
+          <DialogTitle>{t('slice.decomposeReview.title')}</DialogTitle>
         </DialogHeader>
 
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
-            AI 识别到 {candidates.length} 个切图，勾选要保留的项目。
+            {t('slice.decomposeReview.summary', { count: candidates.length })}
           </p>
           <Button
             variant="ghost"
@@ -87,7 +89,7 @@ export function DecomposeReviewDialog({
             }
           >
             <CheckCheck className="size-3.5" />
-            {allSelected ? '全不选' : '全选'}
+            {allSelected ? t('slice.decomposeReview.deselectAll') : t('slice.decomposeReview.selectAll')}
           </Button>
         </div>
 
@@ -107,12 +109,12 @@ export function DecomposeReviewDialog({
         {existingCount > 0 && (
           <div className="flex items-center gap-2 rounded-md bg-muted/50 px-2 py-1.5">
             <span className="text-xs text-muted-foreground">
-              工作区已有 {existingCount} 个切图：
+              {t('slice.decomposeReview.existingPrefix', { count: existingCount })}
             </span>
             {(
               [
-                { value: 'append' as const, label: '追加' },
-                { value: 'replace' as const, label: '替换全部' },
+                { value: 'append' as const, label: t('slice.decomposeReview.append') },
+                { value: 'replace' as const, label: t('slice.decomposeReview.replace') },
               ]
             ).map((option) => (
               <Button
@@ -129,17 +131,19 @@ export function DecomposeReviewDialog({
         )}
 
         <DialogFooter className="items-center sm:justify-between">
-          <span className="text-xs text-muted-foreground">已选 {selected.length} 个</span>
+          <span className="text-xs text-muted-foreground">{t('slice.decomposeReview.selectedCount', { count: selected.length })}</span>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button
               onClick={() => onConfirm(selected.map((c) => c.asset), mode)}
               disabled={busy || selected.length === 0}
             >
               {busy && <Loader2 className="size-4 animate-spin" />}
-              {mode === 'replace' ? `替换为这 ${selected.length} 个` : `添加 ${selected.length} 个切图`}
+              {mode === 'replace'
+                ? t('slice.decomposeReview.confirmReplace', { count: selected.length })
+                : t('slice.decomposeReview.confirmAppend', { count: selected.length })}
             </Button>
           </div>
         </DialogFooter>
@@ -157,6 +161,7 @@ function CandidateRow({
   checked: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useI18n();
   const url = useBlobUrl(candidate.asset.currentBlobKey);
   const { asset, confidence, reason } = candidate;
 
@@ -184,7 +189,7 @@ function CandidateRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-xs font-medium">{asset.name || '未命名'}</span>
+            <span className="truncate text-xs font-medium">{asset.name || t('slice.unnamed')}</span>
             <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
               {asset.type}
             </Badge>

@@ -1,4 +1,5 @@
 import { openImageDb, BLOBS_STORE } from '@/lib/image-db';
+import { t } from '@/lib/i18n';
 
 const MAX_FALLBACK_STORE_SIZE = 50;
 
@@ -181,7 +182,7 @@ export async function fetchImageAsBlob(
       idleTimeout.clear();
     }
   }
-  throw lastError || new Error('图片下载失败');
+  throw lastError || new Error(t('errors.imageDownloadFailed'));
 }
 
 async function storeImageBlobInternal(

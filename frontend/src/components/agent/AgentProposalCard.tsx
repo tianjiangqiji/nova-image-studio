@@ -13,6 +13,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/lib/i18n';
 import {
   MODEL_OPTIONS,
   type ModelId,
@@ -114,6 +115,7 @@ export function AgentProposalCard({
   onApprove,
   onCancel,
 }: AgentProposalCardProps) {
+  const { t } = useI18n();
   const scopedProposal = useMemo(() => scopeAgentProposal(proposal, images), [proposal, images]);
   const scopedImages = useMemo(() => {
     if (scopedProposal.productKey) {
@@ -213,7 +215,7 @@ export function AgentProposalCard({
   const customSizeMaxSide = getCustomSizeMaxSide(imageModel) || 2048;
   const displaySizeLabel = layout.customSize || getOutputSizeLabel(layout.outputSize);
   const currentAspectLabel = aspectRatioOptions.find(o => o.value === layout.aspectRatio)?.resolution
-    || (layout.aspectRatio === 'auto' ? '自动' : layout.aspectRatio);
+    || (layout.aspectRatio === 'auto' ? t('agent.proposalAutoBtn') : layout.aspectRatio);
   const advancedParams: GptImageAdvancedParams = {
     quality: layout.gptImageQuality,
     style: layout.gptImageStyle,
@@ -318,10 +320,10 @@ export function AgentProposalCard({
             effectiveMode === 'edit' ? 'bg-amber-500/15 text-amber-600' : 'bg-primary/15 text-primary'
           )}>
             {effectiveMode === 'edit' ? <Pencil className="h-3 w-3" /> : <Wand2 className="h-3 w-3" />}
-            {effectiveMode === 'edit' ? '参考图生成' : '生成新图'}
+            {effectiveMode === 'edit' ? t('agent.proposalEditMode') : t('agent.proposalGenMode')}
           </span>
           <span className={cn('text-xs', failed ? 'text-destructive' : 'text-muted-foreground')}>
-            {failed ? '生成失败，可修改后重试' : '等待你确认'}
+            {failed ? t('agent.proposalFailedHint') : t('agent.proposalConfirmHint')}
           </span>
         </div>
       </div>
@@ -330,23 +332,23 @@ export function AgentProposalCard({
         <p className="mb-3 text-sm text-foreground/80">{proposal.reason}</p>
       )}
 
-      <label className="mb-1.5 block text-xs font-medium text-muted-foreground">提示词（可编辑）</label>
+      <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{t('agent.proposalPromptLabel')}</label>
       <Textarea
         value={prompt}
         onChange={e => setPrompt(e.target.value)}
         disabled={busy}
         className="mb-3 min-h-24 text-sm"
-        placeholder="描述你想要的画面..."
+        placeholder={t('agent.proposalPromptPlaceholder')}
       />
 
       {orderedImages.length > 0 && (
         <div className="mb-3">
           <div className="mb-1.5 flex items-center justify-between">
             <label className="text-xs font-medium text-muted-foreground">
-              参考图片（点击勾选，可全部取消）
+              {t('agent.proposalRefImagesLabel')}
             </label>
             <span className={cn('text-xs', overLimit ? 'text-destructive' : 'text-muted-foreground')}>
-              已选 {selectedIds.length} / 上限 {maxRefs}
+              {t('agent.proposalRefSelected', { count: selectedIds.length, max: maxRefs })}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -385,12 +387,12 @@ export function AgentProposalCard({
           </div>
           {maxRefs <= 0 && selectedIds.length > 0 && (
             <p className="mt-1 text-xs text-destructive">
-              当前模型不支持参考图，请切换到支持编辑的模型或取消选择。
+              {t('agent.proposalModelNoRef')}
             </p>
           )}
           {overLimit && maxRefs > 0 && (
             <p className="mt-1 text-xs text-destructive">
-              当前模型最多 {maxRefs} 张参考图，且没有可自动切换的兼容模型，请取消部分选择。
+              {t('agent.proposalModelTooManyRefs', { max: maxRefs })}
             </p>
           )}
         </div>
@@ -436,7 +438,7 @@ export function AgentProposalCard({
               'gap-1',
               autoLayoutLocked && 'border-primary text-primary'
             )}
-            title="自动分辨率和比例"
+            title={t('agent.proposalAutoTitle')}
           >
             <span className={cn(
               'flex h-3 w-3 items-center justify-center rounded-[3px] border',
@@ -444,7 +446,7 @@ export function AgentProposalCard({
             )}>
               {autoLayoutLocked && <Check className="h-2.5 w-2.5" />}
             </span>
-            <span className="text-[11px]">自动</span>
+            <span className="text-[11px]">{t('agent.proposalAutoBtn')}</span>
           </button>
         )}
 
@@ -453,7 +455,7 @@ export function AgentProposalCard({
             <PopoverTrigger
               disabled={busy}
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="清晰度"
+              title={t('agent.proposalSizeTitle')}
             >
               <Sparkles className="h-3 w-3" />
               <span className="text-[11px]">{displaySizeLabel}</span>
@@ -483,7 +485,7 @@ export function AgentProposalCard({
                   )}
                 >
                   <Maximize className="h-3.5 w-3.5" />
-                  自定义{layout.customSize ? `（${layout.customSize}）` : ''}
+                  {layout.customSize ? t('agent.customSizeWithVal', { val: layout.customSize }) : t('agent.customOption')}
                 </button>
               )}
             </PopoverContent>
@@ -495,7 +497,7 @@ export function AgentProposalCard({
             <PopoverTrigger
               disabled={busy || !!layout.customSize}
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="纵横比"
+              title={t('agent.proposalAspectTitle')}
             >
               <RectangleHorizontal className="h-3 w-3" />
               <span className="text-[11px]">{layout.aspectRatio}</span>
@@ -525,7 +527,7 @@ export function AgentProposalCard({
             <PopoverTrigger
               disabled={busy}
               className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title="温度"
+              title={t('agent.proposalTempTitle')}
             >
               <Thermometer className="h-3 w-3" />
               <span className="text-[11px]">{layout.temperature.toFixed(2)}</span>
@@ -533,7 +535,7 @@ export function AgentProposalCard({
             <PopoverContent className="w-56" align="start">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">温度</label>
+                  <label className="text-sm font-medium">{t('agent.temperatureLabel')}</label>
                   <span className="text-sm text-muted-foreground">{layout.temperature.toFixed(2)}</span>
                 </div>
                 <Slider
@@ -545,9 +547,9 @@ export function AgentProposalCard({
                   className="w-full"
                 />
                 <div className="flex justify-between gap-2">
-                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 0 }))} className="flex-1">精确 (0)</Button>
-                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 1 }))} className="flex-1">均衡 (1)</Button>
-                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 2 }))} className="flex-1">创意 (2)</Button>
+                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 0 }))} className="flex-1">{t('agent.tempExact')}</Button>
+                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 1 }))} className="flex-1">{t('agent.tempBalanced')}</Button>
+                  <Button variant="outline" size="xs" onClick={() => setLayout(prev => ({ ...prev, temperature: 2 }))} className="flex-1">{t('agent.tempCreative')}</Button>
                 </div>
               </div>
             </PopoverContent>
@@ -574,7 +576,7 @@ export function AgentProposalCard({
           <PopoverTrigger
             disabled={busy}
             className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-            title="生成数量"
+            title={t('agent.proposalCountTitle')}
           >
             <Layers className="h-3 w-3" />
             <span className="text-[11px]">×{layout.parallelCount}</span>
@@ -590,7 +592,7 @@ export function AgentProposalCard({
                   count === layout.parallelCount && 'bg-muted font-medium'
                 )}
               >
-                生成 {count} 张
+                {t('agent.genCountImages', { count })}
                 {count === layout.parallelCount && <Check className="h-3.5 w-3.5" />}
               </button>
             ))}
@@ -601,13 +603,13 @@ export function AgentProposalCard({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">
-          {autoLayoutLocked ? '自动布局' : `${displaySizeLabel} · ${currentAspectLabel}`}
-          <span className="ml-2">最多 {maxRefs} 张参考图</span>
+          {autoLayoutLocked ? t('agent.proposalAutoLayout') : `${displaySizeLabel} · ${currentAspectLabel}`}
+          <span className="ml-2">{t('agent.proposalMaxRefsFooter', { max: maxRefs })}</span>
         </span>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy} className="gap-1">
             <X className="h-3.5 w-3.5" />
-            取消
+            {t('common.cancel')}
           </Button>
           <Button
             size="sm"
@@ -617,7 +619,7 @@ export function AgentProposalCard({
             className="gap-1"
           >
             <Check className="h-3.5 w-3.5" />
-            {failed ? '重试生成' : '允许并生成'}
+            {failed ? t('agent.proposalRetryBtn') : t('agent.proposalApproveBtn')}
           </Button>
         </div>
       </div>

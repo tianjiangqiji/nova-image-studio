@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import type { PromptGalleryMode } from '@/hooks/usePromptGalleryConfig';
+import { t, useI18n } from '@/lib/i18n';
 
 export function usePromptGalleryAccess(
   mode: PromptGalleryMode,
@@ -57,11 +58,11 @@ export function usePromptGalleryAccess(
         setPasswordInput('');
         onUnlocked?.();
       } else {
-        onError('密码错误');
+        onError(t('promptGalleryAccess.errorWrong'));
         setPasswordInput('');
       }
     } catch {
-      onError('密码验证失败');
+      onError(t('promptGalleryAccess.errorVerifyFailed'));
     }
   }, [onError, onUnlocked, passwordInput]);
 
@@ -95,17 +96,19 @@ export function PromptGalleryAccessDialog({
   onClose: () => void;
   onSubmit: () => void;
 }) {
+  const { t } = useI18n();
   if (!open) return null;
 
   return (
     <ConfirmDialog
-      title="提示词广场验证"
+      title={t('promptGalleryAccess.title')}
       message={(
         <div className="space-y-3">
-          <p>请输入密码以开启提示词广场。</p>
+          <p>{t('promptGalleryAccess.description')}</p>
           <input
             type="password"
             value={passwordInput}
+            placeholder={t('promptGalleryAccess.placeholder')}
             onChange={(event) => onPasswordChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') onSubmit();
@@ -115,7 +118,7 @@ export function PromptGalleryAccessDialog({
           />
         </div>
       )}
-      confirmText="验证"
+      confirmText={t('promptGalleryAccess.unlock')}
       variant="default"
       onConfirm={onSubmit}
       onCancel={onClose}

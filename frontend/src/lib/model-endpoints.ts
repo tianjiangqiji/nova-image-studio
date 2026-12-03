@@ -9,6 +9,7 @@ import {
   type TextModelConfig,
 } from '@/lib/nova-models';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { t } from '@/lib/i18n';
 
 function trimTrailingSlashes(value: string): string {
   return String(value || '').trim().replace(/\/+$/, '');
@@ -62,7 +63,7 @@ export function getDefaultConfiguredTextModel(task: TextDefaultTask): TextModelC
 export function requireDefaultConfiguredTextModel(task: TextDefaultTask): TextModelConfig {
   const configured = getDefaultConfiguredTextModel(task);
   if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) {
-    throw new Error('请先在设置中完成默认文本模型配置');
+    throw new Error(t('errors.configureDefaultTextModel'));
   }
   return configured;
 }

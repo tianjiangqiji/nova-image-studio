@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { PluginPriceTag } from '@/components/plugin/PluginPriceTag';
 import { SchemaFacetList, SchemaModelPicker } from '@/components/plugin/SchemaModelPicker';
@@ -94,9 +95,11 @@ export function SchemaToolbar({
   parallelCount,
   onParallelChange,
 }: SchemaToolbarProps) {
-  const schema = plugin.uiSchema;
-  const entries = toolbarEntries(schema);
+  const { t } = useI18n();
   const [parallelOpen, setParallelOpen] = useState(false);
+  const schema = plugin.uiSchema;
+  if (!schema) return null;
+  const entries = toolbarEntries(schema);
   const showParallel = typeof parallelCount === 'number' && typeof onParallelChange === 'function';
 
   return (
@@ -145,9 +148,9 @@ export function SchemaToolbar({
       {/* 并发请求数 */}
       {showParallel && (
         <Popover open={parallelOpen} onOpenChange={setParallelOpen}>
-          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title="并发请求数">
+          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={t('plugins.parallelButtonTitle')}>
             <Layers className="h-3 w-3" />
-            <span className="text-[11px]">并发 {parallelCount}</span>
+            <span className="text-[11px]">{t('plugins.parallelLabel', { count: parallelCount })}</span>
           </PopoverTrigger>
           <PopoverContent className="w-44 p-1" align="start">
             <div className="grid grid-cols-5 gap-1">
@@ -203,7 +206,13 @@ function TriggerShell({
         <Icon className="h-3 w-3" />
         <span className="shrink-0 truncate text-[11px]">{label}</span>
       </PopoverTrigger>
-      <PopoverContent className={cn(width, 'p-1')} align="start">
+      <PopoverContent
+        className={cn(
+          width,
+          'max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1',
+        )}
+        align="start"
+      >
         <div onClick={() => setOpen(false)}>{children}</div>
       </PopoverContent>
     </Popover>
@@ -221,20 +230,26 @@ function ModelTrigger({
   size: 'xs' | 'sm';
   onSelectFacet: (key: string, value: string | number) => void;
 }) {
+  const { locale, t } = useI18n();
   const schema = plugin.uiSchema;
+  if (!schema) return null;
   const primary = schema.modelSelector.facets[0];
   const option = primary ? findFacetOption(schema, primary.key, facets[primary.key]) : undefined;
   const family = schema.modelSelector.familyLabel || plugin.name;
 
   return (
     <TriggerShell
-      title={schema.modelSelector.label || '模型'}
+      title={schema.modelSelector.label || t('plugins.modelFallback')}
       icon={iconFor(primary?.icon)}
       size={size}
       label={
         <>
           {family}
-          {option && <span className="text-muted-foreground">（{option.fullLabel || option.label}）</span>}
+          {option && (
+            <span className="text-muted-foreground">
+              {locale === 'zh-CN' ? `（${option.fullLabel || option.label}）` : ` (${option.fullLabel || option.label})`}
+            </span>
+          )}
         </>
       }
     >
@@ -257,6 +272,7 @@ function FacetTrigger({
   onSelectFacet: (key: string, value: string | number) => void;
 }) {
   const schema = plugin.uiSchema;
+  if (!schema) return null;
   const facet = schema.modelSelector.facets.find(item => item.key === facetKey);
   if (!facet) return null;
 
@@ -297,6 +313,7 @@ function FieldTrigger({
   size: 'xs' | 'sm';
   onFieldChange: (key: string, value: string | number | boolean) => void;
 }) {
+  const { t } = useI18n();
   const scope = buildScope(facets, fields);
   const options = field.options || [];
   const usable = visibleOptions(field, scope);
@@ -362,7 +379,7 @@ function FieldTrigger({
               key={String(option.value)}
               type="button"
               disabled={!available}
-              title={available ? option.description : '当前组合下不支持'}
+              title={available ? option.description : t('plugins.optionUnavailable')}
               onClick={() => available && onFieldChange(field.key, option.value)}
               className={cn(
                 'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left',
@@ -374,7 +391,7 @@ function FieldTrigger({
                 <span className="block text-sm">{option.label}</span>
                 {option.description && (
                   <span className="block text-[11px] leading-tight text-muted-foreground">
-                    {available ? option.description : '当前档位不支持'}
+                    {available ? option.description : t('plugins.optionTierUnsupported')}
                   </span>
                 )}
               </span>

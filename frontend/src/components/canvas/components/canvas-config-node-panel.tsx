@@ -23,6 +23,7 @@ import { findCanvasPromptField } from "../canvas-video-generation-service";
 import type { FacetValues, FieldValues, InstalledPlugin } from "@/lib/plugin-schema";
 import type { CanvasGenerationConfig, CanvasGenerationMode } from "../types";
 import type { CanvasResourceReference } from "../utils/canvas-resource-references";
+import { useI18n } from "@/lib/i18n";
 
 export type CanvasPromptRouteOption = { value: string; label: string; disabled?: boolean };
 
@@ -160,13 +161,14 @@ export function CanvasConfigNodePanel({
     onConfigChange(next);
   };
 
+  const { t } = useI18n();
   // 视频模式的生成按钮：busy 或阻断原因存在时禁用，title 提示原因
   const generateDisabled = isVideoMode
     ? busy || Boolean(videoBlockedReason) || !videoConfig?.plugin
     : busy || routeInvalid || referenceLimit.exceeded;
   const generateTitle = isVideoMode
-    ? (busy ? "生成中" : !videoConfig?.plugin ? "未安装视频插件" : videoBlockedReason ?? undefined)
-    : routeInvalid ? "所选路线已失效，请重新选择" : undefined;
+    ? (busy ? t("canvas.generating") : !videoConfig?.plugin ? t("canvas.noVideoPlugin") : videoBlockedReason ?? undefined)
+    : routeInvalid ? t("canvas.routeInvalidToast") : undefined;
 
   return (
     <div className="flex h-full flex-col gap-2 p-2 text-xs" onPointerDown={() => onSelect()}>
@@ -175,8 +177,8 @@ export function CanvasConfigNodePanel({
           value={generationMode ?? "image"}
           onChange={onGenerationModeChange ?? noop}
           options={[
-            { value: "image", label: "图片", icon: <ImageIcon />, title: "图片生成：走宿主任务队列" },
-            { value: "video", label: "视频", icon: <Film />, title: "视频生成：由已安装的视频插件驱动，按秒计费" },
+            { value: "image", label: t("canvas.shortTypes.image"), icon: <ImageIcon />, title: t("canvas.imageModeTitle") },
+            { value: "video", label: t("canvas.shortTypes.video"), icon: <Film />, title: t("canvas.videoModeTitle") },
           ]}
           className="flex w-full"
           size="sm"
@@ -185,12 +187,12 @@ export function CanvasConfigNodePanel({
           value={routeValue}
           onValueChange={onRouteChange}
           options={routeOptions}
-          ariaLabel="提示词路线"
+          ariaLabel={t("canvas.promptRouteAria")}
           size="sm"
           className={cn("text-xs", routeInvalid && "border-destructive text-destructive")}
           contentClassName="max-w-[32rem]"
         />
-        {routesTruncated && <p className="text-[10px] text-muted-foreground">仅显示前 100 条路线</p>}
+        {routesTruncated && <p className="text-[10px] text-muted-foreground">{t("canvas.routesTruncatedHint")}</p>}
       </div>
 
       {/* 滚动区：模式切换 + 提示词 +（视频模式）插件参数与素材槽 */}
@@ -204,7 +206,7 @@ export function CanvasConfigNodePanel({
             isVideoMode ? "shrink-0" : "min-h-0 flex-1 overflow-auto",
           )}
         >
-          <CanvasMentionEditor value={prompt} references={references} onChange={onPromptChange} placeholder="提示词，输入 @ 引用上游节点…" className="min-h-[56px] text-xs" />
+          <CanvasMentionEditor value={prompt} references={references} onChange={onPromptChange} placeholder={t("canvas.configPromptPlaceholder")} className="min-h-[56px] text-xs" />
         </div>
         {isVideoMode && (
           videoConfig?.plugin ? (
@@ -231,9 +233,9 @@ export function CanvasConfigNodePanel({
             <div className="flex animate-in flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground duration-200 fade-in-0">
               <Film className="size-6 opacity-70" />
               <p className="text-[11px] leading-snug">
-                {videoConfig ? "暂无已安装的视频插件" : "视频插件加载中…"}
+                {videoConfig ? t("canvas.noVideoPluginInstalled") : t("canvas.videoPluginLoading")}
                 <br />
-                由管理员将视频插件目录放入服务器后即可在此使用
+                {t("canvas.videoPluginServerHint")}
               </p>
             </div>
           )
@@ -249,7 +251,7 @@ export function CanvasConfigNodePanel({
           />
         )}
         <div className="flex items-center gap-1.5">
-          <Button variant="outline" size="xs" onClick={onPreview} className="shrink-0" title="预览最终提示词" aria-label="预览最终提示词">
+          <Button variant="outline" size="xs" onClick={onPreview} className="shrink-0" title={t("canvas.previewFinalPrompt")} aria-label={t("canvas.previewFinalPrompt")}>
             <Eye className="size-3.5" />
           </Button>
           <Button
@@ -258,8 +260,8 @@ export function CanvasConfigNodePanel({
             onClick={onOptimizePrompt}
             disabled={busy || optimizing || !prompt.trim()}
             className="shrink-0 gap-1"
-            title="优化提示词（结合连接的上游图片/文字）"
-            aria-label="优化提示词"
+            title={t("canvas.optimizePromptCtx")}
+            aria-label={t("imageGen.optimizePromptTitle")}
           >
             {optimizing ? <Spinner className="size-3.5" /> : <Wand2 className="size-3.5" />}
           </Button>
@@ -269,28 +271,28 @@ export function CanvasConfigNodePanel({
               size="xs"
               onClick={onToggleLock}
               className={cn("flex-1 gap-1", lockResultNodes && "border-primary text-primary")}
-              title={lockResultNodes ? "已锁定：结果直接覆盖连接的图片节点" : "未锁定：每次生成新建结果图片节点"}
+              title={lockResultNodes ? t("canvas.lockResultsOnTitle") : t("canvas.lockResultsOffTitle")}
             >
               {lockResultNodes ? <Lock className="size-3" /> : <LockOpen className="size-3" />}
-              <span className="text-[11px]">{lockResultNodes ? "将覆盖已有结果节点" : "将新建结果节点"}</span>
+              <span className="text-[11px]">{lockResultNodes ? t("canvas.lockResultsOnLabel") : t("canvas.lockResultsOffLabel")}</span>
             </Button>
           )}
           <Button size="sm" onClick={onGenerate} disabled={generateDisabled} title={generateTitle} className="flex-1">
             {busy ? <Spinner className="size-4" /> : <Sparkles className="size-4" />}
-            生成
+            {t("canvas.generateBtn")}
           </Button>
         </div>
         {!isVideoMode && (
           <div className="flex items-center justify-between gap-2 text-[11px] leading-tight">
             <span className={cn("min-w-0 truncate", referenceLimit.exceeded ? "text-destructive" : "text-muted-foreground")}>
               {referenceLimit.max <= 0
-                ? "当前模型不支持参考图"
-                : `当前模型允许参考图数量：${referenceLimit.max}`}
+                ? t("modelCapabilities.noRefImages")
+                : t("canvas.allowedRefsCount", { max: referenceLimit.max })}
             </span>
             <span className={cn("shrink-0", referenceLimit.exceeded ? "text-destructive" : "text-muted-foreground")}>
               {referenceLimit.exceeded
-                ? (referenceLimit.max <= 0 ? "请移除 @ 图片引用" : "参考图超过模型限制")
-                : `已连接 ${referenceLimit.imageCount} 张`}
+                ? (referenceLimit.max <= 0 ? t("canvas.removeImageMentions") : t("canvas.refTooManyModel"))
+                : t("canvas.connectedRefsCount", { count: referenceLimit.imageCount })}
             </span>
           </div>
         )}

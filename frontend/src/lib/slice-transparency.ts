@@ -10,6 +10,7 @@
 // 这对纯色/近纯色背景的图标、插画效果好；复杂背景应改用 AI 透明。
 
 import { canvasToBlob } from './slice-crop';
+import { t } from './i18n';
 import { averageBackgroundColors, getPixelColor, type SampleColor } from './slice-repair';
 
 /** 完全透明的距离阈值。 */
@@ -99,7 +100,7 @@ export async function removeEdgeBackground(source: HTMLImageElement | HTMLCanvas
   canvas.width = Math.max(1, width);
   canvas.height = Math.max(1, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   ctx.drawImage(source, 0, 0);
 
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);

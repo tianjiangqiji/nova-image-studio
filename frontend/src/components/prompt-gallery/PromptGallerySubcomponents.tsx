@@ -8,9 +8,14 @@ import { ImageHoverActions } from '@/components/workspace/results/ImageHoverActi
 import { runImageAction, dispatchImageActionToast, type ImageActionPayload } from '@/lib/image-actions';
 import { addTextAsset } from '@/lib/asset-store';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
+import { t, useI18n } from '@/lib/i18n';
 import type { PromptGalleryItem } from '@/lib/prompt-gallery-types';
 
 export type { PromptGalleryItem };
+
+function translateGalleryTag(tag: string): string {
+  return tag === '需要参考图' ? t('promptGallery.needsRefTag') : tag;
+}
 
 function makePromptGalleryImagePayload(
   prompt: PromptGalleryItem & { uniqueKey: string },
@@ -19,10 +24,10 @@ function makePromptGalleryImagePayload(
 ): ImageActionPayload {
   return {
     id: `${prompt.uniqueKey}-${index}`,
-    name: `${prompt.title || '提示词广场图片'}-${index + 1}`,
+    name: `${prompt.title || t('promptGallery.imageNameFallback')}-${index + 1}`,
     src: imageUrl,
     sourceKind: 'prompt-gallery',
-    sourceLabel: '提示词广场',
+    sourceLabel: t('promptGallery.sourceLabel'),
     sourceRef: `${prompt.uniqueKey}:${index}`,
     prompt: prompt.content,
   };
@@ -163,7 +168,7 @@ export const PromptCard = memo(function PromptCard({
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
             className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors opacity-0 group-hover:opacity-100"
-            title="在新标签页打开"
+            title={t('promptGallery.openInNewTabTitle')}
           >
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
@@ -185,7 +190,7 @@ export const PromptCard = memo(function PromptCard({
         <div className="flex flex-wrap gap-1">
           {prompt.tags.slice(0, 3).map(tag => (
             <Badge key={tag} variant="secondary" className="text-xs px-1.5 py-0">
-              {tag}
+              {translateGalleryTag(tag)}
             </Badge>
           ))}
           {prompt.tags.length > 3 && (
@@ -207,7 +212,7 @@ export const PromptCard = memo(function PromptCard({
         <div className="flex items-center justify-between pt-1">
           <div className="flex items-center gap-2 flex-1 mr-2 min-w-0">
             <span className="text-xs text-muted-foreground truncate">
-              {prompt.contributor || '未知作者'}
+              {prompt.contributor || t('promptGallery.unknownAuthor')}
             </span>
             {prompt.sourceUrl && (
               <a
@@ -215,7 +220,7 @@ export const PromptCard = memo(function PromptCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0"
-                title="来源"
+                title={t('promptGallery.sourceTitle')}
                 onClick={(e) => e.stopPropagation()}
               >
                 <ExternalLink className="w-3 h-3" />
@@ -227,7 +232,7 @@ export const PromptCard = memo(function PromptCard({
             size="sm"
             onClick={handleCopy}
             className="h-7 px-2 flex-shrink-0"
-            title="复制提示词"
+            title={t('promptGallery.copyPromptTitle')}
           >
             {copied ? (
               <Check className="w-3.5 h-3.5 text-success" />
@@ -248,6 +253,7 @@ export function PromptDetailModal({
   prompt: PromptGalleryItem & { uniqueKey: string };
   onClose: () => void;
 }) {
+  const { t: tr } = useI18n();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -274,14 +280,14 @@ export function PromptDetailModal({
       await addTextAsset({
         content: prompt.content,
         sourceKind: 'prompt-gallery',
-        sourceLabel: '提示词广场',
+        sourceLabel: tr('promptGallery.sourceLabel'),
         sourceRef: prompt.uniqueKey,
       });
       setSaved(true);
-      dispatchImageActionToast('提示词素材已保存', 'success');
+      dispatchImageActionToast(tr('promptGallery.saveAssetToast'), 'success');
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : tr('promptGallery.saveAssetFailedToast'), 'error');
     }
   };
 
@@ -337,7 +343,7 @@ export function PromptDetailModal({
             {prompt.tags.map(tag => (
               <Badge key={tag} variant="secondary">
                 <Tag className="w-3 h-3 mr-1" />
-                {tag}
+                {translateGalleryTag(tag)}
               </Badge>
             ))}
           </div>
@@ -345,7 +351,7 @@ export function PromptDetailModal({
           {/* Prompt */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">提示词</span>
+              <span className="text-sm font-medium">{tr('promptGallery.promptLabel')}</span>
               <div className="flex items-center gap-2">
                 <Button
                   variant="outline"
@@ -356,12 +362,12 @@ export function PromptDetailModal({
                   {saved ? (
                     <>
                       <Check className="w-3.5 h-3.5 mr-1.5 text-success" />
-                      已保存
+                      {tr('promptGallery.savedBtn')}
                     </>
                   ) : (
                     <>
                       <Save className="w-3.5 h-3.5 mr-1.5" />
-                      存素材
+                      {tr('promptGallery.saveAssetBtn')}
                     </>
                   )}
                 </Button>
@@ -374,12 +380,12 @@ export function PromptDetailModal({
                   {copied ? (
                     <>
                       <Check className="w-3.5 h-3.5 mr-1.5 text-success" />
-                      已复制
+                      {tr('common.copied')}
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5 mr-1.5" />
-                      复制
+                      {tr('common.copy')}
                     </>
                   )}
                 </Button>
@@ -393,7 +399,7 @@ export function PromptDetailModal({
           {/* Notes */}
           {prompt.notes && (
             <div className="space-y-2">
-              <span className="text-sm font-medium">备注</span>
+              <span className="text-sm font-medium">{tr('promptGallery.notesLabel')}</span>
               <div className="bg-muted/50 rounded-lg p-3 text-sm">
                 {prompt.notes}
               </div>
@@ -403,14 +409,14 @@ export function PromptDetailModal({
           {/* Contributor */}
           {prompt.contributor && (
             <div className="text-sm text-muted-foreground">
-              贡献者：{prompt.contributor}
+              {tr('promptGallery.contributorLine', { name: prompt.contributor })}
             </div>
           )}
 
           {/* Source */}
           {prompt.sourceUrl && (
             <div className="text-sm text-muted-foreground flex items-center gap-1.5">
-              <span>来源：</span>
+              <span>{tr('promptGallery.sourceLine')}</span>
               <a
                 href={prompt.sourceUrl}
                 target="_blank"
@@ -426,7 +432,11 @@ export function PromptDetailModal({
           {/* Category */}
           {prompt.category && (
             <div className="text-sm text-muted-foreground">
-              分类：{prompt.category}
+              {tr('promptGallery.categoryLine', {
+                name: (['全部', '海报', '角色', '电商', 'UI', '风格转换', '其他'].includes(prompt.category)
+                  ? tr(`promptGallery.categories.${prompt.category}` as 'promptGallery.categories.全部')
+                  : prompt.category),
+              })}
             </div>
           )}
         </div>
@@ -630,28 +640,28 @@ export function PromptGalleryImagePreviewModal({
         isMounted && !isClosing ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
       }`}
       style={{ willChange: 'opacity, transform' }}>
-        <button onClick={zoomOut} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="缩小">
+        <button onClick={zoomOut} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('promptGallery.zoomOut')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg>
         </button>
         <span className="text-white/80 text-xs min-w-[44px] text-center tabular-nums">{Math.round(scale * 100)}%</span>
-        <button onClick={zoomIn} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="放大">
+        <button onClick={zoomIn} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('promptGallery.zoomIn')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>
         </button>
         <div className="w-px h-4 bg-white/20 mx-1" />
-        <button onClick={resetView} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="重置视图">
+        <button onClick={resetView} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('promptGallery.resetView')}>
           <Maximize2 className="w-4 h-4" />
         </button>
         <div className="w-px h-4 bg-white/20 mx-1" />
-        <button onClick={() => void runImageAction('download', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="下载">
+        <button onClick={() => void runImageAction('download', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('common.download')}>
           <Download className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('copy', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="复制图片">
+        <button onClick={() => void runImageAction('copy', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('assets.copyImageTitle')}>
           <Copy className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('add-to-assets', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="添加到素材库">
+        <button onClick={() => void runImageAction('add-to-assets', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('promptGallery.addToAssets')}>
           <ImagePlus className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('use-as-reference', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title="作为图生图参考">
+        <button onClick={() => void runImageAction('use-as-reference', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('assets.useAsRefTitle')}>
           <Wand2 className="w-4 h-4" />
         </button>
       </div>

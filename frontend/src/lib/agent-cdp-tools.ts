@@ -14,6 +14,7 @@ import {
   type CdpStatus,
   type TaobaoProduct,
 } from '@/lib/cdp-client';
+import { getLocale, t } from '@/lib/i18n';
 
 export interface AgentCdpToolDef {
   name: string;
@@ -169,7 +170,7 @@ export async function executeAgentCdpTool(
       case 'browser_set_port': {
         const port = typeof args.port === 'number' && Number.isFinite(args.port) ? Math.round(args.port) : 0;
         if (port < 1 || port > 65535) return { text: '参数错误：port 必须是 1-65535 的整数。' };
-        onProgress?.(`正在切换到调试端口 ${port}…`);
+        onProgress?.(getLocale() === 'en' ? `Switching to debug port ${port}…` : `正在切换到调试端口 ${port}…`);
         const status = await setCdpPort(port);
         if (status.reachable) {
           return { text: `已切换到端口 ${status.port}，调试浏览器已连接（${status.browser || '浏览器'}）。` };
@@ -193,7 +194,7 @@ export async function executeAgentCdpTool(
         if (!url) return { text: '参数错误：缺少 url。' };
         const ensured = await ensureDebugBrowser();
         if (!ensured.ok) return { text: ensured.text };
-        onProgress?.(`正在打开页面…`);
+        onProgress?.(getLocale() === 'en' ? 'Opening page…' : '正在打开页面…');
         try {
           const existingTargets = await listCdpTargets();
           const existing = Array.isArray(existingTargets) ? existingTargets.find(target => target.url === url) : undefined;
@@ -221,7 +222,7 @@ export async function executeAgentCdpTool(
         if (/^https?:\/\//i.test(targetId)) {
           const ensured = await ensureDebugBrowser();
           if (!ensured.ok) return { text: ensured.text };
-          onProgress?.('检测到网页链接，正在打开标签页…');
+          onProgress?.(getLocale() === 'en' ? 'Detected URL, opening tab…' : '检测到网页链接，正在打开标签页…');
           try {
             const existingTargets = await listCdpTargets();
             const existing = Array.isArray(existingTargets) ? existingTargets.find(t => t.url === targetId) : undefined;
@@ -239,7 +240,7 @@ export async function executeAgentCdpTool(
         const ensured = await ensureDebugBrowser();
         if (!ensured.ok) return { text: ensured.text };
         const maxChars = typeof args.maxChars === 'number' && Number.isFinite(args.maxChars) ? Math.round(args.maxChars) : undefined;
-        onProgress?.('正在读取页面正文…');
+        onProgress?.(getLocale() === 'en' ? 'Reading page content…' : '正在读取页面正文…');
         const page = await readBrowserPage(targetId, maxChars);
         const text = page.text.trim().length > 0 ? page.text : '(页面正文为空，可能仍在加载，可稍后重试)';
         return { text: `页面标题：${page.title}\n页面 URL：${page.url}\n正文内容：\n${text}` };
@@ -254,7 +255,7 @@ export async function executeAgentCdpTool(
         if (/^https?:\/\//i.test(targetId)) {
           const ensured = await ensureDebugBrowser();
           if (!ensured.ok) return { text: ensured.text };
-          onProgress?.('检测到商品链接，正在打开商品页面…');
+          onProgress?.(getLocale() === 'en' ? 'Detected product URL, opening tab…' : '检测到商品链接，正在打开商品页面…');
           try {
             const existingTargets = await listCdpTargets();
             const existing = Array.isArray(existingTargets) ? existingTargets.find(t => t.url === targetId) : undefined;
@@ -271,17 +272,21 @@ export async function executeAgentCdpTool(
         if (!targetId) return { text: '参数错误：缺少 targetId。' };
         const ensured = await ensureDebugBrowser();
         if (!ensured.ok) return { text: ensured.text };
-        onProgress?.('正在提炼商品信息…');
+        onProgress?.(getLocale() === 'en' ? 'Extracting product details…' : '正在提炼商品信息…');
         const product = await extractTaobaoProduct(targetId);
         const mainImages = product.mainImages.slice(0, 8);
         let text = formatProductForModel(product);
         if (mainImages.length === 0) return { text };
-        onProgress?.(`已提炼商品信息，正在抓取 ${mainImages.length} 张主图…`);
+        onProgress?.(getLocale() === 'en'
+          ? `Extracted product details; capturing ${mainImages.length} main image(s)…`
+          : `已提炼商品信息，正在抓取 ${mainImages.length} 张主图…`);
         const results: { url: string; localUrl?: string; error?: string }[] = [];
         for (let i = 0; i < mainImages.length; i += 1) {
           const batch = await fetchPageImages(targetId, [mainImages[i]]);
           results.push(...batch);
-          onProgress?.(`主图抓取进度 ${i + 1}/${mainImages.length}`);
+          onProgress?.(getLocale() === 'en'
+            ? `Main image progress ${i + 1}/${mainImages.length}`
+            : `主图抓取进度 ${i + 1}/${mainImages.length}`);
         }
         const localUrls = results.filter(r => typeof r.localUrl === 'string').map(r => r.localUrl as string);
         const failures = results.filter(r => typeof r.error === 'string').map(r => r.error as string);
@@ -310,12 +315,14 @@ export async function executeAgentCdpTool(
         if (!ensured.ok) return { text: ensured.text };
         const maxCount = Math.min(10, Math.max(1, typeof args.maxCount === 'number' && Number.isFinite(args.maxCount) ? Math.round(args.maxCount) : 5));
         const targetUrls = urls.slice(0, maxCount);
-        onProgress?.(`正在抓取 ${targetUrls.length} 张图片…`);
+        onProgress?.(getLocale() === 'en' ? `Capturing ${targetUrls.length} image(s)…` : `正在抓取 ${targetUrls.length} 张图片…`);
         const results: { url: string; localUrl?: string; error?: string }[] = [];
         for (let i = 0; i < targetUrls.length; i += 1) {
           const batch = await fetchPageImages(targetId, [targetUrls[i]]);
           results.push(...batch);
-          onProgress?.(`图片抓取进度 ${i + 1}/${targetUrls.length}`);
+          onProgress?.(getLocale() === 'en'
+            ? `Image capture progress ${i + 1}/${targetUrls.length}`
+            : `图片抓取进度 ${i + 1}/${targetUrls.length}`);
         }
         const localUrls = results.filter(r => typeof r.localUrl === 'string').map(r => r.localUrl as string);
         const failures = results.filter(r => typeof r.error === 'string').map(r => r.error as string);
@@ -337,7 +344,7 @@ export async function executeAgentCdpTool(
     }
   } catch (err) {
     const message = err instanceof CdpApiError || err instanceof Error ? err.message : String(err);
-    return { text: `工具 ${name} 执行失败：${message}` };
+    return { text: t('agent.errors.toolExecFailed', { name, msg: message }) };
   }
 }
 

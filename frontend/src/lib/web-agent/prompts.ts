@@ -7,6 +7,7 @@
 //   3. 持久化的历史里只有文本和工具调用，不存 base64，IndexedDB 不会被图片撑爆
 
 import type { NovaAgentRequestMessage } from '@/lib/nova-agent-protocol';
+import { getLocale } from '@/lib/i18n';
 import type { SliceWorkspaceDraft } from '@/lib/slice-types';
 import { describeReplicaFiles, REPLICA_FILE_PATHS, type ReplicaFiles } from './vfs';
 
@@ -18,11 +19,14 @@ export interface AssetBrief {
 }
 
 function describeAssets(assets: AssetBrief[]): string {
-  if (!assets.length) return '（当前没有切图资产）';
+  const isEn = getLocale() === 'en';
+  if (!assets.length) return isEn ? '(no slice assets available)' : '（当前没有切图资产）';
   return assets
     .map((asset) => {
       const p = asset.placement;
-      return `- asset:${asset.id} · ${asset.name || '未命名'} · ${asset.kind} · 位于源图 x=${Math.round(p.x)}, y=${Math.round(p.y)}, w=${Math.round(p.width)}, h=${Math.round(p.height)}`;
+      return isEn
+        ? `- asset:${asset.id} · ${asset.name || 'Untitled'} · ${asset.kind} · x=${Math.round(p.x)}, y=${Math.round(p.y)}, w=${Math.round(p.width)}, h=${Math.round(p.height)}`
+        : `- asset:${asset.id} · ${asset.name || '未命名'} · ${asset.kind} · 位于源图 x=${Math.round(p.x)}, y=${Math.round(p.y)}, w=${Math.round(p.width)}, h=${Math.round(p.height)}`;
     })
     .join('\n');
 }
@@ -33,6 +37,40 @@ export function buildWebAgentSystemPrompt(params: {
   screen: { width: number; height: number };
 }): string {
   const { files, assets, screen } = params;
+  if (getLocale() === 'en') {
+    return [
+      'You are a front-end engineer maintaining a web page replicated from a UI screenshot.',
+      '',
+      '## Filesystem',
+      'Exactly three writable files exist, plus a read-only assets/ directory.',
+      '**Do not create or delete files; no tool exists for that.**',
+      describeReplicaFiles(files, 'lines'),
+      '- assets/ — read-only. Reference in HTML via <img data-reference-asset="<id>" src="asset:<id>">.',
+      '',
+      `Canvas artboard size is fixed at ${Math.round(screen.width)}×${Math.round(screen.height)}px; root container is .screen.`,
+      'index.html links the other two files with <link rel="stylesheet" href="./styles.css"> and <script src="./script.js" defer></script>. Do not modify these two lines or embed inline <style> / style="" in index.html.',
+      '',
+      '## Slice Assets',
+      'Two images are attached: the original screenshot, and a contact sheet of all slices (each labeled underneath with id and name).',
+      'These are your ground truth and are attached on every turn.',
+      describeAssets(assets),
+      '',
+      '## Workflow',
+      `1. Always call read_file before editing to confirm content and line numbers. Only ${REPLICA_FILE_PATHS.join(' / ')} exist.`,
+      '2. Use edit_file to modify specific line ranges—**submit only the lines being changed, never the entire file**.',
+      '3. A single edit_file call may include multiple non-overlapping edits with line numbers relative to the current file.',
+      '4. Prefer providing expectFirstLine so mismatched line numbers fail safely.',
+      '5. Edit results echo updated lines with context; adjust if unexpected.',
+      '6. Put layout/visual changes in styles.css, structure in index.html, and interactions in script.js.',
+      '7. Once done, briefly summarize your changes in 1–2 sentences without repeating code.',
+      '',
+      '## Constraints',
+      '- Match the original screenshot closely unless asked to change the appearance.',
+      '- Never remove slice <img> anchors or alter their data-reference-asset attributes.',
+      '- No external URLs, web fonts, or network requests. script.js should only perform local DOM interactions.',
+      '- Reply in the same language as the user.',
+    ].join('\n');
+  }
   return [
     '你是一名前端工程师，正在维护一个由 UI 截图复刻而来的网页。',
     '',
@@ -63,7 +101,7 @@ export function buildWebAgentSystemPrompt(params: {
     '- 保持与原截图的视觉一致，除非用户明确要求改变外观。',
     '- 不要移除或替换切图资产的 <img> 锚点，也不要改动它们的 data-reference-asset。',
     '- 不使用外部 URL、网络字体、网络请求。script.js 只做本地 DOM 交互。',
-    '- 用户用中文提问就用中文回答。',
+    '- 用户用中文提问就用中文回答，用英文提问就用英文回答。',
   ].join('\n');
 }
 
@@ -81,15 +119,18 @@ export function buildPinnedPrefix(params: {
     { role: 'system', content: [{ type: 'text', text: systemPrompt }] },
   ];
 
+  const isEn = getLocale() === 'en';
   const attachments: NovaAgentRequestMessage['content'] = [];
   if (sourceImageDataUrl) {
-    attachments.push({ type: 'text', text: '【原始截图】复刻的唯一依据：' });
+    attachments.push({ type: 'text', text: isEn ? '[Original Screenshot] Ground truth for replication:' : '【原始截图】复刻的唯一依据：' });
     attachments.push({ type: 'image', imageDataUrl: sourceImageDataUrl });
   }
   if (contactSheetDataUrl) {
     attachments.push({
       type: 'text',
-      text: '【切图资产总览】每格下方是该资产的 id 与名称，在 HTML 中用 asset:<id> 引用：',
+      text: isEn
+        ? '[Slice Assets Contact Sheet] Each tile shows the asset id & name; reference via asset:<id> in HTML:'
+        : '【切图资产总览】每格下方是该资产的 id 与名称，在 HTML 中用 asset:<id> 引用：',
     });
     attachments.push({ type: 'image', imageDataUrl: contactSheetDataUrl });
   }

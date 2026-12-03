@@ -29,6 +29,7 @@ import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { LanguageToggle } from '@/components/LanguageToggle';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Shuffle, Settings, User, Wallpaper, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { syncLocaleFromBrowser, useI18n } from '@/lib/i18n';
 import { getNovaTask } from '@/lib/ccode-task-client';
 import { finalizeCompletedServerTask } from '@/lib/workspace-task-service';
 import { classifyTaskFailure } from '@/lib/task-failure';
@@ -53,6 +55,10 @@ import { getActiveAgentSessionId, setActiveAgentSessionId } from '@/lib/agent-se
 import { setAgentSession } from '@/lib/agent-context-store';
 
 export function WorkspaceShell() {
+  const { t } = useI18n();
+  useEffect(() => {
+    syncLocaleFromBrowser();
+  }, []);
   const queueStatus = useQueueStatus();
   const { wideMode, toggleWideMode } = useWideMode();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -150,13 +156,13 @@ export function WorkspaceShell() {
   useServerTaskPolling(workspace.jobs, submitActions, workspace.hasJob);
 
   const handleSubmitError = useCallback((message: string) => {
-    if (message === '请先配置 API 密钥') {
+    if (message === '请先配置 API 密钥' || message === t('missingApiKey.title')) {
       setError(null);
       setMissingApiKeyDialogOpen(true);
       return;
     }
     showToast(message, 'error');
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleCheckStatus = useCallback(async (job: StoredJob) => {
     if (!job.serverTaskId || checkingJobIds.has(job.id) || cooldowns.has(job.id)) return;
@@ -166,23 +172,23 @@ export function WorkspaceShell() {
     try {
       const task = await getNovaTask(job.serverTaskId);
       if (task.status === 'completed') {
-        showToast('生成完成，正在下载图片…', 'success');
+        showToast(t('workspace.taskCompletedDownloading'), 'success');
         await finalizeCompletedServerTask(job, task, submitActions);
       } else if (task.status === 'failed' || task.status === 'expired') {
         const { terminal } = classifyTaskFailure(task);
         const message = task.error || task.warning
-          || (task.status === 'expired' ? '该任务已超出取回时间' : '任务失败');
+          || (task.status === 'expired' ? t('workspace.taskExpired') : t('workspace.taskFailed'));
         void submitActions.failJob(job.id, message, { terminal });
-        showToast(`任务失败：${message}`, 'error');
+        showToast(t('workspace.taskFailedWithMessage', { message }), 'error');
       } else if (task.status === 'processing') {
         submitActions.replaceJob(job.id, cur => ({ ...cur, status: 'processing' }));
-        showToast('任务正在生成中，请稍候…', 'info');
+        showToast(t('workspace.taskProcessing'), 'info');
       } else if (task.status === 'queued' || task.status === '排队中') {
         submitActions.replaceJob(job.id, cur => ({ ...cur, status: '排队中' }));
-        showToast('任务排队中，请耐心等待…', 'info');
+        showToast(t('workspace.taskQueued'), 'info');
       }
     } catch {
-      showToast('查询失败，请稍后重试', 'error');
+      showToast(t('workspace.taskCheckFailed'), 'error');
     } finally {
       setCheckingJobIds(prev => { const next = new Set(prev); next.delete(job.id); return next; });
       // Cleanup cooldown after 5s
@@ -194,7 +200,7 @@ export function WorkspaceShell() {
         });
       }, 5000);
     }
-  }, [checkingJobIds, cooldowns, submitActions, showToast]);
+  }, [checkingJobIds, cooldowns, submitActions, showToast, t]);
 
   const generationInitialData = useMemo(() => (
     workspace.retryData
@@ -228,17 +234,17 @@ export function WorkspaceShell() {
     [generationHistoryFilter, generationJobs]
   );
   const generationEmptyDescription = generationHistoryFilter === 'text-to-image'
-    ? '提交一段文字描述来生成图片'
+    ? t('workspace.emptyTextToImage')
     : generationHistoryFilter === 'image-to-image'
-      ? '添加参考图并输入描述来转换'
-      : '输入提示词，或添加参考图后再生成';
+      ? t('workspace.emptyImageToImage')
+      : t('workspace.emptyAll');
   const clearScopeLabel = generationClearScope === 'all'
-    ? '文生图和图生图'
+    ? t('workspace.clearScopeAll')
     : generationClearScope === 'text-to-image'
-      ? '文生图'
+      ? t('workspace.clearScopeTextToImage')
       : generationClearScope === 'image-to-image'
-        ? '图生图'
-        : '当前模式';
+        ? t('workspace.clearScopeImageToImage')
+        : t('workspace.clearScopeCurrent');
 
   const handleConfirmClearGeneration = useCallback(() => {
     if (!generationClearScope) return;
@@ -313,8 +319,8 @@ export function WorkspaceShell() {
                     className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-border/60"
                   />
                   <div className="min-w-0">
-                    <h2 className="truncate text-base font-semibold tracking-tight leading-tight">Nova Studio</h2>
-                    <p className="truncate text-[11px] text-muted-foreground leading-tight">批量 API 图像生成器</p>
+                    <h2 className="truncate text-base font-semibold tracking-tight leading-tight">{t('common.appName')}</h2>
+                    <p className="truncate text-[11px] text-muted-foreground leading-tight">{t('common.appSubtitle')}</p>
                   </div>
                 </button>
               )}
@@ -328,34 +334,35 @@ export function WorkspaceShell() {
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger
                         className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-full justify-start gap-2 rounded-xl px-3 text-xs')}
-                        title="随机图片"
-                        aria-label="随机图片"
+                        title={t('header.randomImage')}
+                        aria-label={t('header.randomImage')}
                       >
                         <Shuffle className="size-4 shrink-0" />
-                        随机图片
+                        {t('header.randomImage')}
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" sideOffset={4}>
-                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BA_RANDOM_URL, 'BA人物')}>
+                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BA_RANDOM_URL, t('header.baCharacter'))}>
                           <User className="w-4 h-4" />
-                          BA人物
+                          {t('header.baCharacter')}
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BING_WALLPAPER_URL, 'Bing壁纸')}>
+                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BING_WALLPAPER_URL, t('header.bingWallpaper'))}>
                           <Wallpaper className="w-4 h-4" />
-                          Bing壁纸
+                          {t('header.bingWallpaper')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
 
                   <div className="flex flex-col gap-1 [&_button]:w-full [&_button]:justify-start [&_button]:rounded-xl [&_button_svg]:size-4 [&_button_svg]:shrink-0">
+                    <LanguageToggle showFullLabel />
                     <ThemeToggle />
                     <Button variant="outline" size="sm" className="w-full justify-start gap-2 rounded-xl px-3 text-xs" onClick={toggleWideMode}>
                       {wideMode ? <PanelLeftClose className="size-4 shrink-0" /> : <PanelLeftOpen className="size-4 shrink-0" />}
-                      {wideMode ? '退出宽屏' : '宽屏'}
+                      {wideMode ? t('wideMode.exit') : t('wideMode.enter')}
                     </Button>
                     <Button variant="outline" size="sm" className="w-full justify-start gap-2 rounded-xl px-3 text-xs" onClick={() => openSettings()}>
                       <Settings className="size-4 shrink-0" />
-                      设置
+                      {t('header.settings')}
                     </Button>
                   </div>
 
@@ -364,7 +371,7 @@ export function WorkspaceShell() {
                     {queueStatus ? (
                       <div className="flex flex-col gap-1">
                         <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
-                          并发 {queueStatus.processingCount}
+                          {t('header.concurrency', { count: queueStatus.processingCount })}
                         </span>
                         <span className={cn(
                           'rounded-full px-3 py-1 text-center text-xs',
@@ -372,10 +379,10 @@ export function WorkspaceShell() {
                             ? 'bg-destructive/10 text-destructive'
                             : 'bg-muted text-muted-foreground'
                         )}>
-                          排队 {queueStatus.queuedCount}{typeof queueStatus.maxQueueSize === 'number' ? ` (最大${queueStatus.maxQueueSize})` : ''}
+                          {t('header.queued', { count: queueStatus.queuedCount })}{typeof queueStatus.maxQueueSize === 'number' ? t('header.queuedMax', { max: queueStatus.maxQueueSize }) : ''}
                         </span>
                         <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
-                          状态 {queueStatus.acceptingNewTasks ? '开启' : '关闭'}
+                          {t('header.queueStatus', { status: queueStatus.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}
                         </span>
                         {queueStatus.serverMessage && (
                           <span className="rounded-xl bg-destructive/10 px-3 py-1 text-center text-xs text-destructive">
@@ -384,7 +391,7 @@ export function WorkspaceShell() {
                         )}
                       </div>
                     ) : (
-                      <span className="text-center text-xs text-muted-foreground">排队状态未知</span>
+                      <span className="text-center text-xs text-muted-foreground">{t('header.queueUnknown')}</span>
                     )}
                   </div>
                 </div>)}
@@ -416,7 +423,7 @@ export function WorkspaceShell() {
                   <HistoryJobList
                     wideMode={wideMode}
                     active={activeTab === 'image-generation'}
-                    title="生图任务"
+                    title={t('workspace.imageTasksTitle')}
                     mode="text-to-image"
                     historyFilter={generationHistoryFilter}
                     onHistoryFilterChange={setGenerationHistoryFilter}
@@ -564,14 +571,14 @@ export function WorkspaceShell() {
 
       {workspace.cancelJobId && createPortal(
         <ConfirmDialog
-          title="取消生成任务"
+          title={t('workspace.cancelTaskTitle')}
           message={
             <>
-              取消后会删除本地任务记录并停止前端等待流程。
-              <span className="mt-1 block text-warning">如果任务已进入服务端队列，可能仍会继续执行。</span>
+              {t('workspace.cancelTaskMessage')}
+              <span className="mt-1 block text-warning">{t('workspace.cancelTaskWarning')}</span>
             </>
           }
-          confirmText="取消并删除"
+          confirmText={t('workspace.cancelTaskConfirm')}
           onConfirm={() => {
             const jobId = workspace.cancelJobId;
             workspace.setCancelJobId(null);
@@ -586,9 +593,9 @@ export function WorkspaceShell() {
 
       {generationClearScope && createPortal(
         <ConfirmDialog
-          title="清空记录"
-          message={`确定要清空${clearScopeLabel}历史记录吗？此操作无法撤销。`}
-          confirmText="清空"
+          title={t('workspace.clearHistoryTitle')}
+          message={t('workspace.clearHistoryMessage', { scope: clearScopeLabel })}
+          confirmText={t('common.clear')}
           onConfirm={handleConfirmClearGeneration}
           onCancel={() => setGenerationClearScope(null)}
         />,

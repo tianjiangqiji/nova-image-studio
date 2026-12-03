@@ -9,6 +9,7 @@
 //
 // 纯函数：接收 asset、返回新 asset，不触碰 IndexedDB，可直接单测。
 
+import { getLocale, t } from './i18n';
 import type { SliceAsset, SliceProcessOp, SliceProcessSnapshot } from './slice-types';
 
 /** 操作 → 中文标签。用于按钮、徽章与历史条目。 */
@@ -18,6 +19,10 @@ export const PROCESS_OP_LABELS: Record<SliceProcessOp, string> = {
   svg: 'SVG',
   aiSvg: 'AI SVG',
 };
+
+export function getProcessOpLabel(op: SliceProcessOp): string {
+  return t(`slice.processOps.${op}`);
+}
 
 /** 该操作当前是否已生效（决定按钮显示「执行」还是「还原」）。 */
 export function isProcessOpActive(asset: SliceAsset, op: SliceProcessOp): boolean {
@@ -51,10 +56,11 @@ export function listActiveProcessOps(asset: SliceAsset): SliceProcessOp[] {
  * 用户需要知道自己将要丢掉的是哪一项（尤其是花了额度的 AI 结果）。
  */
 export function describeProcessResetMessage(asset: SliceAsset): string {
-  const name = asset.name || '切图资产';
-  const labels = listActiveProcessOps(asset).map((op) => PROCESS_OP_LABELS[op]);
-  if (labels.length === 0) return `调整「${name}」将重新裁剪，是否继续？`;
-  return `「${name}」已应用${labels.join('、')}，调整切图将取消这些处理结果，是否继续？`;
+  const name = asset.name || t('slice.sliceAssetDefault');
+  const labels = listActiveProcessOps(asset).map((op) => getProcessOpLabel(op));
+  if (labels.length === 0) return t('slice.errors.processConfirmSimple', { name });
+  const sep = getLocale() === 'en' ? ', ' : '、';
+  return t('slice.errors.processConfirmCancel', { name, labels: labels.join(sep) });
 }
 
 /** 拍下操作前的现场。写入前调用，保证还原点是「这次操作之前」的状态。 */

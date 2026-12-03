@@ -6,7 +6,7 @@
 
 **自托管的 AI 视频/图像生成工作台 · 自定义模型 · 多模式 · PWA · 实时任务**
 
-[![Version](https://img.shields.io/badge/version-v3.4.0-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v3.5.0-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -25,9 +25,10 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 - 用户自定义模型列表和 API 端点，后端按协议路由并透传已配置参数
 - 所有配置存储在浏览器 localStorage
 - 文字模型支持 Google（generateContent）和 OpenAI（Response 协议）
-- **视频生成完全插件化**：本体不内置任何视频上游协议，能力由插件包提供
+- **中 / 英双语国际化**：启动未指定语言时自动检测系统语言（中文环境使用简体中文，其他自动英文），无需进入设置即可在顶部栏/侧栏一键切换；宿主译文独立存于 `frontend/src/locales/`
+- **视频生成完全插件化**：本体不内置任何视频上游协议，能力由插件包提供（插件翻译独立存于各自目录 `locales/<locale>.json`）
 
-> 当前版本：**v3.4.0**
+> 当前版本：**v3.5.0**
 
 ## 📚 文档
 
@@ -119,21 +120,49 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 | 🎬 动图生成 | `GifGenerationWorkspace` | GPT Image 2.6 原生 GIF，或多帧生图 + 网格拼合、浏览器端编码 GIF（`gifenc`） |
 | 🎥 视频工作台 | `PluginWorkbench` | 由**视频插件**提供能力，本体不内置任何上游协议（详见下节） |
 
-### 视频工作台（插件化）
+### 视频工作台与内置供应商（插件化）
 
-视频生成不内置任何具体上游协议——tab、任务队列、历史记录、素材上传、表单渲染由本体提供，
-「向谁发什么请求、怎么轮询、结果在哪、表单长什么样」全部写在插件包里。
+视频生成与内置赞助商接入不把上游协议或供应商列表硬编码在主程序里——tab、任务队列、历史记录、素材上传、模型预设入口与表单渲染由本体提供；支持**仅文本/图像的单文件供应商（只写 `manifest.json`）**、**极简双文件 JS 驱动（`manifest.json` + `index.js`，可选手写 `ui.schema.json`）** 以及 **经典三 JSON 声明式** 三种形态：
 
 - **安装方式**：管理员把插件目录放进 `backend/plugins/`，重启后端（或在设置里点「重新读取」）
-- **插件是纯 JSON**：三个文件（`manifest.json` / `ui.schema.json` / `provider.json`），不含可执行代码
+- **能力隔离**：只声明 `text` / `image` 的插件仅出现在「设置 → 模型配置」的**「内置供应商」**卡片，不在「设置 → 插件」生成多余密钥栏；包含 `video` 的插件（如 `["text", "image", "video"]`）同时支持在模型配置接入对话/出图，并在「设置 → 插件」单独填写视频密钥
 - **出网需申报**：`permissions.hosts` 之外的主机、以及所有内网地址一律被拒绝
-- **凭据属于用户**：apiKey / baseUrl 在「设置 → 插件」里填，存浏览器，不入库
-- **设置页只读**：只展示已装了哪些插件与加载失败的原因，装卸插件需要管理员操作服务器目录
-- **参考实现**：`backend/plugins/ccode-h3/`（MiniMax H3，8 个模型、首尾帧、参考图/视频/音频、超分档位）
+- **凭据与 URL 权限**：API Key 由用户在浏览器本地填写不入库；内置供应商若配置了 `defaultBaseUrl`，默认**禁止修改 Base URL**，除非 `manifest.json` 显式开启；也可通过 `NOVA_LOCK_PROVIDERS=true` 全局锁定只用内置供应商
+- **设置页只读**：只展示已装插件与加载失败原因，装卸插件需要管理员操作服务器目录
+- **内置参考实现**：`backend/plugins/ccode/`（Ccode API 全能力插件：文本/图像预设与自动识别规则、Seedance 2 / Seedance 2.5 / MiniMax H3 共 25 个视频模型，以及完整 [`locales/en.json`](backend/plugins/ccode/locales/en.json)）与 `backend/plugins/orcarouter/`（单文件供应商插件 + [`locales/en.json`](backend/plugins/orcarouter/locales/en.json)）
 - **产物地址原样透传**：不替上游改写域名，视频链接就是上游返回的原生地址
 
+#### 内置供应商与插件定制教程（`manifest.json`）
+
+在 `backend/plugins/<id>/manifest.json` 中，可以精准定制**模型配置页「内置供应商」区域**的两处界面卡片、URL 修改权限及自动拉取模型规则：
+
+1. **「内置供应商」顶部选择卡片（列表区）**：
+   - `name`：卡片左上角供应商名称
+   - `sponsor.badge`：卡片右上角徽章（如 `"Nova自营"`、`"赞助商"`）
+   - `description`：卡片简介（最多展示 2 行）
+   - `capabilities`：左下角能力标签数组（`["text", "image", "video"]`，自动映射为 `文本` / `图片` / `视频`）
+2. **选中后的供应商介绍横幅（编辑器顶部区，由 `manifest.sponsor` 控制）**：
+   - `name` + `sponsor.badge`：横幅左上角标题与徽章（若 `capabilities` 含 `"video"`，会自动附加「视频密钥请在『设置 → 插件』单独填写」提示）
+   - `sponsor.links`：右上角外链列表，格式 `[{ "label": "控制台", "url": "https://..." }]`
+   - `sponsor.summary`：横幅正文介绍段落
+   - `sponsor.highlights`：特性列表（字符串数组）
+   - `sponsor.perks`：底部高亮福利栏，支持纯字符串或 `{ "title", "description", "code", "url" }`（带优惠码胶囊与「打开入口」外链）
+3. **Base URL 修改权限（默认锁定）**：
+   - 只要声明了 `credential.defaultBaseUrl`，`credential.baseUrlEditable` **默认值为 `false`**（前端输入框只读，后端提交视频任务或保存供应商均拒绝篡改 URL）
+   - 仅当需要用户填写反代或备用网关时，显式在 `credential` 中加 `"baseUrlEditable": true`，并在 `permissions.hosts` 中列全允许域名
+   - 若服务端 `.env` 设置 `NOVA_LOCK_PROVIDERS=true`，会强制覆盖为全局锁定（不可改 URL、不可新增外部自定义站）
+4. **预设模型与 `/v1/models` 识别规则（`manifest.provider`）**：
+   - `provider.defaultKind`（`openai-compatible` / `google-gemini` / `anthropic`）与 `provider.listProtocol`（`openai` / `google` / `anthropic`）
+   - `provider.presetModels`：选中内置供应商后自动预填的文本/图像模型与协议配置
+   - `provider.modelRules`：用户点击「获取模型」时按正则 `match` 自动分配 `uses`（`text` / `image` / `video`）、协议、`maxRefImages`、`maxOutputSize` 或 `ignore: true`
+5. **插件独立多语言包（`locales/<locale>.json`）**：
+   - 将翻译放在各自插件目录 `backend/plugins/<id>/locales/<locale>.json`（如 `en.json`、`zh-CN.json`），不侵入宿主翻译字典，格式见 [docs/plugins/manifest.md](docs/plugins/manifest.md#插件多语言localeslocalejson)
+   - 支持翻译 `name`、`description`、`credential.label`、`sponsor`、`provider.presetModels`、`models` 及 `uiSchema`（facet、选项、字段与提示词预设）；缺失键自动回退至 `manifest.json` / `ui.schema.json`
+   - 官方参考包：[`backend/plugins/ccode/locales/en.json`](backend/plugins/ccode/locales/en.json) 与 [`backend/plugins/orcarouter/locales/en.json`](backend/plugins/orcarouter/locales/en.json)
+6. **本地自检**：写完后在 `backend/` 运行 `npm run plugins:verify <id>`（无需真实 API Key 即可验证结构、`locales/*.json` 与 `fixtures/` 契约）
+
 📦 **官方插件合集：[nova-studio-plugins](https://github.com/tianjiangqiji/nova-studio-plugins)**
-——含最小插件模板，可直接 clone 进 `backend/plugins/`：
+——含单文件供应商模板 [`_template-provider/`](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_template-provider) 与视频驱动模板 `_template-video/`，可直接 clone 进 `backend/plugins/`：
 
 ```bash
 cd backend/plugins && git clone https://github.com/tianjiangqiji/nova-studio-plugins.git .
@@ -192,6 +221,7 @@ Nova Studio 采用**用户自定义模型**架构：
 
 ### 体验与工程化
 
+- **中 / 英双语与系统语言自动检测**：未手动设置时启动自动检测浏览器语言（中文环境为 `zh-CN`，其他自动 `en`）；在顶部栏/侧栏直接一键切换中英，无需进设置；全站词条集中存放于 `frontend/src/locales/`
 - PWA（`next-pwa`），可安装到桌面
 - 三端兼容 UI：桌面端、平板端、移动端自适应布局，提供一致的用户体验
 - 暗色 / 亮色主题切换
@@ -222,6 +252,7 @@ nova-image-studio/
 │   │   │   ├── plugin-*.ts   # 插件 schema 求解、任务客户端、历史、上传
 │   │   │   ├── slice-*.ts    # 切图几何/裁剪/矢量化/导出/AI 客户端
 │   │   │   └── web-agent/    # 网页复刻 agent：虚拟文件系统、工具、主循环
+│   │   ├── locales/          # 全站双语翻译包（zh-CN.json / en.json）
 │   │   └── test/             # vitest 配置与用例
 │   ├── public/               # PWA 图标、静态资源
 │   ├── next.config.ts        # 静态导出 + next-pwa 配置
@@ -230,8 +261,9 @@ nova-image-studio/
 ├── backend/
 │   ├── server.js             # Node 服务（HTTP + WS + SQLite + 任务队列）
 │   ├── plugin-runtime/       # 视频插件运行时：注册表、校验、模板、执行、素材、自检 CLI
-│   ├── plugins/              # 已安装的视频插件（管理员放置）
-│   │   └── ccode-h3/         # 参考实现：MiniMax H3
+│   ├── plugins/              # 已安装的供应商与视频插件（管理员放置）
+│   │   ├── ccode/            # 内置全能力插件：Ccode API（含 locales/en.json）
+│   │   └── orcarouter/       # 内置单文件供应商：OrcaRouter（含 locales/en.json）
 │   ├── prompts.json          # 提示词广场内容
 │   ├── blacklist.json        # 敏感词
 │   ├── .env.example
@@ -281,7 +313,7 @@ cp backend/prompts.json prompts.json
 mkdir -p data
 mkdir -p plugins
 # 把内置插件复制到宿主机（挂载会覆盖镜像内插件目录，不复制的话内置插件会消失）
-cp -r backend/plugins/ccode-h3 plugins/
+cp -r backend/plugins/ccode plugins/
 
 # 4. 启动服务
 docker compose up -d
@@ -502,7 +534,8 @@ docker push tianjiangqiji/nova-image-studio:latest
 | `NOVA_RATE_LIMIT_RETRY_AFTER_SECONDS` | 否 | `30` | 队列满/限流时响应头 `Retry-After` 秒数 |
 | `PROMPT_GALLERY_MODE` | 否 | `2` | `1` 常驻 / `2` 私密密码（点七下标题） / `3` 关闭 |
 | `PROMPT_GALLERY_PASSWORD` | 否 | 空 | 提示词广场私密模式密码；为空时私密模式可直接开启 |
-| `NOVA_PLUGINS_DIR` | 否 | `backend/plugins` | 视频插件目录（管理员把插件放这里） |
+| `NOVA_PLUGINS_DIR` | 否 | `backend/plugins` | 插件目录（管理员把内置供应商 / 视频插件放这里） |
+| `NOVA_LOCK_PROVIDERS` | 否 | `false` | 设为 `true` 时锁定仅允许已安装插件声明的供应商与域名（热生效），禁止修改 URL 或新增外部站 |
 | `NOVA_PLUGIN_MEDIA_DIR` | 否 | `backend/data/plugin-media` | 视频参考素材落盘目录 |
 | `NOVA_PLUGIN_MEDIA_TTL_MS` | 否 | `86400000` | 未绑定任务的孤儿素材保留时长（毫秒） |
 | `NOVA_MEDIA_MAX_IMAGE_BYTES` | 否 | `10485760` | 参考图片单文件上限 |
@@ -510,7 +543,7 @@ docker push tianjiangqiji/nova-image-studio:latest
 | `NOVA_MEDIA_MAX_AUDIO_BYTES` | 否 | `15728640` | 参考音频单文件上限 |
 | `NOVA_PUBLIC_BASE_URL` | 视情况 | 按反代头推断 | 本服务的公网地址。上游要匿名拉取参考素材，**内网部署必须显式配置** |
 
-> `.env` 修改后大部分运行时配置**实时生效**（任务并发、限流、队列容量、接单开关、广场模式、素材体积上限），无需重启；`PORT`、`HOSTNAME`、`NODE_ENV`、`NOVA_TASK_DB`、`NOVA_IMAGE_DIR`、`NOVA_PLUGINS_DIR` 这类启动级配置仍需重启。
+> `.env` 修改后大部分运行时配置**实时生效**（任务并发、限流、队列容量、接单开关、广场模式、供应商锁定开关 `NOVA_LOCK_PROVIDERS`、素材体积上限），无需重启；`PORT`、`HOSTNAME`、`NODE_ENV`、`NOVA_TASK_DB`、`NOVA_IMAGE_DIR`、`NOVA_PLUGINS_DIR` 这类启动级配置仍需重启。
 
 ---
 

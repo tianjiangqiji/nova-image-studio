@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { CUSTOM_IMAGE_SIZE_LIMITS, normalizeCustomImageSize } from '@/lib/model-capabilities';
+import { getIntlLocale, useI18n } from '@/lib/i18n';
 
 interface CustomSizeDialogProps {
   open: boolean;
@@ -31,6 +32,8 @@ function parseSize(size?: string): { width: string; height: string } {
 }
 
 export function CustomSizeDialog({ open, value, maxSide, onOpenChange, onApply }: CustomSizeDialogProps) {
+  const { locale, t } = useI18n();
+  const intlLocale = getIntlLocale(locale);
   const parsed = parseSize(value);
   const [width, setWidth] = useState(parsed.width);
   const [height, setHeight] = useState(parsed.height);
@@ -59,17 +62,20 @@ export function CustomSizeDialog({ open, value, maxSide, onOpenChange, onApply }
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>自定义分辨率</DialogTitle>
+          <DialogTitle>{t('customSize.title')}</DialogTitle>
           <DialogDescription>
-            输入像素宽高，系统会自动规整到 16 的倍数。最大边长 {maxSide}px，长短边不超过 3:1，
-            总像素需在 {CUSTOM_IMAGE_SIZE_LIMITS.minPixels.toLocaleString()} 到 {CUSTOM_IMAGE_SIZE_LIMITS.maxPixels.toLocaleString()} 之间。
+            {t('customSize.description', {
+              maxSide,
+              minPixels: CUSTOM_IMAGE_SIZE_LIMITS.minPixels.toLocaleString(intlLocale),
+              maxPixels: CUSTOM_IMAGE_SIZE_LIMITS.maxPixels.toLocaleString(intlLocale),
+            })}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
           <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3">
             <label className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">宽度</span>
+              <span className="text-xs text-muted-foreground">{t('customSize.width')}</span>
               <Input
                 type="number"
                 min={16}
@@ -81,7 +87,7 @@ export function CustomSizeDialog({ open, value, maxSide, onOpenChange, onApply }
             </label>
             <span className="pb-2 text-sm text-muted-foreground">×</span>
             <label className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">高度</span>
+              <span className="text-xs text-muted-foreground">{t('customSize.height')}</span>
               <Input
                 type="number"
                 min={16}
@@ -96,9 +102,9 @@ export function CustomSizeDialog({ open, value, maxSide, onOpenChange, onApply }
           <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2">
             <Maximize className="h-4 w-4 text-muted-foreground" />
             <div className="min-w-0">
-              <div className="text-xs text-muted-foreground">将使用</div>
+              <div className="text-xs text-muted-foreground">{t('customSize.willUse')}</div>
               <div className="font-mono text-sm font-medium">
-                {normalizedSize || '尺寸无效'}
+                {normalizedSize || t('customSize.invalid')}
               </div>
             </div>
           </div>
@@ -106,10 +112,10 @@ export function CustomSizeDialog({ open, value, maxSide, onOpenChange, onApply }
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button onClick={handleApply} disabled={!normalizedSize}>
-            确定
+            {t('common.confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>

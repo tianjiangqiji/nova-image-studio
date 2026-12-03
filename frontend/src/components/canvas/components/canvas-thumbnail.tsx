@@ -3,18 +3,20 @@
 import { cn } from "@/lib/utils";
 import { computeMinimapLayout, nodeMinimapColor } from "../utils/canvas-minimap-layout";
 import { type CanvasNodeData } from "../types";
+import { useI18n } from "@/lib/i18n";
 
 const THUMB_W = 300;
 const THUMB_H = 200;
 
 /** 列表卡片用的静态缩略图：复用小地图的极简彩色矩形渲染；空画布占位但尺寸不变。 */
 export function CanvasThumbnail({ nodes, className }: { nodes: CanvasNodeData[]; className?: string }) {
+  const { t } = useI18n();
   const boxClass = cn("relative aspect-[3/2] w-full overflow-hidden rounded-xl border border-border bg-muted/40", className);
 
   if (!nodes.length) {
     return (
       <div className={boxClass}>
-        <div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">画布为空</div>
+        <div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">{t("canvas.emptyCanvasThumb")}</div>
       </div>
     );
   }

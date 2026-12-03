@@ -6,12 +6,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/utils';
 import {
   DEFAULT_GPT_IMAGE_ADVANCED_PARAMS,
-  GPT_IMAGE_BACKGROUND_OPTIONS,
+  getGptImageBackgroundOptions,
   getGptImageQualityOptions,
   type GptImageAdvancedParams,
   type GptImageBackground,
   type GptImageQuality,
 } from '@/lib/model-capabilities';
+import { t as translate, useI18n } from '@/lib/i18n';
 
 interface GptImageAdvancedParamsControlProps {
   value: GptImageAdvancedParams;
@@ -30,9 +31,9 @@ function isDefaultValue(value: GptImageAdvancedParams): boolean {
 }
 
 function formatLabel(value: GptImageAdvancedParams, model?: string): string {
-  if (isDefaultValue(value)) return '图像参数';
+  if (isDefaultValue(value)) return translate('params.advancedParams');
   const quality = getGptImageQualityOptions(model).find(option => option.value === value.quality)?.label || value.quality;
-  const background = GPT_IMAGE_BACKGROUND_OPTIONS.find(option => option.value === value.background)?.label || value.background;
+  const background = getGptImageBackgroundOptions().find(option => option.value === value.background)?.label || value.background;
   return `${quality}/${background}`;
 }
 
@@ -44,6 +45,7 @@ export function GptImageAdvancedParamsControl({
   size = 'xs',
   model,
 }: GptImageAdvancedParamsControlProps) {
+  const { t } = useI18n();
   const triggerClass = cn(
     buttonVariants({ variant, size }),
     'gap-1',
@@ -51,24 +53,25 @@ export function GptImageAdvancedParamsControl({
 
   const updateQuality = (quality: GptImageQuality) => onChange({ ...value, quality });
   const updateBackground = (background: GptImageBackground) => onChange({ ...value, background });
+  const backgroundOptions = getGptImageBackgroundOptions();
 
   return (
     <Popover>
-      <PopoverTrigger className={triggerClass} disabled={disabled} title="图像参数">
+      <PopoverTrigger className={triggerClass} disabled={disabled} title={t('params.advancedParams')}>
         <SlidersHorizontal className="h-3 w-3" />
         <span className="shrink-0 truncate text-[11px]">{formatLabel(value, model)}</span>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-2" align="start">
         <div className="space-y-3">
           <ParamGroup
-            label="质量"
+            label={t('params.quality')}
             options={getGptImageQualityOptions(model)}
             value={value.quality}
             onSelect={updateQuality}
           />
           <ParamGroup
-            label="背景"
-            options={GPT_IMAGE_BACKGROUND_OPTIONS}
+            label={t('params.background')}
+            options={backgroundOptions}
             value={value.background}
             onSelect={updateBackground}
           />
@@ -79,7 +82,7 @@ export function GptImageAdvancedParamsControl({
             className="w-full"
             onClick={() => onChange(DEFAULT_GPT_IMAGE_ADVANCED_PARAMS)}
           >
-            重置为自动
+            {t('params.resetToAuto')}
           </Button>
         </div>
       </PopoverContent>

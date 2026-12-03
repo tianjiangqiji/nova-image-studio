@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { cn } from '@/lib/utils';
+import { t, useI18n } from '@/lib/i18n';
 import type { GridCell } from '@/lib/gif-encoder';
 
 interface FrameTransform {
@@ -54,12 +55,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('帧图加载失败'));
+    img.onerror = () => reject(new Error(t('gif.errors.frameLoadFailed')));
     img.src = src;
   });
 }
 
 export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClose }: GifFrameTunerProps) {
+  const { t: tr } = useI18n();
   const [images, setImages] = useState<HTMLImageElement[]>([]);
   const [transforms, setTransforms] = useState<FrameTransform[]>(() => cells.map(() => ({ ...IDENTITY })));
   const [activeIndex, setActiveIndex] = useState(0);
@@ -342,7 +344,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
     canvas.width = cellWidth;
     canvas.height = cellHeight;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('当前浏览器不支持 Canvas 2D');
+    if (!ctx) throw new Error(t('gif.errors.canvas2dUnsupported'));
     return images.map((img, i) => {
       const t = transforms[i] || IDENTITY;
       ctx.clearRect(0, 0, cellWidth, cellHeight);
@@ -424,9 +426,9 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
       <div className="scrollbar-hide flex h-12 shrink-0 touch-pan-x select-none items-center gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border bg-background/95 px-3 sm:px-4">
         <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
           <Layers className="h-4 w-4 text-primary" />
-          <span>逐帧微调</span>
+          <span>{tr('gif.tunerTitle')}</span>
           <span className="text-xs font-normal text-muted-foreground">
-            第 {activeIndex + 1} / {cells.length} 帧
+            {tr('gif.tunerFrameCounter', { current: activeIndex + 1, total: cells.length })}
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -442,7 +444,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
                   bgColor.toLowerCase() === c ? 'ring-2 ring-primary ring-offset-1 ring-offset-background' : 'border-border',
                 )}
                 style={{ background: c }}
-                title={c === '#000000' ? '黑色背景' : '白色背景'}
+                title={c === '#000000' ? tr('gif.tunerBlackBg') : tr('gif.tunerWhiteBg')}
               />
             ))}
             <div className="mx-0.5 h-4 w-px bg-border" />
@@ -459,30 +461,30 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
             size="sm"
             onClick={() => setShowGrid(v => !v)}
             className={cn('gap-1', showGrid ? 'text-primary' : 'text-muted-foreground')}
-            title="显示/隐藏对齐网格"
+            title={tr('gif.tunerGridTitle')}
           >
             <Grid3x3 className="h-4 w-4" />
-            <span className="hidden sm:inline">网格</span>
+            <span className="hidden sm:inline">{tr('gif.tunerGridBtn')}</span>
           </Button>
           <Button
             variant="ghost"
             size="sm"
             onClick={() => setShowOnion(v => !v)}
             className={cn('gap-1', showOnion ? 'text-primary' : 'text-muted-foreground')}
-            title="叠加显示上一帧（半透明）以便对齐"
+            title={tr('gif.tunerOnionTitle')}
           >
             {showOnion ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-            <span className="hidden sm:inline">辅助对齐</span>
+            <span className="hidden sm:inline">{tr('gif.tunerOnionBtn')}</span>
           </Button>
-          <Button variant="ghost" size="sm" onClick={resetAll} className="gap-1" title="重置所有帧">
+          <Button variant="ghost" size="sm" onClick={resetAll} className="gap-1" title={tr('gif.tunerResetAllTitle')}>
             <RotateCcw className="h-4 w-4" />
-            <span className="hidden sm:inline">全部重置</span>
+            <span className="hidden sm:inline">{tr('gif.tunerResetAllBtn')}</span>
           </Button>
           <Button onClick={handleGenerate} disabled={loading} className="gap-1">
             <Film className="h-4 w-4" />
-            生成
+            {tr('gif.tunerGenerateBtn')}
           </Button>
-          <Button variant="ghost" size="icon" onClick={requestClose} title="关闭">
+          <Button variant="ghost" size="icon" onClick={requestClose} title={tr('common.close')}>
             <X className="h-5 w-5" />
           </Button>
         </div>
@@ -504,7 +506,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
           >
             {samplingColor && (
               <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-md border border-primary/30 bg-background/90 px-3 py-1.5 text-xs text-foreground shadow-sm">
-                点击当前帧取背景色
+                {tr('gif.tunerSamplingHint')}
               </div>
             )}
 
@@ -530,7 +532,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
             {images[activeIndex] && (
               <img
                 src={images[activeIndex].src}
-                alt={`帧 ${activeIndex + 1}`}
+                alt={tr('gif.tunerFrameAlt', { index: activeIndex + 1 })}
                 draggable={false}
                 className="pointer-events-none absolute left-1/2 top-1/2 object-cover"
                 style={layerStyle(activeTransform)}
@@ -554,7 +556,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
               style={{ width: viewSize, height: viewSize }}
             >
               <span className="absolute -top-6 left-0 rounded bg-primary/80 px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
-                导出范围
+                {tr('gif.tunerExportArea')}
               </span>
             </div>
 
@@ -572,7 +574,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
                   rotatingHandle ? 'scale-110 border-primary bg-primary/10' : 'hover:border-primary hover:bg-primary/5 active:scale-105',
                 )}
                 style={{ cursor: rotatingHandle ? 'grabbing' : 'grab', touchAction: 'none' }}
-                title="按住拖动旋转（Alt+←/→ 微调1°）"
+                title={tr('gif.tunerRotateTitle')}
               >
                 <RotateCw className={cn('h-5 w-5 text-primary', rotatingHandle && 'animate-pulse')} />
               </button>
@@ -584,7 +586,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
           {/* 主帧控制条 */}
           <div className="scrollbar-hide absolute inset-x-0 bottom-0 flex touch-pan-x items-center gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain border-t border-border bg-background/95 px-2 py-2 whitespace-nowrap [&>*]:shrink-0">
             {/* 缩放 */}
-            <span className="text-xs text-muted-foreground">缩放</span>
+            <span className="text-xs text-muted-foreground">{tr('gif.tunerScaleLabel')}</span>
             <input
               type="range"
               min={0.5}
@@ -600,29 +602,29 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
             <div className="h-4 w-px bg-border" />
 
             {/* 水平微调：4按钮（粗调+精调） */}
-            <span className="text-xs text-muted-foreground">水平</span>
+            <span className="text-xs text-muted-foreground">{tr('gif.tunerHLabel')}</span>
             <div className="flex items-center gap-0.5">
-              <NudgeButton onClick={() => nudge(-coarseStep(cellWidth), 0)} title="粗调左移（←）"><ChevronsLeft className="h-3.5 w-3.5" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(-fineStep(), 0)} title="精调左移1px"><ArrowLeft className="h-3 w-3" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(fineStep(), 0)} title="精调右移1px"><ArrowRight className="h-3 w-3" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(coarseStep(cellWidth), 0)} title="粗调右移（→）"><ChevronsRight className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(-coarseStep(cellWidth), 0)} title={tr('gif.tunerNudgeLeftCoarse')}><ChevronsLeft className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(-fineStep(), 0)} title={tr('gif.tunerNudgeLeftFine')}><ArrowLeft className="h-3 w-3" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(fineStep(), 0)} title={tr('gif.tunerNudgeRightFine')}><ArrowRight className="h-3 w-3" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(coarseStep(cellWidth), 0)} title={tr('gif.tunerNudgeRightCoarse')}><ChevronsRight className="h-3.5 w-3.5" /></NudgeButton>
             </div>
             <div className="h-4 w-px bg-border" />
 
             {/* 垂直微调：4按钮（粗调+精调） */}
-            <span className="text-xs text-muted-foreground">垂直</span>
+            <span className="text-xs text-muted-foreground">{tr('gif.tunerVLabel')}</span>
             <div className="flex items-center gap-0.5">
-              <NudgeButton onClick={() => nudge(0, -coarseStep(cellWidth))} title="粗调上移（↑）"><ChevronsUp className="h-3.5 w-3.5" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(0, -fineStep())} title="精调上移1px"><ArrowUp className="h-3 w-3" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(0, fineStep())} title="精调下移1px"><ArrowDown className="h-3 w-3" /></NudgeButton>
-              <NudgeButton onClick={() => nudge(0, coarseStep(cellWidth))} title="粗调下移（↓）"><ChevronsDown className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(0, -coarseStep(cellWidth))} title={tr('gif.tunerNudgeUpCoarse')}><ChevronsUp className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(0, -fineStep())} title={tr('gif.tunerNudgeUpFine')}><ArrowUp className="h-3 w-3" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(0, fineStep())} title={tr('gif.tunerNudgeDownFine')}><ArrowDown className="h-3 w-3" /></NudgeButton>
+              <NudgeButton onClick={() => nudge(0, coarseStep(cellWidth))} title={tr('gif.tunerNudgeDownCoarse')}><ChevronsDown className="h-3.5 w-3.5" /></NudgeButton>
             </div>
             <div className="h-4 w-px bg-border" />
 
             {/* 旋转角度显示与输入 */}
-            <span className="text-xs text-muted-foreground">旋转</span>
+            <span className="text-xs text-muted-foreground">{tr('gif.tunerRotateLabel')}</span>
             <div className="flex items-center gap-1">
-              <NudgeButton onClick={() => updateActive({ rotation: clampRotation(activeTransform.rotation - 1) })} title="逆时针旋转1°（Alt+←）"><RotateCcw className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => updateActive({ rotation: clampRotation(activeTransform.rotation - 1) })} title={tr('gif.tunerRotateCCW')}><RotateCcw className="h-3.5 w-3.5" /></NudgeButton>
               <input
                 type="text"
                 inputMode="decimal"
@@ -638,20 +640,20 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
                 }}
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
                 className="h-6 w-14 rounded-md border border-border bg-background px-1.5 text-center text-xs tabular-nums text-foreground outline-none focus-visible:ring-1 focus-visible:ring-primary"
-                title="旋转角度（精确到0.01°，可手动输入）"
+                title={tr('gif.tunerRotateInputTitle')}
               />
               <span className="text-[10px] text-muted-foreground">°</span>
-              <NudgeButton onClick={() => updateActive({ rotation: clampRotation(activeTransform.rotation + 1) })} title="顺时针旋转1°（Alt+→）"><RotateCw className="h-3.5 w-3.5" /></NudgeButton>
+              <NudgeButton onClick={() => updateActive({ rotation: clampRotation(activeTransform.rotation + 1) })} title={tr('gif.tunerRotateCW')}><RotateCw className="h-3.5 w-3.5" /></NudgeButton>
             </div>
             <div className="h-4 w-px bg-border" />
 
             <button
               onClick={resetActive}
               className="flex h-7 items-center gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              title="重置当前帧"
+              title={tr('gif.tunerResetFrameTitle')}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              重置
+              {tr('common.reset')}
             </button>
           </div>
         </div>
@@ -668,9 +670,9 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
                   'relative aspect-square w-16 shrink-0 overflow-hidden rounded-md ring-2 transition-all lg:w-full',
                   i === activeIndex ? 'ring-primary' : 'ring-transparent hover:ring-border',
                 )}
-                title={`第 ${i + 1} 帧`}
+                title={tr('gif.tunerFrameTitle', { index: i + 1 })}
               >
-                <img src={cell.dataUrl} alt={`帧 ${i + 1}`} className="h-full w-full object-cover" draggable={false} />
+                <img src={cell.dataUrl} alt={tr('gif.tunerFrameAlt', { index: i + 1 })} className="h-full w-full object-cover" draggable={false} />
                 <span className="absolute left-0.5 top-0.5 rounded bg-black/60 px-1 text-[10px] leading-tight text-white">
                   {i + 1}
                 </span>
@@ -686,10 +688,10 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
       {mobileHintOpen && (
         <div className="fixed inset-0 z-[10001] flex items-center justify-center bg-black/45 p-4">
           <div className="w-full max-w-sm rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xl">
-            <h3 className="text-base font-semibold text-foreground">手机端操作提示</h3>
+            <h3 className="text-base font-semibold text-foreground">{tr('gif.tunerMobileHintTitle')}</h3>
             <div className="mt-2 space-y-1.5 text-sm text-muted-foreground">
-              <p>顶部栏和底部工具栏都可以左右拖动，隐藏的按钮会在横向滑动后显示。</p>
-              <p>画面中可单指拖动位置，双指缩放；需要背景色时，可在颜色面板里从当前帧取色。</p>
+              <p>{tr('gif.tunerMobileHint1')}</p>
+              <p>{tr('gif.tunerMobileHint2')}</p>
             </div>
             <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
               <input
@@ -698,11 +700,11 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
                 onChange={event => setHideMobileHintNextTime(event.target.checked)}
                 className="h-4 w-4 accent-primary"
               />
-              不再显示
+              {tr('gif.tunerDontShowAgain')}
             </label>
             <div className="mt-4 flex justify-end">
               <Button size="sm" onClick={dismissMobileHint}>
-                知道了
+                {tr('gif.tunerGotIt')}
               </Button>
             </div>
           </div>
@@ -711,10 +713,10 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
 
       {closeConfirmOpen && (
         <ConfirmDialog
-          title="放弃已编辑的帧？"
-          message="直接关闭将不会保存已编辑的帧位置。确定要关闭吗？"
-          confirmText="放弃并关闭"
-          cancelText="继续编辑"
+          title={tr('gif.tunerDiscardTitle')}
+          message={tr('gif.tunerDiscardMsg')}
+          confirmText={tr('gif.tunerDiscardConfirm')}
+          cancelText={tr('gif.tunerDiscardCancel')}
           onConfirm={() => { setCloseConfirmOpen(false); onClose(); }}
           onCancel={() => setCloseConfirmOpen(false)}
         />
@@ -749,6 +751,7 @@ function ColorPicker({
   onPickFromImage: () => void;
   pickingFromImage: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const svRef = useRef<HTMLDivElement>(null);
   const svDragRef = useRef(false);
@@ -792,7 +795,7 @@ function ColorPicker({
       <PopoverTrigger
         className="h-6 w-6 shrink-0 rounded-full border border-border shadow-sm outline-none ring-offset-background transition-all focus-visible:ring-2 focus-visible:ring-primary"
         style={{ background: value }}
-        title="自定义背景色"
+        title={t('gif.tunerCustomBgTitle')}
       />
       <PopoverContent align="end" className="z-[10000] w-56 space-y-3">
         <button
@@ -807,7 +810,7 @@ function ColorPicker({
           )}
         >
           <Pipette className="h-3.5 w-3.5" />
-          {pickingFromImage ? '取消从当前帧取色' : '从当前帧取色'}
+          {pickingFromImage ? t('gif.tunerCancelPickBg') : t('gif.tunerPickBg')}
         </button>
 
         {/* 饱和度 / 明度选择面板 */}

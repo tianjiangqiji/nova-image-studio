@@ -5,7 +5,9 @@ import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, use
 import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { LanguageToggle } from '@/components/LanguageToggle';
 import { WideModeToggle } from '@/components/WideModeToggle';
+import { useI18n } from '@/lib/i18n';
 import type { NovaQueueStatus } from '@/lib/ccode-task-client';
 import {
   DropdownMenu,
@@ -39,6 +41,7 @@ export const WorkspaceHeader = forwardRef<WorkspaceHeaderRef, WorkspaceHeaderPro
   { queueStatus, wideMode, onToggleWideMode, onOpenSettings, onLogoClick, sidebarMode = false },
   ref,
 ) {
+  const { t } = useI18n();
   const [viewerOpen, setViewerOpen] = useState(false);
   const [imageSrc, setImageSrc] = useState('');
   const [imageTitle, setImageTitle] = useState('');
@@ -125,8 +128,8 @@ export const WorkspaceHeader = forwardRef<WorkspaceHeaderRef, WorkspaceHeaderPro
             />
           </button>
           <div className="hidden min-w-0 space-y-1 sm:block">
-            <h1 className="truncate text-2xl font-semibold tracking-tight">Nova Studio</h1>
-            <p className="text-sm text-muted-foreground">批量 API 图像生成器</p>
+            <h1 className="truncate text-2xl font-semibold tracking-tight">{t('common.appName')}</h1>
+            <p className="text-sm text-muted-foreground">{t('common.appSubtitle')}</p>
           </div>
         </div>
 
@@ -136,7 +139,7 @@ export const WorkspaceHeader = forwardRef<WorkspaceHeaderRef, WorkspaceHeaderPro
             {queueStatus ? (
               <>
                 <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-5 text-muted-foreground sm:px-3 sm:py-1 sm:text-xs sm:leading-normal">
-                  并发 {queueStatus.processingCount}
+                  {t('header.concurrency', { count: queueStatus.processingCount })}
                 </span>
                 {typeof queueStatus.queuedCount === 'number' && typeof queueStatus.maxQueueSize === 'number' && (
                   <span className={cn(
@@ -145,16 +148,16 @@ export const WorkspaceHeader = forwardRef<WorkspaceHeaderRef, WorkspaceHeaderPro
                       ? 'bg-destructive/10 text-destructive'
                       : 'bg-muted text-muted-foreground'
                   )}>
-                    排队 {queueStatus.queuedCount}<span className="hidden sm:inline"> (最大{queueStatus.maxQueueSize})</span>
+                    {t('header.queued', { count: queueStatus.queuedCount })}<span className="hidden sm:inline">{t('header.queuedMax', { max: queueStatus.maxQueueSize })}</span>
                   </span>
                 )}
                 {typeof queueStatus.queuedCount === 'number' && typeof queueStatus.maxQueueSize !== 'number' && (
                   <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-5 text-muted-foreground sm:px-3 sm:py-1 sm:text-xs sm:leading-normal">
-                    排队 {queueStatus.queuedCount}
+                    {t('header.queued', { count: queueStatus.queuedCount })}
                   </span>
                 )}
                 <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] leading-5 text-muted-foreground sm:px-3 sm:py-1 sm:text-xs sm:leading-normal">
-                  状态 {queueStatus.acceptingNewTasks ? '开启' : '关闭'}
+                  {t('header.queueStatus', { status: queueStatus.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}
                 </span>
                 {queueStatus.serverMessage && (
                   <span className="max-w-24 shrink-0 truncate rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] leading-5 text-destructive sm:max-w-none sm:px-3 sm:py-1 sm:text-xs sm:leading-normal">
@@ -163,35 +166,36 @@ export const WorkspaceHeader = forwardRef<WorkspaceHeaderRef, WorkspaceHeaderPro
                 )}
               </>
             ) : (
-              <span className="shrink-0 text-[10px] text-muted-foreground sm:text-xs">排队状态未知</span>
+              <span className="shrink-0 text-[10px] text-muted-foreground sm:text-xs">{t('header.queueUnknown')}</span>
             )}
           </div>
           <div className="order-2 flex shrink-0 items-center justify-end gap-1.5 sm:order-1 sm:max-w-full sm:flex-wrap sm:gap-2">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger
                 className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-0 px-2 sm:gap-2 sm:px-2.5")}
-                title="随机图片"
-                aria-label="随机图片"
+                title={t('header.randomImage')}
+                aria-label={t('header.randomImage')}
               >
                 <Shuffle className="w-4 h-4" />
-                <span className="hidden sm:inline">随机图片</span>
+                <span className="hidden sm:inline">{t('header.randomImage')}</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" sideOffset={4}>
-                <DropdownMenuItem onClick={() => openRandomImage(BA_RANDOM_URL, 'BA人物')}>
+                <DropdownMenuItem onClick={() => openRandomImage(BA_RANDOM_URL, t('header.baCharacter'))}>
                   <User className="w-4 h-4" />
-                  BA人物
+                  {t('header.baCharacter')}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => openRandomImage(BING_WALLPAPER_URL, 'Bing壁纸')}>
+                <DropdownMenuItem onClick={() => openRandomImage(BING_WALLPAPER_URL, t('header.bingWallpaper'))}>
                   <Wallpaper className="w-4 h-4" />
-                  Bing壁纸
+                  {t('header.bingWallpaper')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <LanguageToggle />
             <ThemeToggle />
             <WideModeToggle enabled={wideMode} onToggle={onToggleWideMode} />
-            <Button variant="outline" size="sm" onClick={onOpenSettings} className="gap-0 px-2 sm:gap-2 sm:px-2.5" title="设置" aria-label="设置">
+            <Button variant="outline" size="sm" onClick={onOpenSettings} className="gap-0 px-2 sm:gap-2 sm:px-2.5" title={t('header.settings')} aria-label={t('header.settings')}>
               <Settings className="w-4 h-4" />
-              <span className="hidden sm:inline">设置</span>
+              <span className="hidden sm:inline">{t('header.settings')}</span>
             </Button>
           </div>
         </div>
@@ -230,6 +234,7 @@ interface ViewerProps {
 }
 
 function RandomImageViewer({ src, title, loading, onRefresh, onImageLoaded, onImageError, onClose, actionPayload, canRefresh = true }: ViewerProps) {
+  const { t } = useI18n();
   const instanceId = useId();
   const imageRef = useRef<HTMLImageElement>(null);
   const frameRef = useRef<number | null>(null);
@@ -282,12 +287,12 @@ function RandomImageViewer({ src, title, loading, onRefresh, onImageLoaded, onIm
   const zoomOut = useCallback(() => setScale(p => { const n = p - 0.5; return n <= 1 ? 1 : n; }), [setScale]);
   const defaultActionPayload = useMemo<ImageActionPayload>(() => ({
     id: `random-${title || 'image'}-${instanceId}`,
-    name: `${title || '随机图片'}-${instanceId}`,
+    name: `${title || t('header.randomImage')}-${instanceId}`,
     src,
     sourceKind: 'random',
-    sourceLabel: title ? `随机图片：${title}` : '随机图片',
+    sourceLabel: title ? t('header.randomImageLabel', { title }) : t('header.randomImage'),
     sourceRef: src,
-  }), [instanceId, src, title]);
+  }), [instanceId, src, t, title]);
   const resolvedActionPayload = actionPayload || defaultActionPayload;
 
   // Reset view when src changes (new image loaded)
@@ -372,11 +377,11 @@ function RandomImageViewer({ src, title, loading, onRefresh, onImageLoaded, onIm
         <span className="text-sm font-medium text-foreground">{title}</span>
         <div className="flex items-center gap-1">
           {canRefresh && (
-            <Button variant="ghost" size="icon" onClick={onRefresh} title="换一张" disabled={loading}>
+            <Button variant="ghost" size="icon" onClick={onRefresh} title={t('header.changeImage')} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </Button>
           )}
-          <Button variant="ghost" size="icon" onClick={onClose} title="关闭">
+          <Button variant="ghost" size="icon" onClick={onClose} title={t('common.close')}>
             <X className="h-5 w-5" />
           </Button>
         </div>
@@ -384,28 +389,28 @@ function RandomImageViewer({ src, title, loading, onRefresh, onImageLoaded, onIm
 
       {/* Zoom controls at bottom */}
       <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-background/90 px-2 py-1.5 backdrop-blur-sm shadow-lg ring-1 ring-border">
-        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="缩小">
+        <button onClick={zoomOut} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.zoomOut')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M8 11h6" /></svg>
         </button>
         <span className="min-w-[44px] text-center text-xs tabular-nums text-muted-foreground">{Math.round(scaleState * 100)}%</span>
-        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="放大">
+        <button onClick={zoomIn} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.zoomIn')}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" /></svg>
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="重置视图">
+        <button onClick={resetView} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.resetView')}>
           <Maximize2 className="w-4 h-4" />
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
-        <button onClick={() => void runImageAction('download', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="下载">
+        <button onClick={() => void runImageAction('download', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('common.download')}>
           <Download className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('copy', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="复制图片">
+        <button onClick={() => void runImageAction('copy', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.copyImage')}>
           <Copy className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('add-to-assets', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="添加到素材库">
+        <button onClick={() => void runImageAction('add-to-assets', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.addToAssets')}>
           <ImagePlus className="w-4 h-4" />
         </button>
-        <button onClick={() => void runImageAction('use-as-reference', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="作为图生图参考">
+        <button onClick={() => void runImageAction('use-as-reference', resolvedActionPayload)} className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title={t('header.useAsReference')}>
           <Wand2 className="w-4 h-4" />
         </button>
       </div>
@@ -426,7 +431,7 @@ function RandomImageViewer({ src, title, loading, onRefresh, onImageLoaded, onIm
           <div className="absolute inset-0 z-10 flex items-center justify-center">
             <div className="flex flex-col items-center gap-3 text-muted-foreground">
               <div className="h-8 w-8 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-              <span className="text-sm">加载中...</span>
+              <span className="text-sm">{t('common.loading')}</span>
             </div>
           </div>
         )}

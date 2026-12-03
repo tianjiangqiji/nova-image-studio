@@ -8,6 +8,7 @@
 // 注意这只是"看起来合理"的近似，不是真正的图像修补 —— 真修补走 AI 补齐（P3）。
 
 import { canvasToBlob } from './slice-crop';
+import { t } from './i18n';
 import { clampNumber } from './slice-geometry';
 import type { SlicePlacement } from './slice-types';
 
@@ -233,7 +234,7 @@ export async function createSliceRepairPatch(
   sampleCanvas.width = naturalWidth;
   sampleCanvas.height = naturalHeight;
   const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-  if (!sampleCtx) throw new Error('Canvas 2D 上下文不可用');
+  if (!sampleCtx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   sampleCtx.drawImage(source, 0, 0, naturalWidth, naturalHeight);
   const full = sampleCtx.getImageData(0, 0, naturalWidth, naturalHeight);
   const stats = samplePlacementEdgeStats(full.data, naturalWidth, naturalHeight, placement);
@@ -244,7 +245,7 @@ export async function createSliceRepairPatch(
   canvas.width = patchWidth;
   canvas.height = patchHeight;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   paintEdgeBlendPatch(ctx, patchWidth, patchHeight, stats);
 
   return canvasToBlob(canvas, 'image/png');
@@ -267,7 +268,7 @@ export async function createRepairedPreviewBlob(
   canvas.width = naturalWidth;
   canvas.height = naturalHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('Canvas 2D 上下文不可用');
+  if (!ctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
   ctx.drawImage(source, 0, 0, naturalWidth, naturalHeight);
 
   // 采样必须基于**原始**像素：若边画边采，后画的补丁会把先画的补丁当成"背景"，误差逐块累积

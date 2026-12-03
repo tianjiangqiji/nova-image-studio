@@ -24,33 +24,27 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { getSliceRadii } from '@/lib/slice-geometry';
-import { isProcessOpActive, PROCESS_OP_LABELS } from '@/lib/slice-process-state';
+import { isProcessOpActive } from '@/lib/slice-process-state';
 import type { SliceAsset, SliceProcessOp, SliceScreen, SliceWorkspaceDraft } from '@/lib/slice-types';
 
 import { useBlobUrl } from './use-blob-url';
 
-/** 切片类型 → 中文标签 */
-const TYPE_LABELS: Record<string, string> = {
-  manual_slice: '手动切图',
-  illustration: '插画',
-  icon: '图标',
-  'complex-decoration': '复杂装饰',
-  product: '产品图',
-  background: '背景',
-  text: '文本',
-  button: '按钮',
-  card: '卡片',
-  navigation: '导航',
-  other: '其他',
-};
-
-/** AI 补齐双结果的角色 → 中文标签。列表里必须能区分，否则两条同名资产无从选择。 */
-const VARIANT_ROLE_LABELS: Record<string, string> = {
-  composite: '局部合成',
-  raw: 'AI 原图',
-};
+const KNOWN_SLICE_KINDS = new Set([
+  'manual_slice',
+  'illustration',
+  'icon',
+  'complex-decoration',
+  'product',
+  'background',
+  'text',
+  'button',
+  'card',
+  'navigation',
+  'other',
+]);
 
 /**
  * 圆角摘要：四角相同显示 R8，不同显示 R8/8/0/0，全 0 不显示。
@@ -108,6 +102,7 @@ export function SliceAssetPanel({
   aiOp,
   onCancelAiOp,
 }: SliceAssetPanelProps) {
+  const { t: tr } = useI18n();
   const assets = workspace.assets;
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -121,16 +116,16 @@ export function SliceAssetPanel({
   return (
     <aside className="flex h-full min-h-0 w-72 shrink-0 flex-col border-l border-border bg-card">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <h3 className="text-sm font-semibold">切图资产</h3>
-        <span className="text-xs text-muted-foreground">{assets.length} 个</span>
+        <h3 className="text-sm font-semibold">{tr('slice.assetPanelTitle')}</h3>
+        <span className="text-xs text-muted-foreground">{tr('slice.countBadge', { count: assets.length })}</span>
       </div>
 
       <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         {assets.length === 0 ? (
           <div className="grid place-items-center px-4 py-12 text-center text-xs text-muted-foreground">
-            暂无切图
+            {tr('slice.emptyAssets')}
             <br />
-            点击「AI 拆图」或在画布上框选生成切图
+            {tr('slice.emptyAssetsHint')}
           </div>
         ) : (
           <ul className="space-y-0.5 p-1.5">
@@ -169,21 +164,21 @@ export function SliceAssetPanel({
 
       {selectedIds.size > 0 && (
         <div className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-          已选中 {selectedIds.size} 个
+          {tr('slice.selectedCount', { count: selectedIds.size })}
         </div>
       )}
 
       <Dialog open={confirmDeleteIds !== null} onOpenChange={(open) => !open && setConfirmDeleteIds(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>删除切图</DialogTitle>
+            <DialogTitle>{tr('slice.deleteSliceTitle')}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            确定删除选中的 {confirmDeleteIds?.length ?? 0} 个切图吗？此操作无法撤销。
+            {tr('slice.deleteSliceMessage', { count: confirmDeleteIds?.length ?? 0 })}
           </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmDeleteIds(null)}>
-              取消
+              {tr('common.cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -192,7 +187,7 @@ export function SliceAssetPanel({
                 setConfirmDeleteIds(null);
               }}
             >
-              删除
+              {tr('common.delete')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -242,9 +237,12 @@ function AssetRow({
   onDragEnter,
   onDragEnd,
 }: AssetRowProps) {
+  const { t: tr } = useI18n();
   const thumbUrl = useBlobUrl(asset.currentBlobKey);
   const radiiLabel = formatRadiiLabel(asset, screen);
-  const variantLabel = asset.aiVariantRole ? VARIANT_ROLE_LABELS[asset.aiVariantRole] : '';
+  const variantLabel = asset.aiVariantRole === 'composite' || asset.aiVariantRole === 'raw'
+    ? tr(`slice.variants.${asset.aiVariantRole}`)
+    : '';
   // AI 处理进行中：锁住这一行，避免拖拽 / 删除 / 再次触发把进行中的请求搞乱
   const aiBusy = aiOp !== null && aiOp !== undefined;
 
@@ -287,7 +285,7 @@ function AssetRow({
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="line-clamp-1 text-xs font-medium">{asset.name || '未命名'}</div>
+        <div className="line-clamp-1 text-xs font-medium">{asset.name || tr('slice.unnamed')}</div>
         {/* 尺寸与圆角：判断框选是否准确时最先要看的两个数 */}
         <div className="mt-0.5 line-clamp-1 text-[10px] tabular-nums text-muted-foreground">
           {Math.round(asset.placement.width)}×{Math.round(asset.placement.height)}
@@ -296,7 +294,7 @@ function AssetRow({
         {aiBusy ? (
           <div className="mt-0.5 flex items-center gap-1 text-[10px] text-primary">
             <Loader2 className="size-3 animate-spin" />
-            {PROCESS_OP_LABELS[aiOp.op]} · {aiOp.elapsed}s
+            {tr(`slice.processOps.${aiOp.op}`)} · {aiOp.elapsed}s
             <button
               type="button"
               className="rounded p-0.5 hover:bg-muted"
@@ -304,8 +302,8 @@ function AssetRow({
                 e.stopPropagation();
                 onCancelAiOp?.();
               }}
-              title="取消"
-              aria-label="取消"
+              title={tr('common.cancel')}
+              aria-label={tr('common.cancel')}
             >
               <X className="size-3" />
             </button>
@@ -313,31 +311,31 @@ function AssetRow({
         ) : (
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-              {TYPE_LABELS[asset.type] || asset.type}
+              {KNOWN_SLICE_KINDS.has(asset.type) ? tr(`slice.kinds.${asset.type}`) : asset.type}
             </Badge>
             {asset.aiCompleted && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px] text-primary">
-                AI补齐{variantLabel && `·${variantLabel}`}
+                {tr('slice.aiInpaintBadge')}{variantLabel && `·${variantLabel}`}
               </Badge>
             )}
             {isProcessOpActive(asset, 'transparent') && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
-                透明
+                {tr('slice.processOps.transparent')}
               </Badge>
             )}
             {isProcessOpActive(asset, 'aiTransparent') && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px] text-primary">
-                AI透明
+                {tr('slice.processOps.aiTransparent')}
               </Badge>
             )}
             {isProcessOpActive(asset, 'svg') && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
-                SVG
+                {tr('slice.processOps.svg')}
               </Badge>
             )}
             {isProcessOpActive(asset, 'aiSvg') && (
               <Badge variant="outline" className="h-4 px-1.5 text-[10px] text-primary">
-                AI SVG
+                {tr('slice.processOps.aiSvg')}
               </Badge>
             )}
           </div>
@@ -349,7 +347,7 @@ function AssetRow({
         <OpMenu
           asset={asset}
           icon={<Square className="size-3.5" />}
-          label="透明"
+          label={tr('slice.processOps.transparent')}
           localOp="transparent"
           aiOp="aiTransparent"
           disabled={aiBusy || Boolean(processBusy)}
@@ -375,7 +373,7 @@ function AssetRow({
             e.stopPropagation();
             onToggleHidden(asset.id);
           }}
-          title={asset.hidden ? '显示' : '隐藏'}
+          title={asset.hidden ? tr('slice.showLabel') : tr('slice.hideLabel')}
         >
           {asset.hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
         </Button>
@@ -387,7 +385,7 @@ function AssetRow({
             e.stopPropagation();
             onOpenInpaint(asset.id);
           }}
-          title="AI 补齐"
+          title={tr('slice.aiInpaintSpace')}
         >
           <Sparkles className="size-3.5" />
         </Button>
@@ -399,7 +397,7 @@ function AssetRow({
             e.stopPropagation();
             onCopy(asset.id);
           }}
-          title="复制"
+          title={tr('slice.copyLabel')}
         >
           <Copy className="size-3.5" />
         </Button>
@@ -411,7 +409,7 @@ function AssetRow({
             e.stopPropagation();
             onDelete(asset.id);
           }}
-          title="删除"
+          title={tr('common.delete')}
         >
           <Trash2 className="size-3.5" />
         </Button>
@@ -446,16 +444,19 @@ function OpMenu({
   onRunOp: (op: SliceProcessOp, id: string) => void;
   onRestoreOp: (op: SliceProcessOp, id: string) => void;
 }) {
+  const { t: tr } = useI18n();
   const localActive = isProcessOpActive(asset, localOp);
   const aiActive = isProcessOpActive(asset, aiOp);
+  const localLabel = tr(`slice.processOps.${localOp}`);
+  const aiLabel = tr(`slice.processOps.${aiOp}`);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
         onClick={(e) => e.stopPropagation()}
-        title={`${label}处理`}
-        aria-label={`${label}处理`}
+        title={tr('slice.processTitle', { label })}
+        aria-label={tr('slice.processTitle', { label })}
         className={cn(
           buttonVariants({ variant: 'ghost', size: 'icon-xs' }),
           (localActive || aiActive) && 'text-primary',
@@ -471,12 +472,12 @@ function OpMenu({
           {localActive ? (
             <>
               <RotateCcw className="size-3.5" />
-              还原{PROCESS_OP_LABELS[localOp]}
+              {tr('slice.restoreOp', { op: localLabel })}
             </>
           ) : (
             <>
               {icon}
-              {PROCESS_OP_LABELS[localOp]}
+              {localLabel}
             </>
           )}
         </DropdownMenuItem>
@@ -486,13 +487,13 @@ function OpMenu({
           {aiActive ? (
             <>
               <RotateCcw className="size-3.5" />
-              还原{PROCESS_OP_LABELS[aiOp]}
+              {tr('slice.restoreOp', { op: aiLabel })}
             </>
           ) : (
             <>
               <Sparkles className="size-3.5" />
-              {PROCESS_OP_LABELS[aiOp]}
-              <span className="ml-auto text-[10px] text-muted-foreground">消耗额度</span>
+              {aiLabel}
+              <span className="ml-auto text-[10px] text-muted-foreground">{tr('slice.quotaHint')}</span>
             </>
           )}
         </DropdownMenuItem>

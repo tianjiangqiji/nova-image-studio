@@ -21,6 +21,7 @@ import {
   type ImageModelConfig,
 } from '@/lib/nova-models';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { t } from './i18n';
 
 /** 切图用到的文本模型（AI 拆图 / 网页复刻 / AI 重绘 SVG）。 */
 export interface SliceTextModel {
@@ -46,21 +47,17 @@ export interface SliceImageModel {
 /** 切图相关的文本任务。 */
 export type SliceTextTask = 'sliceDecomposition' | 'sliceReconstruct';
 
-const TASK_LABELS: Record<SliceTextTask, string> = {
-  sliceDecomposition: 'AI 拆图',
-  sliceReconstruct: '网页复刻',
-};
-
 /**
  * 取某个切图文本任务的默认模型。
- * @throws 未配置完整时抛出可直接展示的中文错误
+ * @throws 未配置完整时抛出可直接展示的错误
  */
 export function requireSliceTextModel(task: SliceTextTask): SliceTextModel {
   const registry = loadRegistry();
   const configured = getDefaultTextModel(registry, task);
   if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) {
+    const taskLabel = task === 'sliceDecomposition' ? t('slice.editor.decomposeBtn') : t('slice.tabReplica');
     throw new Error(
-      `请先在「设置 → 模型」中为「${TASK_LABELS[task]}」指定一个配置完整的文本模型`,
+      t('slice.errors.needTextModelForTask', { task: taskLabel }),
     );
   }
   return {
@@ -118,10 +115,7 @@ export function requireSliceImageModel(preferredId?: string | null): SliceImageM
   const first = getSliceCapableImageModels(registry)[0];
   if (first) return toSliceImageModel(first);
 
-  throw new Error(
-    '切图的 AI 图片编辑需要一个 OpenAI 协议的图片模型（如 GPT Image 2）。'
-    + '请先在「设置 → 模型」中添加，Gemini 与 Grok 协议不支持带蒙版的局部编辑。',
-  );
+  throw new Error(t('slice.errors.needOpenAiImageModelDetailed'));
 }
 
 /** UI 用：当前是否存在可做切图图片编辑的模型。 */

@@ -8,6 +8,8 @@
  * 提交仍会被后端重新校验一遍——Node 与 TS 之间没法共享实现，宁可写两遍也不能让后端信任前端。
  */
 
+import { getLocale, translate, type Locale } from '@/lib/i18n';
+
 export type MediaKind = 'images' | 'videos' | 'audios';
 
 export type PluginFieldType = 'textarea' | 'text' | 'select' | 'select-grid' | 'media' | 'switch';
@@ -114,22 +116,397 @@ export interface PluginCredentialSpec {
   source: 'client';
   label: string;
   defaultBaseUrl: string;
+  baseUrlEditable?: boolean;
   helpUrl?: string;
+}
+
+export type PluginCapability = 'text' | 'image' | 'video';
+
+export interface PluginSponsorPerks {
+  title?: string;
+  description?: string;
+  code?: string;
+  url?: string;
+}
+
+export interface PluginSponsorLink {
+  label: string;
+  url: string;
+}
+
+export interface PluginSponsorInfo {
+  badge?: string;
+  summary?: string;
+  highlights?: string[];
+  perks?: string | PluginSponsorPerks;
+  links?: PluginSponsorLink[];
+}
+
+export interface PluginPresetModel {
+  modelId: string;
+  name?: string;
+  uses?: ('text' | 'image' | 'video' | 'audio')[];
+  textProtocol?: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-gemini';
+  imageProtocol?: 'google' | 'openai' | 'grok' | 'doubao' | 'alibaba-dashscope';
+  maxRefImages?: number;
+  maxOutputSize?: '512' | '1K' | '2K' | '4K';
+  supportsAdvancedParams?: boolean;
+}
+
+export interface PluginModelRule extends Omit<PluginPresetModel, 'modelId' | 'name'> {
+  match: string;
+  ignore?: boolean;
+}
+
+export interface PluginProviderProfile {
+  defaultKind?: 'openai-compatible' | 'google' | 'anthropic-messages' | 'grok' | 'doubao' | 'alibaba-dashscope';
+  listProtocol?: 'openai' | 'google' | 'anthropic-messages';
+  presetModels?: PluginPresetModel[];
+  modelRules?: PluginModelRule[];
+}
+
+export interface PluginLocaleOptionTranslation {
+  label?: string;
+  fullLabel?: string;
+  description?: string;
+}
+
+export interface PluginLocaleFieldTranslation {
+  label?: string;
+  hint?: string;
+  requiredHint?: string;
+  placeholder?: string;
+  suffix?: string;
+  presets?: string[];
+  options?: Record<string, PluginLocaleOptionTranslation>;
+}
+
+export interface PluginLocaleBundle {
+  name?: string;
+  description?: string;
+  credential?: {
+    label?: string;
+  };
+  sponsor?: {
+    badge?: string;
+    summary?: string;
+    highlights?: string[];
+    perks?: string | { title?: string; description?: string };
+    links?: Record<string, string> | string[];
+  };
+  provider?: {
+    presetModels?: Record<string, string | { name?: string }>;
+  };
+  models?: Record<string, { name?: string; shortName?: string; description?: string }>;
+  uiSchema?: {
+    modelSelector?: {
+      label?: string;
+      familyLabel?: string;
+      familyDescription?: string;
+      facets?: Record<string, { label?: string }>;
+      facetOptions?: Record<string, Record<string, PluginLocaleOptionTranslation>>;
+    };
+    fields?: Record<string, PluginLocaleFieldTranslation>;
+  };
 }
 
 export interface InstalledPlugin {
   id: string;
   name: string;
   version: string;
-  kind: 'video';
+  kind: string;
+  capabilities?: PluginCapability[];
   description: string;
   author: string;
   homepage: string;
   outputs: string[];
   credential: PluginCredentialSpec;
+  permissions?: {
+    hosts: string[];
+  };
+  sponsor?: PluginSponsorInfo | null;
+  provider?: PluginProviderProfile | null;
   media: Partial<Record<MediaKind, { maxCount: number }>>;
   models: PluginModelInfo[];
-  uiSchema: PluginUiSchema;
+  uiSchema: PluginUiSchema | null;
+  locales?: Record<string, PluginLocaleBundle>;
+}
+
+export type VideoInstalledPlugin = InstalledPlugin & { uiSchema: PluginUiSchema };
+
+function pickPluginLocaleBundle(
+  locales: Record<string, PluginLocaleBundle> | undefined,
+  locale: Locale,
+): PluginLocaleBundle | null {
+  if (!locales) return null;
+  if (locales[locale]) return locales[locale];
+  const base = locale.split('-')[0].toLowerCase();
+  const matchedKey = Object.keys(locales).find(
+    key => key.toLowerCase() === locale.toLowerCase() || key.toLowerCase() === base,
+  );
+  return matchedKey ? locales[matchedKey] : null;
+}
+
+const SYNTHESIZED_FIELD_DEFAULTS_EN: Record<string, { label?: string; hint?: string; requiredHint?: string; placeholder?: string; suffix?: string }> = {
+  '模型': { label: 'Model' },
+  '模型选择': { label: 'Model Selection' },
+  '生成模式': { label: 'Generation Mode' },
+  '画面比例': { label: 'Aspect Ratio' },
+  '视频时长': { label: 'Duration', suffix: 's' },
+  '参考图片': { label: 'Reference Images', hint: 'Drag & drop reference images to guide composition or character consistency' },
+  '参考视频': { label: 'Reference Videos', hint: 'Video clips for camera movement or motion reference' },
+  '参考音频': { label: 'Reference Audios', hint: 'Audio tracks for rhythm or soundtrack alignment' },
+  '画面描述': {
+    label: 'Prompt',
+    placeholder: 'Describe the subject, motion, lighting, and camera movement...',
+    requiredHint: 'Please enter a video prompt',
+  },
+};
+
+function translateSynthesizedText(value: string | undefined, locale: Locale): string | undefined {
+  if (!value || locale === 'zh-CN') return value;
+  if (value === '秒') return 's';
+  const matchSec = value.match(/^(\d+)\s*秒$/);
+  if (matchSec) return `${matchSec[1]}s`;
+  const ratioMap: Record<string, { label: string; description: string }> = {
+    '16:9 横屏': { label: '16:9 Landscape', description: 'Desktop, TV & widescreen video' },
+    '9:16 竖屏': { label: '9:16 Portrait', description: 'Vertical mobile & short-form video' },
+    '1:1 方形': { label: '1:1 Square', description: 'Social avatars & square framing' },
+    '4:3 标准': { label: '4:3 Standard', description: 'Classic display ratio' },
+    '3:4 竖版': { label: '3:4 Vertical', description: 'E-commerce & poster framing' },
+    '21:9 宽画幅': { label: '21:9 Ultrawide', description: 'Cinematic widescreen' },
+  };
+  if (ratioMap[value]) return ratioMap[value].label;
+  for (const entry of Object.values(ratioMap)) {
+    if (value === entry.description) return entry.description;
+  }
+  return value;
+}
+
+/**
+ * Return a localized view of an installed plugin for the active UI locale.
+ * Reads `plugin.locales[locale]` first and falls back to manifest/ui.schema originals.
+ */
+export function localizePlugin<T extends InstalledPlugin>(plugin: T, locale: Locale = getLocale()): T {
+  const bundle = pickPluginLocaleBundle(plugin.locales, locale);
+  if (!bundle && locale === 'zh-CN') return plugin;
+
+  const localizedSponsor: PluginSponsorInfo | null | undefined = plugin.sponsor
+    ? {
+        ...plugin.sponsor,
+        badge: bundle?.sponsor?.badge ?? plugin.sponsor.badge,
+        summary: bundle?.sponsor?.summary ?? plugin.sponsor.summary,
+        highlights: Array.isArray(bundle?.sponsor?.highlights)
+          ? bundle.sponsor.highlights
+          : plugin.sponsor.highlights,
+        perks: (() => {
+          const orig = plugin.sponsor?.perks;
+          const tr = bundle?.sponsor?.perks;
+          if (!orig || !tr) return orig;
+          if (typeof orig === 'string') return typeof tr === 'string' ? tr : orig;
+          if (typeof tr === 'string') return orig;
+          return {
+            ...orig,
+            title: tr.title ?? orig.title,
+            description: tr.description ?? orig.description,
+          };
+        })(),
+        links: (() => {
+          const orig = plugin.sponsor?.links;
+          const tr = bundle?.sponsor?.links;
+          if (!orig || !tr) return orig;
+          return orig.map((link, index) => ({
+            ...link,
+            label: Array.isArray(tr) ? (tr[index] ?? link.label) : (tr[link.label] ?? link.label),
+          }));
+        })(),
+      }
+    : plugin.sponsor;
+
+  const localizedProvider: PluginProviderProfile | null | undefined =
+    plugin.provider && bundle?.provider?.presetModels && plugin.provider.presetModels
+      ? {
+          ...plugin.provider,
+          presetModels: plugin.provider.presetModels.map((preset) => {
+            const tr = bundle.provider?.presetModels?.[preset.modelId];
+            const translatedName = typeof tr === 'string' ? tr : tr?.name;
+            return translatedName ? { ...preset, name: translatedName } : preset;
+          }),
+        }
+      : plugin.provider;
+
+  const localizedModels = plugin.models.map((model) => {
+    const tr = bundle?.models?.[model.id];
+    if (!tr) return model;
+    return {
+      ...model,
+      name: tr.name ?? model.name,
+      shortName: tr.shortName ?? tr.name ?? model.shortName,
+      description: tr.description ?? model.description,
+    };
+  });
+
+  const localizedUiSchema: PluginUiSchema | null = plugin.uiSchema
+    ? (() => {
+        const schema = plugin.uiSchema;
+        const msTr = bundle?.uiSchema?.modelSelector;
+        const localizedFacets = schema.modelSelector.facets.map((facet) => {
+          const tr = msTr?.facets?.[facet.key];
+          const fallbackLabel = locale === 'en' ? SYNTHESIZED_FIELD_DEFAULTS_EN[facet.label]?.label : undefined;
+          return {
+            ...facet,
+            label: tr?.label ?? fallbackLabel ?? facet.label,
+          };
+        });
+        const localizedFacetOptions: Record<string, PluginFacetOption[]> = {};
+        for (const [facetKey, options] of Object.entries(schema.modelSelector.facetOptions)) {
+          const optMap = msTr?.facetOptions?.[facetKey];
+          localizedFacetOptions[facetKey] = options.map((option) => {
+            const tr = optMap?.[String(option.value)];
+            const origModel = plugin.models.find(m => m.id === String(option.value));
+            const modelTr = origModel ? bundle?.models?.[origModel.id] : undefined;
+            return {
+              ...option,
+              label: tr?.label ?? modelTr?.name ?? option.label,
+              fullLabel: tr?.fullLabel ?? modelTr?.name ?? option.fullLabel,
+              description: tr?.description ?? modelTr?.description ?? option.description,
+            };
+          });
+        }
+
+        const localizedFields = schema.fields.map((field) => {
+          const tr = bundle?.uiSchema?.fields?.[field.key];
+          const synthFallback = locale === 'en' && field.label ? SYNTHESIZED_FIELD_DEFAULTS_EN[field.label] : undefined;
+          return {
+            ...field,
+            label: tr?.label ?? synthFallback?.label ?? field.label,
+            hint: tr?.hint ?? synthFallback?.hint ?? field.hint,
+            requiredHint: tr?.requiredHint ?? synthFallback?.requiredHint ?? field.requiredHint,
+            placeholder: tr?.placeholder ?? synthFallback?.placeholder ?? field.placeholder,
+            suffix: tr?.suffix ?? synthFallback?.suffix ?? translateSynthesizedText(field.suffix, locale),
+            presets: Array.isArray(tr?.presets) ? tr.presets : field.presets,
+            options: field.options?.map((option) => {
+              const optTr = tr?.options?.[String(option.value)];
+              return {
+                ...option,
+                label: optTr?.label ?? translateSynthesizedText(option.label, locale) ?? option.label,
+                description: optTr?.description ?? option.description,
+              };
+            }),
+          };
+        });
+
+        const selectorLabelFallback = locale === 'en' && schema.modelSelector.label
+          ? SYNTHESIZED_FIELD_DEFAULTS_EN[schema.modelSelector.label]?.label
+          : undefined;
+        return {
+          ...schema,
+          modelSelector: {
+            ...schema.modelSelector,
+            label: msTr?.label ?? selectorLabelFallback ?? schema.modelSelector.label,
+            familyLabel: msTr?.familyLabel ?? bundle?.name ?? schema.modelSelector.familyLabel,
+            familyDescription: msTr?.familyDescription ?? bundle?.description ?? schema.modelSelector.familyDescription,
+            facets: localizedFacets,
+            facetOptions: localizedFacetOptions,
+          },
+          fields: localizedFields,
+        };
+      })()
+    : null;
+
+  return {
+    ...plugin,
+    name: bundle?.name ?? plugin.name,
+    description: bundle?.description ?? plugin.description,
+    credential: {
+      ...plugin.credential,
+      label: bundle?.credential?.label ?? plugin.credential.label,
+    },
+    sponsor: localizedSponsor,
+    provider: localizedProvider,
+    models: localizedModels,
+    uiSchema: localizedUiSchema,
+  };
+}
+
+export function resolvePluginCapabilities(
+  plugin: Pick<InstalledPlugin, 'kind' | 'capabilities'>,
+): PluginCapability[] {
+  if (Array.isArray(plugin.capabilities) && plugin.capabilities.length > 0) {
+    return plugin.capabilities.filter(
+      (cap): cap is PluginCapability => cap === 'text' || cap === 'image' || cap === 'video',
+    );
+  }
+  if (plugin.kind === 'text') return ['text'];
+  if (plugin.kind === 'image') return ['image'];
+  if (plugin.kind === 'provider') return ['text', 'image'];
+  return ['video'];
+}
+
+export function pluginSupportsCapability(
+  plugin: Pick<InstalledPlugin, 'kind' | 'capabilities'>,
+  capability: PluginCapability,
+): boolean {
+  return resolvePluginCapabilities(plugin).includes(capability);
+}
+
+export function getVideoPlugins(plugins: InstalledPlugin[]): VideoInstalledPlugin[] {
+  return plugins.filter(
+    (plugin): plugin is VideoInstalledPlugin =>
+      pluginSupportsCapability(plugin, 'video') && Boolean(plugin.uiSchema),
+  );
+}
+
+export function getModelProviderPlugins(plugins: InstalledPlugin[]): InstalledPlugin[] {
+  return plugins.filter(
+    (plugin) => pluginSupportsCapability(plugin, 'text') || pluginSupportsCapability(plugin, 'image'),
+  );
+}
+
+function parseHostname(url: string): string {
+  try {
+    return new URL(String(url || '').trim()).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function pluginAllowsHostname(plugin: InstalledPlugin, hostname: string): boolean {
+  if (!hostname) return false;
+  const host = hostname.toLowerCase();
+  const declared = Array.isArray(plugin.permissions?.hosts)
+    ? plugin.permissions.hosts.map((h) => h.toLowerCase())
+    : [];
+  if (declared.includes(host)) return true;
+  const fallbackHost = parseHostname(plugin.credential.defaultBaseUrl);
+  return Boolean(fallbackHost && fallbackHost === host);
+}
+
+export function isPluginBaseUrlEditable(
+  plugin: Pick<InstalledPlugin, 'credential'> | null | undefined,
+): boolean {
+  if (!plugin) return true;
+  if (typeof plugin.credential.baseUrlEditable === 'boolean') {
+    return plugin.credential.baseUrlEditable;
+  }
+  return !plugin.credential.defaultBaseUrl?.trim();
+}
+
+export function findMatchingPluginForUrl(
+  plugins: InstalledPlugin[],
+  baseUrl: string,
+  requiredCapabilities?: PluginCapability[],
+): InstalledPlugin | null {
+  const host = parseHostname(baseUrl);
+  if (!host) return null;
+  for (const plugin of plugins) {
+    if (requiredCapabilities && requiredCapabilities.length > 0) {
+      const caps = resolvePluginCapabilities(plugin);
+      if (!requiredCapabilities.some((cap) => caps.includes(cap))) continue;
+    }
+    if (pluginAllowsHostname(plugin, host)) return plugin;
+  }
+  return null;
 }
 
 /** 表单值：facet 取值 + 字段取值 */
@@ -295,7 +672,7 @@ export function defaultFieldValues(schema: PluginUiSchema, facets: FacetValues):
     }
     if (field.type === 'text' || field.type === 'textarea') fields[field.key] = '';
   }
-  return fields;
+  return coerceFieldValues(schema, facets, fields);
 }
 
 /**
@@ -387,7 +764,7 @@ export function estimateCost(
   const price = findModel(plugin, modelId)?.price;
   if (!price || !Number.isFinite(price.amount)) return null;
   if (price.unit === 'per-call') return Number(price.amount.toFixed(2));
-  const key = plugin.uiSchema.priceQuantityField;
+  const key = plugin.uiSchema?.priceQuantityField;
   const quantity = key ? Number(fields[key]) : NaN;
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
   return Number((price.amount * quantity).toFixed(2));
@@ -409,6 +786,7 @@ export function summarizeSchemaParams(
   fields: FieldValues,
 ): SchemaParamChip[] {
   const schema = plugin.uiSchema;
+  if (!schema) return [];
   const chips: SchemaParamChip[] = [];
   for (const facet of schema.modelSelector.facets) {
     const option = findFacetOption(schema, facet.key, facets[facet.key]);
@@ -446,9 +824,10 @@ export function checkSubmittable(
   facets: FacetValues,
   fields: FieldValues,
   mediaCounts: Record<string, number>,
+  locale: Locale = getLocale(),
 ): SubmitCheck {
   if (!resolveModel(schema, facets)) {
-    return { ok: false, reason: '当前参数组合没有对应的模型' };
+    return { ok: false, reason: translate(locale, 'plugins.validation.noMatchingModel') };
   }
   const scope = buildScope(facets, fields);
   for (const field of schema.fields) {
@@ -460,15 +839,21 @@ export function checkSubmittable(
       const maxCount = resolveMaxCount(field, facets);
       const count = mediaCounts[field.key] || 0;
       if (maxCount <= 0) continue;
-      if (count > maxCount) return { ok: false, reason: `「${label}」最多 ${maxCount} 个` };
-      if (required && count === 0) return { ok: false, reason: `请先提供「${label}」` };
+      if (count > maxCount) {
+        return { ok: false, reason: translate(locale, 'plugins.validation.mediaTooMany', { label, max: maxCount }) };
+      }
+      if (required && count === 0) {
+        return { ok: false, reason: translate(locale, 'plugins.validation.mediaRequired', { label }) };
+      }
       continue;
     }
     if (field.type === 'text' || field.type === 'textarea') {
       const text = typeof fields[field.key] === 'string' ? String(fields[field.key]).trim() : '';
-      if (required && text === '') return { ok: false, reason: `请先填写「${label}」` };
+      if (required && text === '') {
+        return { ok: false, reason: translate(locale, 'plugins.validation.fieldRequired', { label }) };
+      }
       if (field.maxLength && text.length > field.maxLength) {
-        return { ok: false, reason: `「${label}」超过 ${field.maxLength} 字上限` };
+        return { ok: false, reason: translate(locale, 'plugins.validation.fieldMaxLength', { label, max: field.maxLength }) };
       }
     }
   }

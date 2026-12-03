@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { t, useI18n } from '@/lib/i18n';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -168,7 +169,7 @@ function ColorPicker({
       <PopoverTrigger
         className="h-7 w-7 shrink-0 rounded-full border border-border shadow-sm outline-none ring-offset-background transition-all focus-visible:ring-2 focus-visible:ring-primary"
         style={{ background: value }}
-        title="自定义颜色"
+        title={t('canvas.annotation.customColor')}
       />
       <PopoverContent align="end" className="z-[10000] w-56 space-y-3">
         <button
@@ -183,7 +184,7 @@ function ColorPicker({
           )}
         >
           <Pipette className="h-3.5 w-3.5" />
-          {pickingFromImage ? '取消吸取颜色' : '从图片吸取颜色'}
+          {pickingFromImage ? t('canvas.annotation.cancelPickColor') : t('canvas.annotation.pickColor')}
         </button>
 
         {/* 饱和度 / 明度选择面板 */}
@@ -310,7 +311,7 @@ function compositeImage(
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('当前浏览器不支持 Canvas 2D');
+  if (!ctx) throw new Error(t('canvas.annotation.canvas2dUnsupported'));
 
   // Draw the original image
   if (!transparent) ctx.drawImage(img, 0, 0);
@@ -333,15 +334,19 @@ function constructPrompt(userInput: string, annotations: Annotation[]): string {
 
   let toolDesc: string;
   if (hasBrush && hasShape) {
-    toolDesc = '线条圈出部分/框选部分';
+    toolDesc = t('canvas.annotation.toolLineAndBox');
   } else if (hasBrush) {
-    toolDesc = '线条圈出部分';
+    toolDesc = t('canvas.annotation.toolLine');
   } else {
-    toolDesc = '框选部分';
+    toolDesc = t('canvas.annotation.toolBox');
   }
 
-  const colorStr = colors.join('、');
-  return `需求：${userInput}；用户选择部分为${colorStr}颜色${toolDesc}`;
+  const colorStr = colors.join(', ');
+  return t('canvas.annotation.constructedPrompt', {
+    prompt: userInput,
+    colors: colorStr,
+    tools: toolDesc,
+  });
 }
 
 function makeId(): string {
@@ -601,7 +606,7 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
     try {
       const markupMode = outputMode === 'markup';
       if (markupMode && img.naturalWidth * img.naturalHeight > 16_777_216) {
-        throw new Error('标注参考图不能超过 16,777,216 像素，请先缩小参考图。');
+        throw new Error(t('canvas.annotation.maxPixelsError'));
       }
       const dataUrl = compositeImage(img, annotations, displaySize.width, displaySize.height, markupMode);
       const prompt = markupMode ? userInput.trim() : constructPrompt(userInput.trim(), annotations);
@@ -610,7 +615,7 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
       onSubmit(dataUrl, prompt, originalPng);
     } catch (err) {
       console.error('标注图片合成失败:', err);
-      setSubmitError(err instanceof Error ? err.message : '标注导出失败，请重试');
+      setSubmitError(err instanceof Error ? err.message : t('canvas.annotation.exportFailed'));
       setSubmitting(false);
     }
   }, [annotations, userInput, displaySize, onSubmit, outputMode]);
@@ -644,11 +649,12 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
   }, [samplingColor, requestClose]);
 
   // ── Derived ──
+  const { t: translate } = useI18n();
   const canSubmit = annotations.length > 0 && userInput.trim().length > 0 && !submitting && imageLoaded;
   const toolButtons: { tool: Tool; icon: typeof PenTool; label: string }[] = [
-    { tool: 'brush', icon: PenTool, label: '画笔' },
-    { tool: 'rect', icon: Square, label: '方框' },
-    { tool: 'ellipse', icon: Circle, label: '椭圆' },
+    { tool: 'brush', icon: PenTool, label: translate('canvas.annotation.toolBrush') },
+    { tool: 'rect', icon: Square, label: translate('canvas.annotation.toolRect') },
+    { tool: 'ellipse', icon: Circle, label: translate('canvas.annotation.toolEllipse') },
   ];
 
   return (
@@ -657,7 +663,7 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
       <div className="scrollbar-hide flex h-12 shrink-0 touch-pan-x select-none items-center gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border bg-background/95 px-3 sm:px-4">
         <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
           <PenTool className="h-4 w-4 text-primary" />
-          <span className="hidden sm:inline">画笔标注</span>
+          <span className="hidden sm:inline">{translate('canvas.annotation.title')}</span>
         </div>
 
         <div className="mx-1 h-5 w-px bg-border" />
@@ -715,7 +721,7 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
 
         {/* 画笔粗细 */}
         <div className="flex shrink-0 items-center gap-1.5">
-          <span className="text-xs text-muted-foreground">粗细</span>
+          <span className="text-xs text-muted-foreground">{translate('canvas.annotation.thickness')}</span>
           <input
             type="range"
             min={1}
@@ -737,10 +743,10 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
             onClick={handleUndo}
             disabled={annotations.length === 0}
             className="gap-1"
-            title="撤销 (Ctrl+Z)"
+            title={translate('canvas.annotation.undoTitle')}
           >
             <Undo2 className="h-4 w-4" />
-            <span className="hidden sm:inline">撤销</span>
+            <span className="hidden sm:inline">{translate('canvas.toolbar.undo')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -748,12 +754,12 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
             onClick={handleClear}
             disabled={annotations.length === 0}
             className="gap-1"
-            title="清空标注"
+            title={translate('canvas.annotation.clearTitle')}
           >
             <Trash2 className="h-4 w-4" />
-            <span className="hidden sm:inline">清空</span>
+            <span className="hidden sm:inline">{translate('common.clear')}</span>
           </Button>
-          <Button variant="ghost" size="icon" onClick={requestClose} title="关闭">
+          <Button variant="ghost" size="icon" onClick={requestClose} title={translate('common.close')}>
             <X className="h-5 w-5" />
           </Button>
         </div>
@@ -766,14 +772,14 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
       >
         {samplingColor && (
           <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-md border border-primary/30 bg-background/90 px-3 py-1.5 text-xs text-foreground shadow-sm">
-            点击图片吸取颜色
+            {translate('canvas.annotation.clickToPickColor')}
           </div>
         )}
 
         {imageError && (
           <div className="flex flex-col items-center gap-2 text-muted-foreground">
-            <p className="text-sm">图片加载失败</p>
-            <Button variant="outline" size="sm" onClick={onClose}>关闭</Button>
+            <p className="text-sm">{translate('results.imageLoadFailed')}</p>
+            <Button variant="outline" size="sm" onClick={onClose}>{translate('common.close')}</Button>
           </div>
         )}
 
@@ -815,10 +821,10 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-muted-foreground">
-              修改需求
+              {translate('canvas.annotation.requirementsLabel')}
               {annotations.length > 0 && (
                 <span className="ml-1.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-                  {annotations.length} 个标注
+                  {translate('canvas.annotation.annotationsCount', { count: annotations.length })}
                 </span>
               )}
             </span>
@@ -827,7 +833,7 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
             <Textarea
               value={userInput}
               onChange={e => setUserInput(e.target.value)}
-              placeholder='例如：移除画圈部分的物品'
+              placeholder={translate('canvas.annotation.requirementsPlaceholder')}
               rows={2}
               className="resize-none"
               onKeyDown={e => {
@@ -841,25 +847,27 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
               onClick={handleSubmit}
               disabled={!canSubmit}
               className="gap-1.5 shrink-0"
-              title={outputMode === 'markup' ? '保存独立透明标注并返回工作台' : '跳转到生图工作台并自动构造提示词'}
+              title={outputMode === 'markup' ? translate('canvas.annotation.submitMarkupTitle') : translate('canvas.annotation.submitEditTitle')}
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Wand2 className="h-4 w-4" />
               )}
-              {outputMode === 'markup' ? '应用标注' : '开始修改'}
+              {outputMode === 'markup' ? translate('canvas.annotation.applyMarkup') : translate('canvas.annotation.startEdit')}
             </Button>
           </div>
           {submitError && <p role="alert" className="text-xs text-destructive">{submitError}</p>}
           {annotations.length > 0 && userInput.trim() && (
             <p className="text-[11px] text-muted-foreground">
-              预览提示词：{outputMode === 'markup' ? userInput.trim() : constructPrompt(userInput.trim(), annotations)}
+              {translate('canvas.annotation.previewPromptPrefix', {
+                prompt: outputMode === 'markup' ? userInput.trim() : constructPrompt(userInput.trim(), annotations),
+              })}
             </p>
           )}
           {annotations.length === 0 && (
             <p className="text-[11px] text-muted-foreground">
-              请使用画笔、方框或椭圆在图片上标注需要修改的区域，并输入修改需求
+              {translate('canvas.annotation.emptyHint')}
             </p>
           )}
         </div>
@@ -868,10 +876,10 @@ export function ImageAnnotationEditor({ src, title, outputMode = 'composite', in
       {/* 关闭确认 */}
       {closeConfirmOpen && (
         <ConfirmDialog
-          title="放弃标注？"
-          message="直接关闭将不会保存已标注的内容。确定要关闭吗？"
-          confirmText="放弃并关闭"
-          cancelText="继续编辑"
+          title={translate('canvas.annotation.discardTitle')}
+          message={translate('canvas.annotation.discardMessage')}
+          confirmText={translate('canvas.annotation.discardConfirm')}
+          cancelText={translate('canvas.annotation.continueEdit')}
           onConfirm={() => { setCloseConfirmOpen(false); onClose(); }}
           onCancel={() => setCloseConfirmOpen(false)}
         />

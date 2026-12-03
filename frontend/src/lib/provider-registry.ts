@@ -1,3 +1,4 @@
+import { getLocale, t, translate, type Locale } from '@/lib/i18n';
 import type {
   BuiltinImagePresetId,
   ImageModelConfig,
@@ -5,6 +6,7 @@ import type {
   ProviderProtocol,
   TextModelConfig,
 } from '@/lib/nova-models';
+import type { InstalledPlugin, PluginModelRule } from '@/lib/plugin-schema';
 import { getTextProviderLabel, isTextProviderProtocol, type TextProviderProtocol } from '@/lib/nova-text-protocol';
 
 function createId(prefix: string): string {
@@ -31,6 +33,7 @@ export interface ProviderModelEntry {
   textConfigId?: string;
   builtinPreset?: BuiltinImagePresetId;
   textProtocol?: TextProviderProtocol;
+  imageProtocol?: ProviderProtocol;
   maxRefImages?: number;
   maxOutputSize?: ImageOutputSize;
   supportsAdvancedParams?: boolean;
@@ -38,6 +41,7 @@ export interface ProviderModelEntry {
 
 export interface ProviderConfig {
   id: string;
+  pluginId?: string;
   name: string;
   kind: ProviderKind;
   apiKey: string;
@@ -53,6 +57,17 @@ export const PROVIDER_KIND_OPTIONS: { value: ProviderKind; label: string }[] = [
   { value: 'doubao', label: '豆包 Seedream' },
   { value: 'alibaba-dashscope', label: '阿里百炼' },
 ];
+
+export function getProviderKindOptions(locale: Locale = getLocale()): { value: ProviderKind; label: string }[] {
+  return [
+    { value: 'openai-compatible', label: translate(locale, 'provider.kindOpenAiCompatible') },
+    { value: 'google', label: translate(locale, 'provider.kindGoogle') },
+    { value: 'anthropic-messages', label: translate(locale, 'provider.kindAnthropic') },
+    { value: 'grok', label: translate(locale, 'provider.kindGrok') },
+    { value: 'doubao', label: translate(locale, 'provider.kindDoubao') },
+    { value: 'alibaba-dashscope', label: translate(locale, 'provider.kindDashScope') },
+  ];
+}
 
 export const MODEL_USE_OPTIONS: { value: ModelUse; label: string }[] = [
   { value: 'text', label: '文本' },
@@ -148,7 +163,7 @@ export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinIm
 export function guessModelUses(modelId: string): ModelUse[] {
   const id = String(modelId || '').toLowerCase();
   const uses: ModelUse[] = [];
-  const isVideo = /sora|kling|runway|luma|\bveo\b|imagine-video|[-_/]video/.test(id);
+  const isVideo = /sora|kling|runway|luma|\bveo\b|imagine-video|[-_/]video|seedance|minimax-h3/.test(id);
   const isAudio = /\btts\b|whisper|speech|\baudio\b/.test(id);
   // 只认明确的生图 id。裸 grok-imagine 不是图模，避免自动读取后误勾「图片」。
   const isImage = /imagen|dall-e|dalle|gpt-image|seedream|banana|flux|wan2|qwen-image|grok-imagine-image|grok-imagine-edit/.test(id)
@@ -200,20 +215,184 @@ export function parseUpstreamModelList(payload: unknown): string[] {
   return ids;
 }
 
-export function mergeFetchedModels(
+function isImageProtocolValue(value: unknown): value is ProviderProtocol {
+  return (
+    value === 'google' ||
+    value === 'openai' ||
+    value === 'grok' ||
+    value === 'doubao' ||
+    value === 'alibaba-dashscope'
+  );
+}
+
+function compileModelRules(rules?: PluginModelRule[]): { regex: RegExp; rule: PluginModelRule }[] {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  const compiled: { regex: RegExp; rule: PluginModelRule }[] = [];
+  for (const rule of rules) {
+    if (!rule?.match) continue;
+    try {
+      compiled.push({ regex: new RegExp(rule.match, 'i'), rule });
+    } catch {
+      // 插件清单校验阶段已拦截无效正则，这里跳过异常条目保证运行稳健
+    }
+  }
+  return compiled;
+}
+
+function buildEntryFromRule(
+  modelId: string,
+  name: string,
+  compiledRules: { regex: RegExp; rule: PluginModelRule }[],
+  manual = false,
+): ProviderModelEntry | null {
+  const matched = compiledRules.find(({ regex }) => regex.test(modelId))?.rule;
+  if (matched?.ignore) return null;
+  const uses = matched?.uses?.length ? normalizeUses(matched.uses) : guessModelUses(modelId);
+  return {
+    id: createId('row'),
+    modelId,
+    name,
+    uses,
+    ...(manual ? { manual: true } : {}),
+    ...(isTextProviderProtocol(matched?.textProtocol) ? { textProtocol: matched.textProtocol } : {}),
+    ...(isImageProtocolValue(matched?.imageProtocol) ? { imageProtocol: matched.imageProtocol } : {}),
+    ...(typeof matched?.maxRefImages === 'number' ? { maxRefImages: matched.maxRefImages } : {}),
+    ...(matched?.maxOutputSize ? { maxOutputSize: matched.maxOutputSize } : {}),
+    ...(typeof matched?.supportsAdvancedParams === 'boolean'
+      ? { supportsAdvancedParams: matched.supportsAdvancedParams }
+      : {}),
+  };
+}
+
+export interface FetchedModelCandidate {
+  prefix: string;
+  entry: ProviderModelEntry;
+}
+
+export interface ExistingFetchedModelItem {
+  rowId: string;
+  prefix: string;
+  entry: ProviderModelEntry;
+}
+
+export interface FetchedModelSyncPlan {
+  removed: ExistingFetchedModelItem[];
+  added: FetchedModelCandidate[];
+  synced: ExistingFetchedModelItem[];
+}
+
+export function extractModelPrefix(modelId: string): string {
+  const trimmed = String(modelId || '').trim();
+  if (!trimmed) return '';
+  const slashIndex = trimmed.indexOf('/');
+  if (slashIndex > 0) return trimmed.slice(0, slashIndex).toLowerCase();
+  const dashIndex = trimmed.indexOf('-');
+  if (dashIndex > 0) return trimmed.slice(0, dashIndex).toLowerCase();
+  return trimmed.toLowerCase();
+}
+
+export function compareModelsByPrefix(a: string, b: string): number {
+  const prefixCompare = extractModelPrefix(a).localeCompare(extractModelPrefix(b), 'en', {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (prefixCompare !== 0) return prefixCompare;
+  return String(a).localeCompare(String(b), 'en', { numeric: true, sensitivity: 'base' });
+}
+
+export function buildFetchedModelSyncPlan(
   existing: ProviderModelEntry[],
   fetchedIds: string[],
+  rules?: PluginModelRule[],
+): FetchedModelSyncPlan {
+  const uniqueFetchedIds: string[] = [];
+  const fetchedSet = new Set<string>();
+  for (const rawId of fetchedIds) {
+    const id = String(rawId || '').trim();
+    if (!id || fetchedSet.has(id)) continue;
+    fetchedSet.add(id);
+    uniqueFetchedIds.push(id);
+  }
+
+  const existingIds = new Set(existing.map((entry) => entry.modelId));
+  const compiledRules = compileModelRules(rules);
+
+  const removed: ExistingFetchedModelItem[] = [];
+  const synced: ExistingFetchedModelItem[] = [];
+  for (const entry of existing) {
+    const item: ExistingFetchedModelItem = {
+      rowId: providerModelRowId(entry),
+      prefix: extractModelPrefix(entry.modelId),
+      entry,
+    };
+    if (fetchedSet.has(entry.modelId)) {
+      synced.push(item);
+    } else {
+      removed.push(item);
+    }
+  }
+
+  const added: FetchedModelCandidate[] = [];
+  for (const modelId of uniqueFetchedIds) {
+    if (existingIds.has(modelId)) continue;
+    const entry = buildEntryFromRule(modelId, modelId, compiledRules);
+    if (!entry) continue;
+    added.push({
+      prefix: extractModelPrefix(modelId),
+      entry,
+    });
+  }
+
+  removed.sort((a, b) => compareModelsByPrefix(a.entry.modelId, b.entry.modelId));
+  added.sort((a, b) => compareModelsByPrefix(a.entry.modelId, b.entry.modelId));
+  synced.sort((a, b) => compareModelsByPrefix(a.entry.modelId, b.entry.modelId));
+
+  return { removed, added, synced };
+}
+
+export function applyFetchedModelSelection(
+  existing: ProviderModelEntry[],
+  selectedNewIds: string[],
+  removeRowIds: string[],
+  rules?: PluginModelRule[],
 ): ProviderModelEntry[] {
-  const byId = new Map(existing.map((entry) => [entry.modelId, entry]));
-  const next = [...existing];
-  for (const modelId of fetchedIds) {
-    if (byId.has(modelId)) continue;
-    const entry: ProviderModelEntry = {
+  const removeSet = new Set(removeRowIds);
+  const kept = removeSet.size > 0
+    ? existing.filter((entry) => !removeSet.has(providerModelRowId(entry)))
+    : [...existing];
+
+  const existingIds = new Set(kept.map((entry) => entry.modelId));
+  const compiledRules = compileModelRules(rules);
+  const sortedSelected = [...new Set(selectedNewIds.map((id) => String(id || '').trim()).filter(Boolean))]
+    .sort(compareModelsByPrefix);
+
+  for (const modelId of sortedSelected) {
+    if (existingIds.has(modelId)) continue;
+    const entry = buildEntryFromRule(modelId, modelId, compiledRules) ?? {
       id: createId('row'),
       modelId,
       name: modelId,
       uses: guessModelUses(modelId),
     };
+    existingIds.add(modelId);
+    kept.push(entry);
+  }
+
+  return kept;
+}
+
+export function mergeFetchedModels(
+  existing: ProviderModelEntry[],
+  fetchedIds: string[],
+  rules?: PluginModelRule[],
+): ProviderModelEntry[] {
+  const byId = new Map(existing.map((entry) => [entry.modelId, entry]));
+  const compiledRules = compileModelRules(rules);
+  const next = [...existing];
+  for (const modelId of fetchedIds) {
+    if (byId.has(modelId)) continue;
+    const entry = buildEntryFromRule(modelId, modelId, compiledRules);
+    if (!entry) continue;
     byId.set(modelId, entry);
     next.push(entry);
   }
@@ -243,6 +422,7 @@ export function normalizeProviderModelEntry(raw: Partial<ProviderModelEntry> | n
     textConfigId: String(raw?.textConfigId || '').trim() || undefined,
     builtinPreset: raw?.builtinPreset,
     textProtocol: isTextProviderProtocol(raw?.textProtocol) ? raw.textProtocol : undefined,
+    imageProtocol: isImageProtocolValue(raw?.imageProtocol) ? raw.imageProtocol : undefined,
     maxRefImages: raw?.maxRefImages,
     maxOutputSize: raw?.maxOutputSize,
     supportsAdvancedParams: raw?.supportsAdvancedParams,
@@ -258,8 +438,10 @@ export function normalizeProviderConfig(raw: Partial<ProviderConfig> | null | un
       .filter((item): item is ProviderModelEntry => Boolean(item))
       .filter((item, index, list) => list.findIndex((candidate) => candidate.id === item.id) === index)
     : [];
+  const pluginId = String(raw?.pluginId || '').trim();
   return {
     id,
+    ...(pluginId ? { pluginId } : {}),
     name: String(raw?.name || '').trim(),
     kind: isProviderKind(raw?.kind) ? raw.kind : 'openai-compatible',
     apiKey: String(raw?.apiKey || '').trim(),
@@ -287,22 +469,54 @@ export function createProviderDraft(): ProviderConfig {
   };
 }
 
-export function addManualProviderModel(provider: ProviderConfig, modelId: string): ProviderConfig {
+export function createProviderDraftFromPlugin(plugin: InstalledPlugin): ProviderConfig {
+  const defaultKind = isProviderKind(plugin.provider?.defaultKind)
+    ? plugin.provider.defaultKind
+    : 'openai-compatible';
+  const models: ProviderModelEntry[] = (plugin.provider?.presetModels || []).map((preset) => ({
+    id: createId('row'),
+    modelId: preset.modelId,
+    name: preset.name?.trim() || preset.modelId,
+    uses: preset.uses?.length ? normalizeUses(preset.uses) : guessModelUses(preset.modelId),
+    ...(isTextProviderProtocol(preset.textProtocol) ? { textProtocol: preset.textProtocol } : {}),
+    ...(isImageProtocolValue(preset.imageProtocol) ? { imageProtocol: preset.imageProtocol } : {}),
+    ...(typeof preset.maxRefImages === 'number' ? { maxRefImages: preset.maxRefImages } : {}),
+    ...(preset.maxOutputSize ? { maxOutputSize: preset.maxOutputSize } : {}),
+    ...(typeof preset.supportsAdvancedParams === 'boolean'
+      ? { supportsAdvancedParams: preset.supportsAdvancedParams }
+      : {}),
+  }));
+  return {
+    id: createId('prov'),
+    pluginId: plugin.id,
+    name: plugin.name,
+    kind: defaultKind,
+    apiKey: '',
+    baseUrl: normalizeProviderBaseUrl(plugin.credential.defaultBaseUrl),
+    models,
+  };
+}
+
+export function addManualProviderModel(
+  provider: ProviderConfig,
+  modelId: string,
+  rules?: PluginModelRule[],
+): ProviderConfig {
   const id = String(modelId || '').trim();
   if (!id) return provider;
   const duplicateCount = provider.models.filter((entry) => entry.modelId === id).length;
+  const name = duplicateCount > 0 ? `${id} (${duplicateCount + 1})` : id;
+  const compiledRules = compileModelRules(rules);
+  const entry = buildEntryFromRule(id, name, compiledRules, true) ?? {
+    id: createId('row'),
+    modelId: id,
+    name,
+    uses: guessModelUses(id),
+    manual: true,
+  };
   return {
     ...provider,
-    models: [
-      ...provider.models,
-      {
-        id: createId('row'),
-        modelId: id,
-        name: duplicateCount > 0 ? `${id} (${duplicateCount + 1})` : id,
-        uses: guessModelUses(id),
-        manual: true,
-      },
-    ],
+    models: [...provider.models, entry],
   };
 }
 
@@ -376,7 +590,7 @@ export function migrateLegacyProviders(
     if (existing) return existing;
     const provider: ProviderConfig = {
       id: createId('prov'),
-      name: name.trim() || '供应商',
+      name: name.trim() || t('provider.defaultProviderName'),
       kind: kindFromLegacy(protocol),
       apiKey: apiKey.trim(),
       baseUrl: normalizeProviderBaseUrl(baseUrl),

@@ -8,17 +8,19 @@ export type PromptGalleryMode = '1' | '2' | '3';
 export function usePromptGalleryConfig() {
   const [mode, setMode] = useState<PromptGalleryMode>('2'); // 默认私密
   const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [providersLocked, setProvidersLocked] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     fetch('/api/nova/config', { cache: 'no-store' })
       .then(res => res.json())
-      .then((data: { promptGalleryMode?: string; promptGalleryPasswordEnabled?: boolean }) => {
+      .then((data: { promptGalleryMode?: string; promptGalleryPasswordEnabled?: boolean; providersLocked?: boolean }) => {
         if (cancelled) return;
         const raw = data.promptGalleryMode;
         setMode(raw === '1' || raw === '3' ? raw : '2');
         setPasswordEnabled(Boolean(data.promptGalleryPasswordEnabled));
+        setProvidersLocked(Boolean(data.providersLocked));
       })
       .catch(() => {
         // 网络失败时保持默认值 '2'
@@ -27,5 +29,5 @@ export function usePromptGalleryConfig() {
     return () => { cancelled = true; };
   }, []);
 
-  return { mode, passwordEnabled };
+  return { mode, passwordEnabled, providersLocked };
 }

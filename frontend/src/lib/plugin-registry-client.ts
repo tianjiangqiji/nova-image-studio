@@ -8,6 +8,7 @@
  * 同一个部署下多个人各用自己的 key，服务器不持有任何人的密钥。
  */
 
+import { t } from '@/lib/i18n';
 import { applyMediaLimits } from '@/lib/plugin-media-config';
 import type { InstalledPlugin } from '@/lib/plugin-schema';
 
@@ -21,6 +22,7 @@ export interface PluginRegistrySnapshot {
   failures: PluginLoadFailure[];
   loadedAt: string;
   pluginsDir: string;
+  providersLocked: boolean;
 }
 
 const EMPTY_SNAPSHOT: PluginRegistrySnapshot = {
@@ -28,6 +30,7 @@ const EMPTY_SNAPSHOT: PluginRegistrySnapshot = {
   failures: [],
   loadedAt: '',
   pluginsDir: '',
+  providersLocked: false,
 };
 
 /**
@@ -78,7 +81,7 @@ export async function loadPluginRegistry(force = false): Promise<PluginRegistryS
   inFlight = (async () => {
     try {
       const response = await fetch(force ? '/api/nova/plugins?reload=1' : '/api/nova/plugins', { cache: 'no-store' });
-      if (!response.ok) throw new Error(`读取插件列表失败: ${response.status}`);
+      if (!response.ok) throw new Error(t('plugins.runner.taskQueryHttpFailed', { status: response.status }));
       const data = await response.json();
       // 素材格式与体积上限随插件列表一起下发，省一次请求
       applyMediaLimits(data?.mediaLimits);
@@ -87,6 +90,7 @@ export async function loadPluginRegistry(force = false): Promise<PluginRegistryS
         failures: Array.isArray(data?.failures) ? data.failures : [],
         loadedAt: typeof data?.loadedAt === 'string' ? data.loadedAt : '',
         pluginsDir: typeof data?.pluginsDir === 'string' ? data.pluginsDir : '',
+        providersLocked: Boolean(data?.providersLocked),
       };
       cache = snapshot;
       notify(snapshot);

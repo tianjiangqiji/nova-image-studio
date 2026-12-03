@@ -11,6 +11,7 @@
 
 import { Check } from 'lucide-react';
 
+import { useI18n, t } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { listSliceImageModels, type SliceImageModel } from '@/lib/slice-model-config';
 
@@ -22,18 +23,20 @@ interface SliceImageModelPickerProps {
 }
 
 export function SliceImageModelPicker({ value, onSelect, className }: SliceImageModelPickerProps) {
+  const { t: tr } = useI18n();
   const models = listSliceImageModels();
 
   if (models.length === 0) {
     return (
       <div className={cn('p-3 text-xs leading-relaxed text-muted-foreground', className)}>
-        还没有可用于切图的图片模型。
+        {tr('slice.modelPicker.empty1')}
         <br />
-        请到「设置 → 模型」添加一个 <span className="text-foreground">OpenAI 协议</span>
-        的图片模型（如 GPT Image 2）。
+        {tr('slice.modelPicker.empty2Prefix')}
+        <span className="text-foreground">{tr('slice.modelPicker.empty2Proto')}</span>
+        {tr('slice.modelPicker.empty2Suffix')}
         <br />
         <span className="text-[11px] opacity-80">
-          Gemini 与 Grok 协议不支持带蒙版的局部编辑，因此不在此列出。
+          {tr('slice.modelPicker.empty3')}
         </span>
       </div>
     );
@@ -66,8 +69,8 @@ export function SliceImageModelPicker({ value, onSelect, className }: SliceImage
 /** 触发按钮上的展示名。模型已被删除时退回一句提示而不是空白。 */
 export function describeSliceImageModel(modelId: string): string {
   const models = listSliceImageModels();
-  if (models.length === 0) return '未配置图片模型';
+  if (models.length === 0) return t('slice.modelPicker.noneConfigured');
   return models.find((model) => model.id === modelId)?.displayName
     ?? models[0]?.displayName
-    ?? '未配置图片模型';
+    ?? t('slice.modelPicker.noneConfigured');
 }

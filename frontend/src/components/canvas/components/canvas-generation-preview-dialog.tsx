@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MODEL_OPTIONS, isGptImageModel } from "@/lib/gemini-config";
 import {
-  GPT_IMAGE_BACKGROUND_OPTIONS,
+  getGptImageBackgroundOptions,
   getGptImageQualityOptions,
   getOutputSizeLabel,
   getSupportsTemperature,
@@ -15,6 +15,7 @@ import {
 import {
   estimateCost,
   findModel,
+  localizePlugin,
   resolveModel,
   summarizeSchemaParams,
   type FacetValues,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/plugin-schema";
 import type { NodeGenerationContext } from "./canvas-node-generation";
 import type { CanvasGenerationConfig, CanvasGenerationMode, CanvasNodeData } from "../types";
+import { t as translate, useI18n } from "@/lib/i18n";
 
 /** 视频模式的预览信息（由 CanvasEditor 按当前编排节点组装）。 */
 export type CanvasVideoPreviewInfo = {
@@ -56,8 +58,9 @@ export function CanvasGenerationPreviewDialog({
   onCopy: (text: string) => void;
 }) {
   const isVideo = mode === "video";
-  const plugin = video?.plugin ?? null;
-  const videoModel = plugin ? resolveModel(plugin.uiSchema, video?.facets ?? {}) : null;
+  const { locale, t } = useI18n();
+  const plugin = video?.plugin?.uiSchema ? localizePlugin(video.plugin, locale) : null;
+  const videoModel = plugin?.uiSchema ? resolveModel(plugin.uiSchema, video?.facets ?? {}) : null;
   const videoModelInfo = plugin && videoModel ? findModel(plugin, videoModel) : undefined;
   const videoChips = plugin ? summarizeSchemaParams(plugin, video?.facets ?? {}, video?.fields ?? {}) : [];
   const videoCost = plugin && videoModel ? estimateCost(plugin, videoModel, video?.fields ?? {}) : null;
@@ -69,29 +72,29 @@ export function CanvasGenerationPreviewDialog({
         <DialogHeader>
           {/* 模式做成标题旁的小标签而不是写进标题：对话框的可访问名保持稳定 */}
           <div className="flex items-center gap-2">
-            <DialogTitle>生成预览</DialogTitle>
+            <DialogTitle>{t("canvas.previewTitle")}</DialogTitle>
             <span className="rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {isVideo ? "视频模式" : "图片模式"}
+              {isVideo ? t("canvas.videoMode") : t("canvas.imageMode")}
             </span>
           </div>
         </DialogHeader>
         {node && context && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-              <PreviewMeta icon={<Route />} label="提示词路线" value={context.route?.label || "手动编排"} />
+              <PreviewMeta icon={<Route />} label={t("canvas.promptRouteLabel")} value={context.route?.label || t("canvas.manualRouteShort")} />
               <PreviewMeta
                 icon={<ImageIcon />}
-                label="引用资源"
-                value={isVideo ? describeVideoSlots(video, context) : `${context.textCount} 段文本 / ${context.imageCount} 张图片`}
+                label={t("canvas.referencedResources")}
+                value={isVideo ? describeVideoSlots(video, context) : t("canvas.textImageCountSummary", { textCount: context.textCount, imageCount: context.imageCount })}
               />
               {isVideo ? (
                 <PreviewMeta
                   icon={<Film />}
-                  label="视频插件"
-                  value={plugin ? `${plugin.name}${videoModelInfo ? ` · ${videoModelInfo.shortName || videoModelInfo.name}` : ""}` : "未安装视频插件"}
+                  label={t("canvas.videoPluginLabel")}
+                  value={plugin ? `${plugin.name}${videoModelInfo ? ` · ${videoModelInfo.shortName || videoModelInfo.name}` : ""}` : t("canvas.noVideoPlugin")}
                 />
               ) : (
-                <PreviewMeta icon={<Settings2 />} label="生成参数" value={config ? describeImageParams(config) : "—"} />
+                <PreviewMeta icon={<Settings2 />} label={t("canvas.genParamsLabel")} value={config ? describeImageParams(config) : "—"} />
               )}
             </div>
 
@@ -101,12 +104,12 @@ export function CanvasGenerationPreviewDialog({
                 <div className="flex flex-wrap gap-1.5">
                   {videoChips.map((chip) => (
                     <span key={`${chip.label}-${chip.value}`} className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground">
-                      {chip.label}：{chip.value}
+                      {chip.label}{locale === "en" ? ": " : "："}{chip.value}
                     </span>
                   ))}
                   {videoCost !== null && (
                     <span className="rounded-md border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                      预估计费：{currency}{videoCost.toFixed(2)}
+                      {t("canvas.estimatedCost", { currency, cost: videoCost.toFixed(2) })}
                     </span>
                   )}
                 </div>
@@ -125,15 +128,15 @@ export function CanvasGenerationPreviewDialog({
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">{node.title} · 最终提示词</span>
+                <span className="text-sm font-medium">{t("canvas.finalPromptNodeTitle", { title: node.title })}</span>
                 <Button variant="outline" size="xs" onClick={() => onCopy(context.prompt)}>
                   <Copy className="size-3.5" />
-                  复制
+                  {t("canvas.copy")}
                 </Button>
               </div>
-              <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed">{context.prompt || "（提示词为空）"}</pre>
+              <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed">{context.prompt || t("canvas.emptyPromptParen")}</pre>
               {isVideo && video?.promptFieldLabel && (
-                <p className="mt-1 text-[11px] text-muted-foreground">提交时写入插件字段「{video.promptFieldLabel}」</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">{t("canvas.writeToPluginField", { field: video.promptFieldLabel })}</p>
               )}
             </div>
           </div>
@@ -150,8 +153,8 @@ function describeImageParams(config: CanvasGenerationConfig) {
   const parts = [modelLabel];
   // gpt-image 系列不提供分辨率档位，展示它只会误导
   if (!isGptImageModel(model)) parts.push(config.customSize || getOutputSizeLabel(config.outputSize));
-  parts.push(config.aspectRatio === "auto" ? "自动比例" : config.aspectRatio);
-  parts.push(`${config.count} 张`);
+  parts.push(config.aspectRatio === "auto" ? translate("canvas.autoAspect") : config.aspectRatio);
+  parts.push(translate("canvas.countImages", { count: config.count }));
   return parts.join(" · ");
 }
 
@@ -161,17 +164,17 @@ function describeImageExtras(config: CanvasGenerationConfig): string[] {
   const chips: string[] = [];
   if (isGptImageModel(model)) {
     const quality = getGptImageQualityOptions(model).find((option) => option.value === config.gptImageQuality)?.label || config.gptImageQuality;
-    const background = GPT_IMAGE_BACKGROUND_OPTIONS.find((option) => option.value === config.gptImageBackground)?.label || config.gptImageBackground;
-    chips.push(`质量：${quality}`, `背景：${background}`);
+    const background = getGptImageBackgroundOptions().find((option) => option.value === config.gptImageBackground)?.label || config.gptImageBackground;
+    chips.push(translate("canvas.qualityChip", { quality }), translate("canvas.bgChip", { background }));
   }
-  if (getSupportsTemperature(model)) chips.push(`温度：${config.temperature.toFixed(2)}`);
+  if (getSupportsTemperature(model)) chips.push(translate("canvas.tempChip", { temp: config.temperature.toFixed(2) }));
   return chips;
 }
 
 /** 视频模式的素材占用摘要：没有素材槽时退回 @ 引用图片数。 */
 function describeVideoSlots(video: CanvasVideoPreviewInfo | null | undefined, context: NodeGenerationContext) {
-  if (!video?.plugin) return `${context.imageCount} 张图片（未安装插件）`;
-  if (!video.slots.length) return "该组合不需要素材";
+  if (!video?.plugin) return translate("canvas.imagesNoPlugin", { count: context.imageCount });
+  if (!video.slots.length) return translate("canvas.noMediaRequiredForCombo");
   return video.slots.map((slot) => `${slot.label} ${slot.count}/${slot.maxCount}`).join(" · ");
 }
 
@@ -193,28 +196,29 @@ export function CanvasBatchGenerationDialog({
   items: CanvasBatchPreviewItem[];
   onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   const validItems = items.filter((item) => item.valid);
   const totalImages = validItems.reduce((sum, item) => sum + item.imageCount, 0);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>批量生成</DialogTitle>
+          <DialogTitle>{t("canvas.batchGenTitle")}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
-          <p className="text-sm">已选择 {items.length} 个配置，其中 {validItems.length} 个可生成，预计产出 {totalImages} 个结果。</p>
+          <p className="text-sm">{t("canvas.batchGenSummary", { total: items.length, valid: validItems.length, results: totalImages })}</p>
           <div className="max-h-64 space-y-1 overflow-auto rounded-md border border-border p-2">
             {items.map((item) => (
               <div key={item.node.id} className="flex items-center justify-between gap-3 rounded px-2 py-1.5 text-xs transition-colors hover:bg-muted/60">
                 <span className="min-w-0 truncate font-medium">{item.node.title}</span>
-                <span className={item.valid ? "shrink-0 text-muted-foreground" : "shrink-0 text-destructive"}>{item.valid ? `${item.imageCount} 个` : item.reason}</span>
+                <span className={item.valid ? "shrink-0 text-muted-foreground" : "shrink-0 text-destructive"}>{item.valid ? t("canvas.batchResultCount", { count: item.imageCount }) : item.reason}</span>
               </div>
             ))}
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
-          <Button disabled={!validItems.length} onClick={onConfirm}>开始生成 {validItems.length} 个配置</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
+          <Button disabled={!validItems.length} onClick={onConfirm}>{t("canvas.batchStartBtn", { count: validItems.length })}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

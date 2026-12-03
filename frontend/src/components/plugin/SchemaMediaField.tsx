@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import { Film, Image as ImageIcon, Loader2, Mic, Music, Plus, Upload, Video, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { MediaLimitsPopover } from '@/components/plugin/MediaLimitsPopover';
 import { useMediaDropZone } from '@/hooks/useMediaDropZone';
@@ -58,6 +59,7 @@ export function SchemaMediaField({
   onPick,
   onRemove,
 }: SchemaMediaFieldProps) {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const kind = (field.kind || 'images') as MediaKind;
   const drop = useMediaDropZone(onPick, busy);
@@ -88,7 +90,7 @@ export function SchemaMediaField({
       <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
         <Icon className={cn('size-3.5', accent)} />
         {label} ({items.length}/{maxCount})
-        {required && <span className="text-destructive">*必填</span>}
+        {required && <span className="text-destructive">{t('plugins.mediaField.required')}</span>}
         {field.hint && style === 'frame' && (
           <span className="text-[11px] font-normal text-muted-foreground">{field.hint}</span>
         )}
@@ -104,7 +106,7 @@ export function SchemaMediaField({
           className={cn('h-6 px-2 text-[11px]', accent)}
         >
           {busy ? <Loader2 className="mr-1 size-3 animate-spin" /> : <Plus className="mr-1 size-3" />}
-          添加
+          {t('plugins.mediaField.add')}
         </Button>
       )}
     </div>
@@ -137,14 +139,14 @@ export function SchemaMediaField({
                 type="button"
                 onClick={() => onRemove(index)}
                 className="ml-1 flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-destructive"
-                aria-label={`移除 ${item.file.name}`}
+                aria-label={t('plugins.mediaField.removeFileAria', { name: item.file.name })}
               >
                 <X className="size-3" />
               </button>
             </div>
           ))}
           {items.length === 0 && (
-            <div className="text-[11px] text-muted-foreground">未添加{label}（可选，可拖入）</div>
+            <div className="text-[11px] text-muted-foreground">{t('plugins.mediaField.emptyChip', { label })}</div>
           )}
         </div>
       ) : (
@@ -167,7 +169,7 @@ export function SchemaMediaField({
                 type="button"
                 onClick={() => onRemove(index)}
                 className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-md bg-black/70 text-white opacity-80 hover:opacity-100"
-                aria-label={`移除${label}${index + 1}`}
+                aria-label={t('plugins.mediaField.removeAria', { label, index: index + 1 })}
               >
                 <X className="size-3" />
               </button>
@@ -190,7 +192,7 @@ export function SchemaMediaField({
                 ? <Loader2 className="size-4 animate-spin text-primary" />
                 : <Upload className="size-4 text-muted-foreground" />}
               <span className="text-[10px] text-muted-foreground">
-                {items.length === 0 ? '选择' : '再加一个'}
+                {items.length === 0 ? t('plugins.mediaField.pick') : t('plugins.mediaField.addMore')}
               </span>
             </button>
           )}

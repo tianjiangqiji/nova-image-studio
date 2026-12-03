@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { fetchAllPromptSources, DEFAULT_CATEGORIES, ALL_CATEGORY, type PromptWithKey } from '@/lib/prompt-gallery-data';
+import { useI18n } from '@/lib/i18n';
 
 const PAGE_SIZE = 12;
 
@@ -21,6 +22,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
   onOpenChange,
   onSelect,
 }: PromptSelectDialogProps) {
+  const { locale, t } = useI18n();
   const [allPrompts, setAllPrompts] = useState<PromptWithKey[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -55,8 +57,10 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
   const filteredPrompts = useMemo(() => {
     let prompts = allPrompts;
 
-    const hasChinese = (text: string) => /[\u4e00-\u9fa5]/.test(text);
-    prompts = prompts.filter(p => hasChinese(p.title) || hasChinese(p.content));
+    if (locale === 'zh-CN') {
+      const hasChinese = (text: string) => /[\u4e00-\u9fa5]/.test(text);
+      prompts = prompts.filter(p => hasChinese(p.title) || hasChinese(p.content));
+    }
 
     if (selectedCategory !== ALL_CATEGORY) {
       prompts = prompts.filter(p => p.category === selectedCategory);
@@ -71,7 +75,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
     }
 
     return prompts;
-  }, [allPrompts, searchQuery, selectedCategory]);
+  }, [allPrompts, locale, searchQuery, selectedCategory]);
 
   const displayedPrompts = useMemo(() => {
     return filteredPrompts.slice(0, displayCount);
@@ -106,9 +110,9 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
       <DialogContent className="max-w-3xl max-h-[80vh] overflow-hidden flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            提示词库
+            {t('promptDialogs.libraryTitle')}
             <span className="text-sm text-muted-foreground">
-              ({filteredPrompts.length} 条)
+              {t('promptDialogs.count', { count: filteredPrompts.length })}
             </span>
           </DialogTitle>
         </DialogHeader>
@@ -117,7 +121,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
-              placeholder="搜索提示词..."
+              placeholder={t('promptDialogs.searchPlaceholder')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9"
@@ -145,7 +149,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
             </div>
           ) : displayedPrompts.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
-              没有找到匹配的提示词
+              {t('promptDialogs.empty')}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-1">
@@ -181,7 +185,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-muted-foreground hover:text-foreground transition-colors"
-                          title="来源"
+                          title={t('promptDialogs.sourceLabel')}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <ExternalLink className="w-3 h-3" />
@@ -190,7 +194,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
                     </div>
                     <Button variant="ghost" size="xs" className="h-6 px-2">
                       <Check className="w-3 h-3 mr-1" />
-                      使用
+                      {t('promptDialogs.use')}
                     </Button>
                   </div>
                 </div>

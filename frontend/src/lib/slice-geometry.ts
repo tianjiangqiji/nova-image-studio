@@ -2,6 +2,7 @@
 // 移植自 imagetoslice/src/ui/services/slice-geometry.js，改写为 TypeScript。
 // 纯函数、不依赖 DOM，可直接单测。所有坐标均为源图像素坐标。
 
+import { t } from './i18n';
 import type { SliceAsset, SlicePlacement, SliceRadii, SliceScreen } from './slice-types';
 
 /** 切图框最小边长（像素）。低于此值的框选被丢弃。 */
@@ -17,17 +18,18 @@ export const MAX_SOURCE_IMAGE_DIMENSION = 4096;
 
 /**
  * 校验源图尺寸是否可进入切图流程。
- * @returns null 表示通过；否则返回可直接展示的中文错误原因。
+ * @returns null 表示通过；否则返回可直接展示的错误原因。
  */
 export function describeSourceImageSizeError(width: number, height: number): string | null {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-    return '图片尺寸无效，请重新选择图片。';
+    return t('slice.errors.invalidDimensions');
   }
   if (width > MAX_SOURCE_IMAGE_DIMENSION || height > MAX_SOURCE_IMAGE_DIMENSION) {
-    return (
-      `图片尺寸为 ${Math.round(width)} × ${Math.round(height)}，`
-      + `当前最大支持 ${MAX_SOURCE_IMAGE_DIMENSION} × ${MAX_SOURCE_IMAGE_DIMENSION}，请缩小后重新上传。`
-    );
+    return t('slice.errors.dimensionsTooLarge', {
+      width: Math.round(width),
+      height: Math.round(height),
+      max: MAX_SOURCE_IMAGE_DIMENSION,
+    });
   }
   return null;
 }

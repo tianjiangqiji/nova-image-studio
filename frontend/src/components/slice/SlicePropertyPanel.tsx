@@ -6,6 +6,7 @@ import { Link2, Unlink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   SLICE_RADIUS_CORNERS,
@@ -15,27 +16,19 @@ import {
 } from '@/lib/slice-geometry';
 import type { SliceAsset, SliceScreen } from '@/lib/slice-types';
 
-/** 切片类型选项（与 SliceAssetPanel 的 TYPE_LABELS 对齐） */
-const TYPE_OPTIONS = [
-  { value: 'manual_slice', label: '手动切图' },
-  { value: 'illustration', label: '插画' },
-  { value: 'icon', label: '图标' },
-  { value: 'complex-decoration', label: '复杂装饰' },
-  { value: 'product', label: '产品图' },
-  { value: 'background', label: '背景' },
-  { value: 'text', label: '文本' },
-  { value: 'button', label: '按钮' },
-  { value: 'card', label: '卡片' },
-  { value: 'navigation', label: '导航' },
-  { value: 'other', label: '其他' },
-];
-
-const CORNER_LABELS: Record<SliceRadiusCorner, string> = {
-  topLeft: '左上',
-  topRight: '右上',
-  bottomRight: '右下',
-  bottomLeft: '左下',
-};
+const SLICE_KIND_KEYS = [
+  'manual_slice',
+  'illustration',
+  'icon',
+  'complex-decoration',
+  'product',
+  'background',
+  'text',
+  'button',
+  'card',
+  'navigation',
+  'other',
+] as const;
 
 /** 多选时若各项取值不同，输入框显示空占位（源项目行为）。 */
 const MIXED = '';
@@ -72,6 +65,7 @@ export function SlicePropertyPanel({
   onRestoreTransparency,
   transparencyBusy,
 }: SlicePropertyPanelProps) {
+  const { t } = useI18n();
   const ids = selected.map((a) => a.id);
   const single = selected.length === 1 ? selected[0] : null;
   const multi = selected.length > 1;
@@ -106,10 +100,21 @@ export function SlicePropertyPanel({
   if (selected.length === 0) {
     return (
       <div className="border-t border-border px-3 py-4 text-center text-xs text-muted-foreground">
-        选中一个切图以编辑其属性
+        {t('slice.props.selectOneHint')}
       </div>
     );
   }
+
+  const typeOptions = SLICE_KIND_KEYS.map((value) => ({
+    value,
+    label: t(`slice.kinds.${value}`),
+  }));
+  const cornerLabels: Record<SliceRadiusCorner, string> = {
+    topLeft: t('slice.props.topLeft'),
+    topRight: t('slice.props.topRight'),
+    bottomRight: t('slice.props.bottomRight'),
+    bottomLeft: t('slice.props.bottomLeft'),
+  };
 
   const radiusMax = single
     ? getSliceFieldMax(single.placement, 'radius', screen)
@@ -149,14 +154,14 @@ export function SlicePropertyPanel({
   return (
     <div className="flex flex-col gap-3 border-t border-border px-3 py-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">切图属性</h3>
-        {multi && <span className="text-[10px] text-muted-foreground">批量编辑 {selected.length} 个</span>}
+        <h3 className="text-sm font-semibold">{t('slice.props.title')}</h3>
+        {multi && <span className="text-[10px] text-muted-foreground">{t('slice.props.batchEditing', { count: selected.length })}</span>}
       </div>
 
-      <Field label="名称">
+      <Field label={t('slice.props.nameLabel')}>
         <CommitInput
           value={sharedName ?? MIXED}
-          placeholder={multi && sharedName === null ? '多个值' : '未命名'}
+          placeholder={multi && sharedName === null ? t('slice.props.multipleValues') : t('slice.unnamed')}
           onCommit={(next) => {
             if (next.trim() === '') return;
             onUpdate(ids, { name: next });
@@ -164,12 +169,12 @@ export function SlicePropertyPanel({
         />
       </Field>
 
-      <Field label="类型">
+      <Field label={t('slice.props.typeLabel')}>
         <Select
           value={sharedType ?? ''}
           onValueChange={(v) => onUpdate(ids, { type: v })}
           options={
-            sharedType === null ? [{ value: '', label: '多个值' }, ...TYPE_OPTIONS] : TYPE_OPTIONS
+            sharedType === null ? [{ value: '', label: t('slice.props.multipleValues') }, ...typeOptions] : typeOptions
           }
         />
       </Field>
@@ -179,7 +184,7 @@ export function SlicePropertyPanel({
           <CommitInput
             type="number"
             value={sharedX === null ? MIXED : String(sharedX)}
-            placeholder={sharedX === null ? '多个值' : undefined}
+            placeholder={sharedX === null ? t('slice.props.multipleValues') : undefined}
             onCommit={(next) => commitPlacement('x', next)}
           />
         </Field>
@@ -187,23 +192,23 @@ export function SlicePropertyPanel({
           <CommitInput
             type="number"
             value={sharedY === null ? MIXED : String(sharedY)}
-            placeholder={sharedY === null ? '多个值' : undefined}
+            placeholder={sharedY === null ? t('slice.props.multipleValues') : undefined}
             onCommit={(next) => commitPlacement('y', next)}
           />
         </Field>
-        <Field label="宽度">
+        <Field label={t('slice.props.widthLabel')}>
           <CommitInput
             type="number"
             value={sharedW === null ? MIXED : String(sharedW)}
-            placeholder={sharedW === null ? '多个值' : undefined}
+            placeholder={sharedW === null ? t('slice.props.multipleValues') : undefined}
             onCommit={(next) => commitPlacement('width', next)}
           />
         </Field>
-        <Field label="高度">
+        <Field label={t('slice.props.heightLabel')}>
           <CommitInput
             type="number"
             value={sharedH === null ? MIXED : String(sharedH)}
-            placeholder={sharedH === null ? '多个值' : undefined}
+            placeholder={sharedH === null ? t('slice.props.multipleValues') : undefined}
             onCommit={(next) => commitPlacement('height', next)}
           />
         </Field>
@@ -211,13 +216,13 @@ export function SlicePropertyPanel({
 
       <div className="space-y-1">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-muted-foreground">圆角 (最大 {radiusMax})</span>
+          <span className="text-xs font-medium text-muted-foreground">{t('slice.props.radiusLabel', { max: radiusMax })}</span>
           <Button
             variant="ghost"
             size="icon-xs"
             onClick={() => setLinkRadius((v) => !v)}
-            title={linkRadius ? '当前：四角联动，点击改为独立' : '当前：四角独立，点击改为联动'}
-            aria-label="切换四角联动"
+            title={linkRadius ? t('slice.props.radiusLinkedTitle') : t('slice.props.radiusUnlinkedTitle')}
+            aria-label={t('slice.props.toggleLinkRadiusAria')}
           >
             {linkRadius ? (
               <Link2 className="size-3.5 text-primary" />
@@ -236,16 +241,16 @@ export function SlicePropertyPanel({
                   ? String(sharedRadii.topLeft)
                   : MIXED
               }
-              placeholder="四角统一"
+              placeholder={t('slice.props.uniformCorners')}
               onCommit={(next) => commitRadius('topLeft', next)}
             />
           ) : (
             SLICE_RADIUS_CORNERS.map((corner) => (
-              <Field key={corner} label={CORNER_LABELS[corner]}>
+              <Field key={corner} label={cornerLabels[corner]}>
                 <CommitInput
                   type="number"
                   value={sharedRadii[corner] === null ? MIXED : String(sharedRadii[corner])}
-                  placeholder={sharedRadii[corner] === null ? '多个值' : undefined}
+                  placeholder={sharedRadii[corner] === null ? t('slice.props.multipleValues') : undefined}
                   onCommit={(next) => commitRadius(corner, next)}
                 />
               </Field>
@@ -256,11 +261,11 @@ export function SlicePropertyPanel({
 
       <div className="flex flex-wrap gap-1">
         <Button variant="outline" size="sm" className="flex-1" onClick={() => onRecrop(ids)}>
-          重新裁剪
+          {t('slice.props.recropBtn')}
         </Button>
         {single && (
           <Button variant="outline" size="sm" className="flex-1" onClick={() => onOpenInpaint(single.id)}>
-            AI 补齐
+            {t('slice.aiInpaintSpace')}
           </Button>
         )}
         {allTransparent ? (
@@ -270,7 +275,7 @@ export function SlicePropertyPanel({
             className="flex-1"
             onClick={() => onRestoreTransparency(ids)}
           >
-            还原透明化
+            {t('slice.restoreOp', { op: t('slice.processOps.transparent') })}
           </Button>
         ) : (
           <Button
@@ -279,17 +284,17 @@ export function SlicePropertyPanel({
             className="flex-1"
             disabled={transparencyBusy}
             onClick={() => onTransparent(ids)}
-            title="用本地算法移除纯色背景，不消耗 AI 额度"
+            title={t('slice.editor.transAllTitle')}
           >
-            {transparencyBusy ? '透明化中…' : '本地透明化'}
+            {transparencyBusy ? t('slice.editor.transparentizing') : t('slice.ctxLocalTransparent', { suffix: '' })}
           </Button>
         )}
       </div>
 
       {single?.reason && (
         <p className="rounded-md bg-muted/50 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
-          AI 判定：{single.reason}
-          {typeof single.confidence === 'number' && ` · 置信度 ${Math.round(single.confidence * 100)}%`}
+          {t('slice.props.aiReason', { reason: single.reason })}
+          {typeof single.confidence === 'number' && t('slice.props.confidence', { percent: Math.round(single.confidence * 100) })}
         </p>
       )}
     </div>

@@ -7,6 +7,7 @@ import {
   isSvgMimeType,
   sanitizeSvgMarkup,
 } from '@/lib/svg-preview';
+import { t } from '@/lib/i18n';
 
 /** 素材 AI 描述送视觉模型前的统一分辨率：长边 1024（1K）。 */
 export const SVG_RASTER_MAX_EDGE = 1024;
@@ -28,11 +29,11 @@ export function getSvgRasterSize(
 /** jsdom 与部分旧 WebView 的 Blob 没有 text()，统一走 FileReader 兼容。 */
 async function readBlobText(blob: Blob): Promise<string> {
   if (typeof blob.text === 'function') return blob.text();
-  if (typeof FileReader === 'undefined') throw new Error('当前环境不支持读取 Blob 文本');
+  if (typeof FileReader === 'undefined') throw new Error(t('slice.errors.blobTextUnsupported'));
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('Blob 读取失败'));
+    reader.onerror = () => reject(reader.error ?? new Error(t('slice.errors.blobReadFailed')));
     reader.readAsText(blob);
   });
 }

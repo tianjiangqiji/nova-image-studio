@@ -20,12 +20,13 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { AttachmentChips } from '@/components/AttachmentChips';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { cn } from '@/lib/utils';
+import { t, useI18n } from '@/lib/i18n';
 import { prepareUploadImage } from '@/lib/upload-image-cache';
 import { streamReversePrompt, type StreamReverseHandle } from '@/lib/reverse-prompt-client';
 import {
   DEFAULT_REVERSE_MODE,
   getDefaultReversePromptModelId,
-  REVERSE_PROMPT_MODE_OPTIONS,
+  getReversePromptModeOptions,
   getReversePromptModelOptionsList,
   getReverseModelOption,
   getReverseModeOption,
@@ -70,7 +71,7 @@ interface ReverseResult {
 }
 
 function getOptimizationBadge(originalSize: number, processedSize: number, cacheHit: boolean): string | undefined {
-  if (cacheHit) return '缓存';
+  if (cacheHit) return t('reversePrompt.cacheBadge');
   if (originalSize <= 0 || processedSize >= originalSize) return undefined;
   const savedPercent = Math.round((1 - processedSize / originalSize) * 100);
   return savedPercent >= 5 ? `-${savedPercent}%` : undefined;
@@ -83,6 +84,7 @@ interface ReversePromptFormProps {
 }
 
 export function ReversePromptForm({ wideMode = false, disabled = false, onConfigureApiKey }: ReversePromptFormProps) {
+  const { t: tr } = useI18n();
   const [model, setModel] = useState<ReversePromptModelId>(getDefaultReversePromptModelId());
   const [mode, setMode] = useState<ReversePromptMode>(DEFAULT_REVERSE_MODE);
   const [settingsReady, setSettingsReady] = useState(false);
@@ -173,7 +175,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
   const processFiles = useCallback(async (files: FileList | File[]) => {
     const arr = Array.from(files).filter(f => f.type.startsWith('image/'));
     if (arr.length === 0) {
-      setUploadError('请选择图像文件');
+      setUploadError(tr('reversePrompt.errors.selectImage'));
       return;
     }
     // 只取第一张
@@ -184,7 +186,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
     try {
       const optimized = await prepareUploadImage(file);
       if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-        setUploadError(`文件过大: ${file.name}，压缩后仍超过 10MB`);
+        setUploadError(tr('reversePrompt.errors.fileTooLarge', { name: file.name }));
         return;
       }
       const nextFile = {
@@ -198,11 +200,11 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       setPendingFile(nextFile);
       void saveReverseDraft(nextFile);
     } catch {
-      setUploadError('文件读取失败');
+      setUploadError(tr('reversePrompt.errors.fileReadFailed'));
     } finally {
       setUploading(false);
     }
-  }, []);
+  }, [tr]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -318,7 +320,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
           }
         },
         onError: (err) => {
-          setError(err.message || '反推失败，请稍后重试');
+          setError(err.message || tr('reversePrompt.errors.reverseFailed'));
           setCurrentResult(prev => {
             if (prev && prev.text.length > 0) {
               // 失败时如果有内容也持久化
@@ -369,7 +371,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       setCopyState(slot);
       setTimeout(() => setCopyState(prev => (prev === slot ? null : prev)), 1500);
     } catch {
-      setError('复制失败，请手动选择文字复制');
+      setError(tr('reversePrompt.errors.copyFailed'));
     }
   };
 
@@ -381,6 +383,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
 
   const canSubmit = !!pendingFile && !disabled && !uploading && !streaming;
   const reverseModelOptions = getReversePromptModelOptionsList();
+  const reverseModeOptions = getReversePromptModeOptions();
   const modelLabel = getReverseModelOption(model).label;
   const modeOption = getReverseModeOption(mode);
 
@@ -400,12 +403,12 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
               <Info className="h-5 w-5" />
             </div>
             <div className="max-w-md">
-              <p className="text-base font-medium text-foreground">需要先配置令牌</p>
+              <p className="text-base font-medium text-foreground">{tr('reversePrompt.needKeyTitle')}</p>
               <p className="mt-2 text-sm text-muted-foreground">
-                请先在设置中配置 Nova API 密钥，配置完成后即可使用反推提示词功能。
+                {tr('reversePrompt.needKeyDesc')}
               </p>
             </div>
-            <Button onClick={() => setMissingApiKeyDialogOpen(true)}>配置</Button>
+            <Button onClick={() => setMissingApiKeyDialogOpen(true)}>{tr('reversePrompt.configureBtn')}</Button>
           </div>
         ) : (
           <>
@@ -432,11 +435,11 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                 />
                 <CloudUpload className={cn('w-6 h-6 mx-auto mb-1', isDragOver ? 'text-primary' : 'text-muted-foreground')} />
                 <p className="text-sm font-medium">
-                  {uploading ? '读取中...' : isDragOver ? '将图像拖放到这里' : '拖放参考图到此处'}
+                  {uploading ? tr('reversePrompt.uploadReading') : isDragOver ? tr('reversePrompt.uploadDrop') : tr('reversePrompt.uploadPrompt')}
                 </p>
-                <p className="text-xs text-muted-foreground">点击选择 · 拖放 · Ctrl+V 粘贴 · 仅支持单张</p>
+                <p className="text-xs text-muted-foreground">{tr('reversePrompt.uploadHint')}</p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {pendingFile ? '已上传 1 / 1 张（再次选择会替换）' : '0 / 1 张'}
+                  {pendingFile ? tr('reversePrompt.uploadSelected') : tr('reversePrompt.uploadEmpty')}
                 </p>
               </div>
             </div>
@@ -447,7 +450,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                   files={[pendingFile]}
                   onRemove={handleRemoveFile}
                   sourceKind="reverse-prompt"
-                  sourceLabel="反推提示词上传图"
+                  sourceLabel={tr('reversePrompt.uploadSourceLabel')}
                   showDownload={false}
                   showCopy
                   showUseAsReference={false}
@@ -461,7 +464,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
               <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
                 <PopoverTrigger
                   className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-                  title="模型选择"
+                  title={tr('reversePrompt.modelSelectTitle')}
                 >
                   <Sparkles className="h-3 w-3" />
                   <span className="shrink-0 truncate text-[11px]">{modelLabel}</span>
@@ -492,13 +495,13 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
               <Popover open={modePopoverOpen} onOpenChange={setModePopoverOpen}>
                 <PopoverTrigger
                   className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-                  title="反推模式"
+                  title={tr('reversePrompt.modeSelectTitle')}
                 >
                   <ScanSearch className="h-3 w-3" />
                   <span className="shrink-0 truncate text-[11px]">{modeOption.label}</span>
                 </PopoverTrigger>
                 <PopoverContent className="w-48 p-1" align="start">
-                  {REVERSE_PROMPT_MODE_OPTIONS.map((option) => (
+                  {reverseModeOptions.map((option) => (
                     <button
                       key={option.value}
                       onClick={() => {
@@ -525,7 +528,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                   size="icon"
                   onClick={handleClearDraft}
                   disabled={disabled || (!pendingFile && !uploadError)}
-                  title="清空已上传图片"
+                  title={tr('reversePrompt.clearUploadTitle')}
                 >
                   <X className="w-5 h-5" />
                 </Button>
@@ -534,7 +537,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                     onClick={handleAbort}
                     size="icon"
                     variant="destructive"
-                    title="停止反推"
+                    title={tr('reversePrompt.stopTitle')}
                   >
                     <Square className="w-4 h-4" />
                   </Button>
@@ -543,7 +546,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                     onClick={handleSubmit}
                     disabled={!canSubmit}
                     size="icon"
-                    title="开始反推提示词"
+                    title={tr('reversePrompt.startTitle')}
                   >
                     {uploading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowUp className="w-5 h-5" />}
                   </Button>
@@ -567,14 +570,14 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       {wideMode && !disabled && !currentResult && !previousResult && (
         <div className="flex min-h-60 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-card/40 p-8 text-center">
           <ScanSearch className="h-7 w-7 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">反推结果会显示在这里</p>
+          <p className="text-sm text-muted-foreground">{tr('reversePrompt.emptyPlaceholder')}</p>
         </div>
       )}
 
       {/* 当前结果 */}
       {currentResult && (
         <ResultPanel
-          title="反推结果"
+          title={tr('reversePrompt.currentResultTitle')}
           result={currentResult}
           streaming={streaming}
           copied={copyState === 'current'}
@@ -593,7 +596,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
           >
             <span className="flex items-center gap-2">
               {previousExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-              <span>上次结果</span>
+              <span>{tr('reversePrompt.previousResultTitle')}</span>
               <span className="text-xs text-muted-foreground">
                 · {getReverseModelOption(previousResult.model).label} · {getReverseModeOption(previousResult.mode).label}
               </span>
@@ -602,7 +605,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
           {previousExpanded && (
             <div className="border-t border-border px-4 pb-4 pt-3">
               <ResultPanel
-                title="上次结果"
+                title={tr('reversePrompt.previousResultTitle')}
                 result={previousResult}
                 streaming={false}
                 inline
@@ -635,6 +638,7 @@ interface ResultPanelProps {
 }
 
 function ResultPanel({ title, result, streaming, copied, inline, onCopy, onAbort }: ResultPanelProps) {
+  const { t: tr } = useI18n();
   const modelLabel = getReverseModelOption(result.model).label;
   const modeLabel = getReverseModeOption(result.mode).label;
   const isEmpty = result.text.length === 0;
@@ -650,18 +654,18 @@ function ResultPanel({ title, result, streaming, copied, inline, onCopy, onAbort
           {streaming && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-primary">
               <Loader2 className="w-3 h-3 animate-spin" />
-              <span>生成中</span>
+              <span>{tr('reversePrompt.generating')}</span>
             </span>
           )}
           {result.aborted && (
-            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-warning">已停止</span>
+            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-warning">{tr('reversePrompt.stopped')}</span>
           )}
         </div>
         <div className="flex items-center gap-1">
           {onAbort && (
-            <Button variant="outline" size="xs" className="gap-1" onClick={onAbort} title="停止生成">
+            <Button variant="outline" size="xs" className="gap-1" onClick={onAbort} title={tr('reversePrompt.stopGeneratingTitle')}>
               <Square className="w-3 h-3" />
-              <span>停止</span>
+              <span>{tr('reversePrompt.stopBtn')}</span>
             </Button>
           )}
           <Button
@@ -670,10 +674,10 @@ function ResultPanel({ title, result, streaming, copied, inline, onCopy, onAbort
             className="gap-1"
             onClick={onCopy}
             disabled={isEmpty}
-            title="复制全文"
+            title={tr('reversePrompt.copyFullTitle')}
           >
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copied ? '已复制' : '复制'}</span>
+            <span>{copied ? tr('common.copied') : tr('common.copy')}</span>
           </Button>
         </div>
       </div>
@@ -684,7 +688,7 @@ function ResultPanel({ title, result, streaming, copied, inline, onCopy, onAbort
           showWaitingHint && 'text-muted-foreground italic'
         )}
       >
-        {showWaitingHint ? '正在思考与生成中，请稍候...' : (result.text || '（无内容）')}
+        {showWaitingHint ? tr('reversePrompt.waitingHint') : (result.text || tr('reversePrompt.noContent'))}
         {streaming && !isEmpty && (
           <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-primary/70" />
         )}

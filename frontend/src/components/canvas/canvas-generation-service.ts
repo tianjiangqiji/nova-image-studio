@@ -13,6 +13,7 @@ import { compressReferenceDataUrl } from "./lib/image-utils";
 import { uploadImage } from "./lib/image-storage";
 import type { CanvasGenerationConfig } from "./types";
 import type { ReferenceImage } from "./types-media";
+import { t } from "@/lib/i18n";
 
 export type { CanvasGenerationConfig };
 
@@ -30,7 +31,7 @@ export type CanvasGeneratedImage = {
 
 export class CanvasApiKeyMissingError extends Error {
   constructor() {
-    super("请先配置 API 密钥");
+    super(t("missingApiKey.title"));
     this.name = "CanvasApiKeyMissingError";
   }
 }
@@ -97,13 +98,13 @@ export async function pollNodeTask(
     if (task.status === "completed" || task.status === "failed" || task.status === "expired") {
       const images = task.result?.images || [];
       if (task.status !== "completed" || images.length === 0) {
-        throw new Error(task.error || (task.status === "expired" ? "该任务已超出取回时间" : "生成失败"));
+        throw new Error(task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")));
       }
       const stored = await Promise.all(images.map((image) => storeResultImage(image)));
       if (stored.every((item) => item.cacheStatus === "cached")) void ackNovaTask(taskId);
       return stored;
     }
-    if (Date.now() > deadline) throw new Error("生成超时，请稍后重试");
+    if (Date.now() > deadline) throw new Error(t("canvas.genTimeout"));
     await delay(POLL_INTERVAL, signal);
   }
 }
@@ -117,7 +118,7 @@ export async function checkExistingTask(taskId: string, maxDownloadRetries = 3):
     return { status: "completed", images: stored };
   }
   if (task.status === "failed" || task.status === "expired") {
-    return { status: task.status, error: task.error || (task.status === "expired" ? "该任务已超出取回时间" : "生成失败") };
+    return { status: task.status, error: task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")) };
   }
   return { status: task.status };
 }
@@ -164,7 +165,7 @@ export async function generateCanvasImages(args: {
 /** 结果可能是 data URL 或 `URL:/api/nova/images/...`；统一下载为 blob 存入本地 IndexedDB。 */
 async function storeResultImage(image: string, maxDownloadRetries = 3): Promise<CanvasGeneratedImage> {
   const realUrl = image.startsWith("URL:") ? image.slice(4) : image;
-  if (!realUrl) throw new Error("生成结果地址为空");
+  if (!realUrl) throw new Error(t("canvas.genResultUrlEmpty"));
   try {
     const blob = await fetchImageAsBlob(realUrl, maxDownloadRetries);
     const stored = await uploadImage(blob);

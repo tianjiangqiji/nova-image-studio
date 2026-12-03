@@ -1,6 +1,7 @@
 'use client';
 
 import { Component, type ReactNode } from 'react';
+import { t } from '@/lib/i18n';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -43,22 +44,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <div className="flex flex-col items-center justify-center min-h-[200px] p-8 text-center">
           <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 max-w-md">
-            <h2 className="text-lg font-semibold text-destructive mb-2">页面渲染出错</h2>
+            <h2 className="text-lg font-semibold text-destructive mb-2">{t('errorBoundary.title')}</h2>
             <p className="text-sm text-muted-foreground mb-4">
-              {this.state.error?.message || '发生了未知错误'}
+              {this.state.error?.message || t('errorBoundary.description')}
             </p>
             <div className="flex gap-3 justify-center">
               <button
                 onClick={this.handleReset}
                 className="px-4 py-2 text-sm rounded-md border border-border hover:bg-accent transition-colors"
               >
-                重试
+                {t('errorBoundary.retry')}
               </button>
               <button
                 onClick={this.handleReload}
                 className="px-4 py-2 text-sm rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
               >
-                刷新页面
+                {t('errorBoundary.reload')}
               </button>
             </div>
           </div>

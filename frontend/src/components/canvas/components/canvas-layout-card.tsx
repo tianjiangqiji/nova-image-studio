@@ -11,14 +11,9 @@ import {
   type LayoutSpec,
 } from "@/lib/layout-spec";
 import type { CanvasNodeData } from "../types";
+import { useI18n } from "@/lib/i18n";
 
 type LayoutCardTab = "preview" | "json" | "prompt";
-
-const TABS: { value: LayoutCardTab; label: string; icon: typeof ImageIcon }[] = [
-  { value: "preview", label: "预览", icon: ImageIcon },
-  { value: "json", label: "JSON", icon: Braces },
-  { value: "prompt", label: "文字", icon: Type },
-];
 
 /**
  * 构图卡片：画布上的构图规范容器。
@@ -32,17 +27,24 @@ export function CanvasLayoutCardBody({
   data: CanvasNodeData;
   onSelectNode: (nodeId: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const [tab, setTab] = useState<LayoutCardTab>("preview");
   const spec = data.metadata?.layoutSpec as LayoutSpec | undefined;
 
+  const tabs: { value: LayoutCardTab; label: string; icon: typeof ImageIcon }[] = [
+    { value: "preview", label: t("canvas.layoutTabPreview"), icon: ImageIcon },
+    { value: "json", label: "JSON", icon: Braces },
+    { value: "prompt", label: t("canvas.layoutTabPrompt"), icon: Type },
+  ];
+
   const referenceImage = useMemo(() => (spec ? renderLayoutReferenceImage(spec) : null), [spec]);
   const json = useMemo(() => (spec ? stringifyLayoutSpec(spec) : ""), [spec]);
-  const promptSection = useMemo(() => (spec ? buildLayoutPromptSection(spec) : ""), [spec]);
+  const promptSection = useMemo(() => (spec ? buildLayoutPromptSection(spec, locale) : ""), [locale, spec]);
 
   if (!spec) {
     return (
       <div className="grid h-full w-full place-items-center px-3 text-center text-[11px] text-muted-foreground">
-        构图数据缺失
+        {t("canvas.layoutDataMissing")}
       </div>
     );
   }
@@ -50,7 +52,7 @@ export function CanvasLayoutCardBody({
   return (
     <div className="flex h-full w-full flex-col" onPointerDown={() => onSelectNode(data.id)}>
       <div className="flex shrink-0 items-center gap-1 px-2 pt-1.5" data-canvas-no-zoom>
-        {TABS.map((item) => {
+        {tabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.value;
           return (
@@ -75,7 +77,7 @@ export function CanvasLayoutCardBody({
           );
         })}
         <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-          {spec.objects.length} 个物体
+          {t("canvas.layoutObjectsCount", { count: spec.objects.length })}
         </span>
       </div>
 
@@ -85,14 +87,14 @@ export function CanvasLayoutCardBody({
             <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-md border border-border/60 bg-muted/20">
               <img
                 src={referenceImage}
-                alt="构图预览"
+                alt={t("canvas.layoutPreviewAlt")}
                 className="max-h-full max-w-full object-contain"
                 draggable={false}
               />
             </div>
           ) : (
             <div className="grid h-full w-full place-items-center text-[11px] text-muted-foreground">
-              当前环境无法渲染预览图
+              {t("imageGen.cannotRenderRefInEnv")}
             </div>
           ))}
 
@@ -104,7 +106,7 @@ export function CanvasLayoutCardBody({
 
         {tab === "prompt" && (
           <pre className="h-full w-full overflow-auto whitespace-pre-wrap rounded-md border border-border/60 bg-muted/30 p-1.5 text-[10px] leading-relaxed text-muted-foreground">
-            {promptSection || "（空白构图）"}
+            {promptSection || t("canvas.emptyLayoutParen")}
           </pre>
         )}
       </div>

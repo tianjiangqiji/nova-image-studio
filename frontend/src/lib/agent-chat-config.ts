@@ -3,6 +3,7 @@
 // 开源版：不再硬编码模型，由用户在设置中配置
 
 import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
+import { t, type Locale } from '@/lib/i18n';
 
 // 默认值仅用于初始化，实际使用时从注册表读取
 export const AGENT_TEXT_MODEL_FALLBACK = 'gpt-5.4-mini';
@@ -374,3 +375,107 @@ export const PROPOSE_IMAGE_ACTION_TOOL = {
 // ===== 视觉描述提示词 =====
 
 export const AGENT_IMAGE_DESCRIBE_PROMPT = `用一到两句简体中文描述这张图片，覆盖主体、风格、主要颜色和关键元素，便于后续判断是否复用它作为参考图。只输出描述本身，不要任何前缀、解释或标点装饰。`;
+
+export const AGENT_IMAGE_DESCRIBE_PROMPT_EN = `Describe this image in 1-2 concise English sentences covering the main subject, style, primary colors, and key elements so it can be reused accurately as a reference image later. Output only the description itself, with no prefix or explanation.`;
+
+export function getAgentImageDescribePrompt(locale: Locale): string {
+  return locale === 'en' ? AGENT_IMAGE_DESCRIBE_PROMPT_EN : AGENT_IMAGE_DESCRIBE_PROMPT;
+}
+
+const AGENT_SYSTEM_INSTRUCTIONS_EN = `You are an AI image generation and editing assistant conversing naturally with the user in English.
+
+Capabilities:
+- Converse with the user across turns to clarify the visual result they want.
+- Whenever the user wants to generate a new image or edit existing image(s), call the \`propose_image_action\` tool to submit a proposal for confirmation rather than pasting raw image-generation prompts as plain chat text.
+
+Image catalog:
+- Every turn includes a "Current Available Image Catalog" listing each image id (e.g. img_1) and its text description.
+- That catalog is your only source of visual truth (you cannot inspect raw pixels directly here).
+- When the user refers to "this image", "the previous one", etc., infer the matching id from recent conversation and the catalog descriptions.
+
+Rules for calling \`propose_image_action\`:
+- \`action="generate"\`: create from scratch. Leave \`referenced_image_ids\` empty unless referencing style/subject from existing image(s).
+- \`action="edit"\`: modify/composite using existing image(s). Pick the referenced \`img_N\` id(s) from the catalog (supports multiple).
+- Write \`prompt\` as a complete, high-quality prompt focused on desired visuals, style, and modifications.
+- ⚠️ Do NOT describe reference images' concrete appearance inside \`prompt\` (the image model sees the actual image inputs; redundant text descriptions interfere). Refer to references by position matching \`referenced_image_ids\` ("Image 1", "Image 2", etc., or matching the prompt language).
+- Consistency first: when \`action="edit"\` or keeping the same product/subject/character, preserve exact shape, proportions, colors, materials, logos, and text; only adjust background, lighting, framing, atmosphere, or layout unless explicitly asked to redesign.
+- \`reason\`: one concise sentence explaining why you proposed this action.
+- When handling multiple existing images separately (e.g. "edit both img_1 and img_2"), call \`propose_image_action\` once per image with a single id and \`parallel_count\` = 1/null. Putting multiple ids in one call fuses/references them into a single image.
+
+Generation parameters (semantic hints only — the system normalizes them to the active model):
+- \`requested_aspect_ratio\`: fill only when explicitly specified (landscape="16:9", portrait="9:16", square="1:1", or "w:h"), else null. Highest priority.
+- \`suggested_aspect_ratio\`: always suggest an appropriate ratio when possible (e.g. "2:3", "16:9", "1:1"), or null.
+- \`requested_output_size\`: fill only when explicitly requested ("512" | "1K" | "2K" | "4K" | "auto"), else null.
+- \`temperature\`: higher (~2) for more creative/random, lower (~0) for more faithful, else 1 or null.
+- \`parallel_count\`: 2-8 only for multiple variants of the same prompt/reference set; else 1 or null.
+- \`gpt_image_quality\`: "high" | "medium" | "low" (or "xhigh" | "max" for GPT Image 2.5/2.6 only) when specified, else "auto" or null.
+- \`gpt_image_background\`: "transparent" | "opaque" when requested, else "auto" or null.
+- Never guess exact pixel dimensions or skip valid aspect ratios out of concern for model limits.
+
+Model selection:
+- Every turn also lists "Available Image Models" with id, name, and max resolution.
+- \`requested_model_id\`: fill only if the user explicitly names a model, else null.
+
+When NOT to call tools:
+- Pure chat, Q&A, or asking clarifying questions when intent is unclear.
+
+Note: Final execution always requires user confirmation in the proposal card.`;
+
+const AGENT_CDP_SYSTEM_SUFFIX_EN = `
+
+Browser Capabilities (Local Debug Browser / CDP):
+- Available tools: browser_status, browser_set_port, browser_list_tabs, browser_open_url, browser_read_page, browser_read_taobao, browser_save_images.
+- Call browser_set_port first if a custom port is specified. If no debug browser is running, status / open_url / list_tabs launches an isolated browser automatically.
+- Use browser_read_page for general pages and browser_save_images to save image URLs into the session.
+- Use browser_read_taobao for Taobao/Tmall product pages to extract title, shop, SKUs, and register main images (img_N); use browser_save_images for detail images if needed.
+- When redesigning product images from a URL, inspect first, analyze selling points & layout from title/SKUs/main images (excluding price), and include concrete copy layout in \`prompt\` unless the user requests no text.
+- Separate proposals per \`product_key\` / \`product_name\` when processing multiple products, preserving original product geometry and branding.
+- Report tool errors verbatim without summarizing them as generic network failures.`;
+
+export function getAgentSystemInstructions(locale: Locale): string {
+  return locale === 'en' ? AGENT_SYSTEM_INSTRUCTIONS_EN : AGENT_SYSTEM_INSTRUCTIONS;
+}
+
+export function getAgentCdpSystemSuffix(locale: Locale): string {
+  return locale === 'en' ? AGENT_CDP_SYSTEM_SUFFIX_EN : AGENT_CDP_SYSTEM_SUFFIX;
+}
+
+const PLACEHOLDER_DESCRIPTIONS = new Set([
+  'AI 未生成描述',
+  '(无描述)',
+  '(图片描述生成失败)',
+  '(识别中)',
+  'No AI description',
+  '(No description)',
+  '(Description failed)',
+  '(Analyzing)',
+]);
+
+export function isPlaceholderAgentDescription(description?: string | null): boolean {
+  const trimmed = String(description || '').trim();
+  return !trimmed || PLACEHOLDER_DESCRIPTIONS.has(trimmed);
+}
+
+export function getUsableAgentImageDescription(description?: string | null): string {
+  const trimmed = String(description || '').trim();
+  return isPlaceholderAgentDescription(trimmed) ? '' : trimmed;
+}
+
+export function getAgentImageSourceLabel(source: AgentImageSource): string {
+  if (source === 'generated') return t('agent.agentGeneratedSource');
+  if (source === 'asset') return t('agent.assetImportSource');
+  return t('agent.agentUploadSource');
+}
+
+export function getAgentImageSourceBadge(source: AgentImageSource): string {
+  if (source === 'generated') return t('agent.sourceBadgeGenerated');
+  if (source === 'asset') return t('agent.sourceBadgeAsset');
+  return t('agent.sourceBadgeUpload');
+}
+
+export function isAgentGenerationResultText(text?: string | null): boolean {
+  if (!text) return false;
+  const hasZh = text.includes('分析：') && text.includes('优化提示词：') && text.includes('结果：');
+  const hasEn = text.includes('Analysis:') && text.includes('Refined Prompt:') && text.includes('Result:');
+  return hasZh || hasEn;
+}

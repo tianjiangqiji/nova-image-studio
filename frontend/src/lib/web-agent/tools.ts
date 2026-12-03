@@ -5,6 +5,7 @@
 // 模型不能扩张自己的操作面，预览也就永远加载得到所有引用。
 
 import type { NovaAgentToolDef } from '@/lib/nova-agent-protocol';
+import { getLocale } from '@/lib/i18n';
 import {
   applyEdits,
   isReplicaFilePath,
@@ -164,8 +165,10 @@ export function executeWebAgentTool(
       path,
       summary:
         result.totalLines === 0
-          ? `已阅读 ${path}（空文件）`
-          : `已阅读 ${path}（${result.startLine}-${result.endLine} 行，共 ${result.totalLines} 行）`,
+          ? (getLocale() === 'en' ? `Read ${path} (empty)` : `已阅读 ${path}（空文件）`)
+          : (getLocale() === 'en'
+            ? `Read ${path} (lines ${result.startLine}-${result.endLine} of ${result.totalLines})`
+            : `已阅读 ${path}（${result.startLine}-${result.endLine} 行，共 ${result.totalLines} 行）`),
     };
   }
 
@@ -185,10 +188,15 @@ export function executeWebAgentTool(
     const result = applyEdits(files[path], edits);
     if (!result.ok) return fail('edit', path, result.error, files);
 
+    const isEn = getLocale() === 'en';
     const first = result.changed[0];
     const range = result.changed.length === 1 && first
-      ? `${first.oldStart}-${first.oldEnd} 行 → ${first.inserted} 行`
-      : `${result.changed.length} 处改动`;
+      ? (isEn
+        ? `lines ${first.oldStart}-${first.oldEnd} -> ${first.inserted}`
+        : `${first.oldStart}-${first.oldEnd} 行 → ${first.inserted} 行`)
+      : (isEn
+        ? `${result.changed.length} edits`
+        : `${result.changed.length} 处改动`);
 
     return {
       output: JSON.stringify({
@@ -208,7 +216,7 @@ export function executeWebAgentTool(
       ok: true,
       kind: 'edit',
       path,
-      summary: `已编辑 ${path}（${range}）`,
+      summary: isEn ? `Edited ${path} (${range})` : `已编辑 ${path}（${range}）`,
     };
   }
 

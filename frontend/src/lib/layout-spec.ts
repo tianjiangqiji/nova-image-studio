@@ -4,6 +4,8 @@
 
 export const LAYOUT_SPEC_VERSION = 1;
 
+import { getLocale, type Locale } from '@/lib/i18n';
+
 /** 单个包围盒的最小边长，避免拖出零面积框 */
 export const MIN_LAYOUT_BOX_SIZE = 0.02;
 
@@ -61,7 +63,7 @@ export interface LayoutSpec {
   relations: LayoutRelation[];
 }
 
-const RELATION_LABELS: Record<LayoutRelationType, string> = {
+const RELATION_LABELS_ZH: Record<LayoutRelationType, string> = {
   'left-of': '左侧',
   'right-of': '右侧',
   above: '上方',
@@ -69,6 +71,16 @@ const RELATION_LABELS: Record<LayoutRelationType, string> = {
   overlaps: '部分重叠',
   behind: '后方',
   'in-front-of': '前方',
+};
+
+const RELATION_LABELS_EN: Record<LayoutRelationType, string> = {
+  'left-of': 'to the left of',
+  'right-of': 'to the right of',
+  above: 'above',
+  below: 'below',
+  overlaps: 'partially overlapping',
+  behind: 'behind',
+  'in-front-of': 'in front of',
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -143,9 +155,10 @@ export function boxFromPoints(ax: number, ay: number, bx: number, by: number): L
 /** 生成不与现有物体重名的默认标签 */
 export function nextLayoutLabel(objects: LayoutObject[]): string {
   const used = new Set(objects.map((item) => item.label));
+  const prefix = getLocale() === 'en' ? 'Object ' : '物体';
   let index = 1;
-  while (used.has(`物体${index}`)) index += 1;
-  return `物体${index}`;
+  while (used.has(`${prefix}${index}`)) index += 1;
+  return `${prefix}${index}`;
 }
 
 /** 生成未被占用的物体 id */
@@ -404,57 +417,64 @@ export function deriveLayoutRelations(objects: LayoutObject[]): LayoutRelation[]
   return relations;
 }
 
-/** 中文方位短语，例如「左侧」「中央」「右侧偏上」 */
-export function describeLayoutPosition(box: LayoutBox): string {
+export function describeLayoutPosition(box: LayoutBox, locale: Locale = getLocale()): string {
+  const isEn = locale === 'en';
   const { cx, cy } = getBoxCenter(box);
-  let horizontal = '中央';
-  if (cx < COLUMN_EDGES[0]) horizontal = '左侧';
-  else if (cx > COLUMN_EDGES[1]) horizontal = '右侧';
+  let horizontal = isEn ? 'center' : '中央';
+  if (cx < COLUMN_EDGES[0]) horizontal = isEn ? 'left' : '左侧';
+  else if (cx > COLUMN_EDGES[1]) horizontal = isEn ? 'right' : '右侧';
 
   let vertical = '';
-  if (cy < ROW_EDGES[0]) vertical = '偏上';
-  else if (cy > ROW_EDGES[1]) vertical = '偏下';
+  if (cy < ROW_EDGES[0]) vertical = isEn ? 'upper' : '偏上';
+  else if (cy > ROW_EDGES[1]) vertical = isEn ? 'lower' : '偏下';
 
+  if (isEn) {
+    return vertical ? `${vertical}-${horizontal}` : horizontal;
+  }
   return `${horizontal}${vertical}`;
 }
 
-/** 相对尺寸分档，按等效边长（sqrt 面积）判断，更贴近视觉感受 */
-export function describeLayoutSize(box: LayoutBox): string {
+export function describeLayoutSize(box: LayoutBox, locale: Locale = getLocale()): string {
+  const isEn = locale === 'en';
   const edge = Math.sqrt(getBoxArea(box));
-  if (edge < SIZE_EDGES[0]) return '较小';
-  if (edge < SIZE_EDGES[1]) return '中等';
-  return '较大';
+  if (edge < SIZE_EDGES[0]) return isEn ? 'small' : '较小';
+  if (edge < SIZE_EDGES[1]) return isEn ? 'medium' : '中等';
+  return isEn ? 'large' : '较大';
 }
 
 function formatRange(start: number, length: number): string {
   return `${roundPercent(start)}%–${roundPercent(start + length)}%`;
 }
 
-function describeRelationLine(relation: LayoutRelation, labelById: Map<string, string>): string {
+function describeRelationLine(relation: LayoutRelation, labelById: Map<string, string>, locale: Locale = getLocale()): string {
   const from = labelById.get(relation.from) ?? relation.from;
   const to = labelById.get(relation.to) ?? relation.to;
-  return `${from} 位于 ${to} ${RELATION_LABELS[relation.type]}`;
+  if (locale === 'en') {
+    return `${from} is ${RELATION_LABELS_EN[relation.type]} ${to}`;
+  }
+  return `${from} 位于 ${to} ${RELATION_LABELS_ZH[relation.type]}`;
 }
 
-/**
- * 渲染成中文布局段落。
- * 位置百分比足够精确，空间关系只作为辅助，因此限制条数避免提示词过长。
- */
-export function buildLayoutPromptSection(spec: LayoutSpec): string {
+export function buildLayoutPromptSection(spec: LayoutSpec, locale: Locale = getLocale()): string {
   if (isLayoutSpecEmpty(spec)) return '';
 
+  const isEn = locale === 'en';
   const ratio = spec.aspectRatio || '1:1';
   const lines: string[] = [
-    `【构图规范 v${LAYOUT_SPEC_VERSION}】画布比例 ${ratio}。请严格按以下位置与相对尺寸构图：`,
+    isEn
+      ? `[Layout Spec v${LAYOUT_SPEC_VERSION}] Aspect ratio ${ratio}. Compose strictly following these positions and relative sizes:`
+      : `【构图规范 v${LAYOUT_SPEC_VERSION}】画布比例 ${ratio}。请严格按以下位置与相对尺寸构图：`,
   ];
 
   spec.objects.forEach((item, index) => {
-    const position = describeLayoutPosition(item.box);
-    const size = describeLayoutSize(item.box);
+    const position = describeLayoutPosition(item.box, locale);
+    const size = describeLayoutSize(item.box, locale);
     const horizontal = formatRange(item.box.x, item.box.w);
     const vertical = formatRange(item.box.y, item.box.h);
     lines.push(
-      `${index + 1}. ${item.label}（${position}，尺寸${size}）：水平 ${horizontal}，垂直 ${vertical}`,
+      isEn
+        ? `${index + 1}. ${item.label} (${position}, ${size} size): horizontal ${horizontal}, vertical ${vertical}`
+        : `${index + 1}. ${item.label}（${position}，尺寸${size}）：水平 ${horizontal}，垂直 ${vertical}`,
     );
   });
 
@@ -462,10 +482,14 @@ export function buildLayoutPromptSection(spec: LayoutSpec): string {
   const relationLines = spec.relations
     .filter((relation) => labelById.has(relation.from) && labelById.has(relation.to))
     .slice(0, MAX_RELATION_LINES)
-    .map((relation) => describeRelationLine(relation, labelById));
+    .map((relation) => describeRelationLine(relation, labelById, locale));
 
   if (relationLines.length > 0) {
-    lines.push(`空间关系：${relationLines.join('；')}。`);
+    lines.push(
+      isEn
+        ? `Spatial relations: ${relationLines.join('; ')}.`
+        : `空间关系：${relationLines.join('；')}。`,
+    );
   }
 
   return lines.join('\n');
@@ -482,8 +506,12 @@ export function composePromptWithLayout(prompt: string, spec: LayoutSpec | null 
 
 /** 去掉提示词里已拼入的构图段落，便于再次编辑时不重复叠加 */
 export function stripLayoutSection(prompt: string): string {
-  const marker = `【构图规范 v${LAYOUT_SPEC_VERSION}】`;
-  const index = String(prompt ?? '').indexOf(marker);
-  if (index < 0) return String(prompt ?? '').trim();
-  return prompt.slice(0, index).trim();
+  const text = String(prompt ?? '');
+  const zhMarker = `【构图规范 v${LAYOUT_SPEC_VERSION}】`;
+  const enMarker = `[Layout Spec v${LAYOUT_SPEC_VERSION}]`;
+  const zhIndex = text.indexOf(zhMarker);
+  const enIndex = text.indexOf(enMarker);
+  const candidates = [zhIndex, enIndex].filter(i => i >= 0);
+  if (candidates.length === 0) return text.trim();
+  return text.slice(0, Math.min(...candidates)).trim();
 }

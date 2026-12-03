@@ -24,6 +24,7 @@ import {
   sanitizeGeneratedSvg,
   SvgValidationError,
 } from '@/lib/slice-vectorize';
+import { t } from './i18n';
 
 /** 图片编辑代理端点。凭据走自定义头，body 是原样透传的 multipart。 */
 const NOVA_PROXY_IMAGE_EDIT_ENDPOINT = '/api/nova/proxy/image-edit';
@@ -187,19 +188,19 @@ function describeEmptyOutput(data: unknown): string {
   };
   const errorMessage = record.error?.message;
   if (typeof errorMessage === 'string' && errorMessage.trim()) {
-    return `模型拆图失败：${errorMessage}`;
+    return t('slice.errors.decomposeFailed', { msg: errorMessage });
   }
   const reason = record.incomplete_details?.reason;
   if (reason === 'max_output_tokens') {
-    return '模型输出超出长度上限，拆图结果不完整，请降低推理强度或改用输出更长的文本模型';
+    return t('slice.errors.decomposeLengthLimit');
   }
   if (typeof reason === 'string' && reason.trim()) {
-    return `模型没有返回拆图内容（${reason}）`;
+    return t('slice.errors.decomposeEmptyWithReason', { reason });
   }
   if (record.status === 'incomplete') {
-    return '模型返回的拆图结果不完整，请重试';
+    return t('slice.errors.decomposeIncomplete');
   }
-  return '模型没有返回拆图内容，请重试或更换文本模型';
+  return t('slice.errors.decomposeEmpty');
 }
 
 /**
@@ -282,10 +283,10 @@ export async function requestSliceDecomposition(params: {
     const text = streamResult.text;
     const incompleteReason = getNovaAgentIncompleteReason(streamResult.finalPayload);
     if (incompleteReason === 'max_output_tokens') {
-      throw new Error('模型输出超出长度上限，拆图结果不完整，请降低推理强度或改用输出更长的文本模型');
+      throw new Error(t('slice.errors.decomposeLengthLimit'));
     }
     if (incompleteReason || !streamResult.complete) {
-      throw new Error('模型流式响应提前结束，拆图结果不完整，请重试');
+      throw new Error(t('slice.errors.replicaStreamEarlyEnd').replace(/网页代码/g, '').trim() ? t('slice.errors.decomposeIncomplete') : t('slice.errors.decomposeIncomplete'));
     }
     if (!text.trim()) {
       // 空文本多半是命中输出上限或被安全策略拦截，静默返回 '' 会退化成"未返回有效切图"
@@ -319,7 +320,7 @@ export async function requestSliceDecomposition(params: {
   ], 'repair');
   const repairedData = extractJsonObject(repaired);
   if (repairedData === null) {
-    throw new Error('模型返回的拆图结果无法解析为 JSON，请重试或更换文本模型');
+    throw new Error(t('slice.errors.decomposeInvalidJson'));
   }
   return parseDecompositionData(repairedData, width, height);
 }
@@ -745,7 +746,7 @@ export async function requestAiSvg(params: {
     }
     const streamResult = await readNovaAgentTextStream(response, protocol, signal, onDelta);
     if (getNovaAgentIncompleteReason(streamResult.finalPayload) === 'max_output_tokens') {
-      throw new Error('模型输出超出长度上限，SVG 不完整。请重新切更小的区域，或降低推理强度');
+      throw new Error(t('slice.errors.svgLengthLimit'));
     }
     if (!streamResult.text.trim()) {
       throw new Error(describeEmptyOutput(streamResult.finalPayload));
@@ -819,7 +820,7 @@ export async function readImageResponse(response: Response): Promise<Blob> {
   try {
     payload = JSON.parse(text);
   } catch {
-    throw new Error(`图片编辑接口返回了无法解析的内容：${text.slice(0, 200)}`);
+    throw new Error(t('slice.errors.imageEditUnparseable', { snippet: text.slice(0, 200) }));
   }
 
   const item = pickImageItem(payload);
@@ -836,7 +837,7 @@ export async function readImageResponse(response: Response): Promise<Blob> {
   if (remoteUrl) {
     const remote = await fetch(remoteUrl);
     if (!remote.ok) {
-      throw new Error(`拉取图片编辑结果失败：${remote.status} ${remote.statusText}`);
+      throw new Error(t('slice.errors.imageEditFetchFailed', { status: remote.status, statusText: remote.statusText }));
     }
     return await remote.blob();
   }
@@ -846,7 +847,7 @@ export async function readImageResponse(response: Response): Promise<Blob> {
     ((payload as Record<string, { message?: string }> | null)?.error as { message?: string })
       ?.message,
   );
-  throw new Error(message || '图片编辑接口未返回图片数据');
+  throw new Error(message || t('slice.errors.imageEditNoData'));
 }
 
 interface ImageResponseItem {

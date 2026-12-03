@@ -52,6 +52,7 @@ import { ImageAnnotationEditor } from '@/components/canvas/components/image-anno
 import type { ImageFormSettings } from '@/lib/form-settings';
 import type { ImageToImageSubmitInput, TextToImageSubmitInput } from '@/lib/workspace-task-service';
 import { cn } from '@/lib/utils';
+import { t as translate, useI18n } from '@/lib/i18n';
 
 const WORKBENCH_SETTINGS_KEY = 'nova-image-generation-settings';
 const T2I_SETTINGS_KEY = 'nova-t2i-settings';
@@ -81,7 +82,7 @@ function layoutSketchDataUrlToPngFile(dataUrl: string): File {
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);
   }
-  return new File([bytes], '构图参考图.png', { type: 'image/png' });
+  return new File([bytes], translate('imageGen.layoutRefFilename'), { type: 'image/png' });
 }
 
 interface ImageGenerationWorkbenchProps {
@@ -147,6 +148,7 @@ export function ImageGenerationWorkbench({
   layoutDraft,
   onLayoutDraftConsumed,
 }: ImageGenerationWorkbenchProps) {
+  const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);
   const [gptImageMarkup, setGptImageMarkup] = useState<GptImageMarkup | undefined>();
@@ -186,7 +188,7 @@ export function ImageGenerationWorkbench({
   // 已自动生成过参考图的构图签名，避免同一份构图重复渲染
   const layoutReferenceSignatureRef = useRef('');
 
-  const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: getModelMaxRefImages(model), description: '最多 1 张参考图片' };
+  const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: getModelMaxRefImages(model), description: t('imageGen.defaultRefLimitDesc') };
   const maxImages = modelLimit.max;
   const refsSupported = maxImages > 0;
   const aspectRatioOptions = useMemo(() => getAspectRatioOptions(model, outputSize), [model, outputSize]);
@@ -205,7 +207,7 @@ export function ImageGenerationWorkbench({
   if (markupEditorOpen && (!markupSupported || !pendingFiles[0])) {
     setMarkupEditorOpen(false);
   }
-  const disabledMessage = '请先在设置中配置 Nova API 密钥，配置完成后即可开始生成图片。';
+  const disabledMessage = t('imageGen.disabledMessage');
 
   const handleParamsChange = useCallback((patch: Partial<GenerationParamsValue>) => {
     if (patch.model !== undefined) {
@@ -213,7 +215,7 @@ export function ImageGenerationWorkbench({
       if (!supportsReferenceImages(patch.model)) {
         setPendingFiles((prev) => {
           if (prev.length > 0) {
-            setUploadError('当前模型不支持参考图，已清除参考图');
+            setUploadError(translate('imageGen.clearedRefsUnsupported'));
             return [];
           }
           return prev;
@@ -287,7 +289,7 @@ export function ImageGenerationWorkbench({
           preview: img.dataUrl,
           dataUrl: img.dataUrl,
           mimeType: img.mimeType,
-          badge: img.badge || '已恢复',
+          badge: img.badge || translate('imageGen.restoredBadge'),
         })));
       }
 
@@ -367,7 +369,7 @@ export function ImageGenerationWorkbench({
     if (!supportsReferenceImages(activeModel) || activeMax <= 0) {
       const switched = findReferenceCapableModel(activeModel);
       if (!switched) {
-        setUploadError('当前没有支持参考图的模型，请先在设置中配置可编辑模型');
+        setUploadError(translate('imageGen.noRefCapableModel'));
         onDraftConsumed?.();
         return;
       }
@@ -382,14 +384,17 @@ export function ImageGenerationWorkbench({
       }
       setGptImageAdvancedParams(getGptImageAdvancedParamsForModel(switched, gptImageAdvancedParams));
       const label = MODEL_OPTIONS.find((o) => o.value === switched)?.label || switched;
-      dispatchImageActionToast(`已切换到支持参考图的模型：${label}`, 'info');
+      dispatchImageActionToast(translate('imageGen.switchedToRefModel', { label }), 'info');
     }
 
     setPendingFiles((prev) => {
       const existingIds = new Set(prev.map((file) => file.id));
       const remainingSlots = Math.max(0, activeMax - prev.length);
       if (remainingSlots <= 0) {
-        setUploadError(`${MODEL_OPTIONS.find((o) => o.value === activeModel)?.label} 最多支持 ${activeMax} 张参考图`);
+        setUploadError(translate('imageGen.maxRefsExceeded', {
+          model: MODEL_OPTIONS.find((o) => o.value === activeModel)?.label || activeModel,
+          max: activeMax,
+        }));
         return prev;
       }
       const incoming: UploadedFile[] = referenceDraft.refImages
@@ -401,10 +406,13 @@ export function ImageGenerationWorkbench({
           preview: img.dataUrl,
           dataUrl: img.dataUrl,
           mimeType: img.mimeType,
-          badge: img.badge || '参考',
+          badge: img.badge || translate('imageGen.refBadge'),
         }));
       if (incoming.length < referenceDraft.refImages.length) {
-        setUploadError(`${MODEL_OPTIONS.find((o) => o.value === activeModel)?.label} 最多支持 ${activeMax} 张参考图，已添加可容纳的图片`);
+        setUploadError(translate('imageGen.maxRefsPartial', {
+          model: MODEL_OPTIONS.find((o) => o.value === activeModel)?.label || activeModel,
+          max: activeMax,
+        }));
       } else {
         setUploadError(null);
       }
@@ -423,7 +431,7 @@ export function ImageGenerationWorkbench({
     queueMicrotask(() => {
       const parsed = parseLayoutSpec(layoutDraft.content);
       if (!parsed) {
-        dispatchImageActionToast('该素材不是有效的构图规范', 'error');
+        dispatchImageActionToast(translate('imageGen.invalidLayoutSpec'), 'error');
         onLayoutDraftConsumed?.();
         return;
       }
@@ -446,12 +454,12 @@ export function ImageGenerationWorkbench({
 
   const processFiles = useCallback(async (fileList: FileList | File[]) => {
     if (maxImages <= 0) {
-      setUploadError('当前模型不支持参考图，请切换到支持编辑的模型');
+      setUploadError(translate('imageGen.modelNoRefsSwitch'));
       return;
     }
     const filesToProcess = Array.from(fileList).filter(f => f.type.startsWith('image/'));
     if (filesToProcess.length === 0) {
-      setUploadError('请选择图像文件');
+      setUploadError(translate('imageGen.selectImageFile'));
       return;
     }
     if (pendingFiles.length + filesToProcess.length > maxImages) {
@@ -469,7 +477,7 @@ export function ImageGenerationWorkbench({
       for (const file of filesToProcess) {
         const optimized = await prepareUploadImage(file);
         if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-          setUploadError(`文件过大: ${file.name}，压缩后仍超过 10MB`);
+          setUploadError(translate('imageGen.fileTooLarge', { name: file.name }));
           continue;
         }
 
@@ -497,22 +505,25 @@ export function ImageGenerationWorkbench({
         setAspectRatio(firstDetectedRatio);
       }
     } catch {
-      setUploadError('文件读取失败');
+      setUploadError(translate('imageGen.fileReadFailed'));
     } finally {
       setLoading(false);
     }
-  }, [autoLayoutLocked, detectImageAspectRatio, maxImages, model, pendingFiles.length]);
+  }, [autoLayoutLocked, detectImageAspectRatio, maxImages, model, modelLimit.description, pendingFiles.length]);
 
   const handleImportAssets = useCallback(async (selectedAssets: ImageAsset[]) => {
     if (selectedAssets.length === 0) return;
     if (maxImages <= 0) {
-      setUploadError('当前模型不支持参考图，请切换到支持编辑的模型');
+      setUploadError(translate('imageGen.modelNoRefsSwitch'));
       return;
     }
 
     const remainingSlots = Math.max(0, maxImages - pendingFiles.length);
     if (remainingSlots <= 0) {
-      setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图`);
+      setUploadError(translate('imageGen.maxRefsExceeded', {
+        model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+        max: maxImages,
+      }));
       return;
     }
 
@@ -531,7 +542,7 @@ export function ImageGenerationWorkbench({
         const optimized = await prepareUploadImage(file);
 
         if (optimized.processedSize > MAX_UPLOAD_SIZE_BYTES) {
-          setUploadError(`文件过大: ${asset.name}，压缩后仍超过 10MB`);
+          setUploadError(translate('imageGen.fileTooLarge', { name: asset.name }));
           continue;
         }
 
@@ -545,7 +556,7 @@ export function ImageGenerationWorkbench({
           preview: optimized.preview,
           dataUrl: optimized.dataUrl,
           mimeType: optimized.mimeType,
-          badge: '素材库',
+          badge: translate('imageGen.assetLibBadge'),
         });
       }
 
@@ -560,10 +571,13 @@ export function ImageGenerationWorkbench({
       }
 
       if (selectedAssets.length > remainingSlots) {
-        setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} 最多支持 ${maxImages} 张参考图，已导入可容纳的图片`);
+        setUploadError(translate('imageGen.maxRefsImportPartial', {
+          model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
+          max: maxImages,
+        }));
       }
     } catch {
-      setUploadError('素材导入失败');
+      setUploadError(translate('imageGen.assetImportFailed'));
     } finally {
       setLoading(false);
     }
@@ -636,11 +650,11 @@ export function ImageGenerationWorkbench({
       await addTextAsset({
         content,
         sourceKind: currentMode,
-        sourceLabel: '生图工作台',
+        sourceLabel: translate('imageGen.workbenchSourceLabel'),
       });
-      dispatchImageActionToast('提示词素材已保存', 'success');
+      dispatchImageActionToast(translate('imageGen.promptAssetSaved'), 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : '保存提示词素材失败', 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : translate('imageGen.promptAssetSaveFailed'), 'error');
     }
   }, [currentMode, layoutSpec, prompt]);
 
@@ -705,7 +719,7 @@ export function ImageGenerationWorkbench({
     async (spec: LayoutSpec) => {
       const dataUrl = renderLayoutReferenceImage(spec);
       if (!dataUrl) {
-        dispatchImageActionToast('当前环境无法渲染参考图', 'error');
+        dispatchImageActionToast(translate('imageGen.cannotRenderRefInEnv'), 'error');
         return;
       }
 
@@ -715,7 +729,7 @@ export function ImageGenerationWorkbench({
       if (!supportsReferenceImages(activeModel) || activeMax <= 0) {
         const switched = findReferenceCapableModel(model);
         if (!switched) {
-          setUploadError('当前没有支持参考图的模型，请先在设置中配置可编辑模型');
+          setUploadError(translate('imageGen.noRefCapableModel'));
           return;
         }
         activeModel = switched;
@@ -725,27 +739,30 @@ export function ImageGenerationWorkbench({
         setOutputSize(sanitized.outputSize);
         setAspectRatio(sanitized.aspectRatio);
         setGptImageAdvancedParams(getGptImageAdvancedParamsForModel(switched, gptImageAdvancedParams));
-        dispatchImageActionToast(`已切换到支持参考图的模型：${MODEL_OPTIONS.find((o) => o.value === switched)?.label || switched}`, 'info');
+        dispatchImageActionToast(translate('imageGen.switchedToRefModel', {
+          label: MODEL_OPTIONS.find((o) => o.value === switched)?.label || switched,
+        }), 'info');
       }
 
       setUploadError(null);
       try {
         const optimized = await prepareUploadImage(layoutSketchDataUrlToPngFile(dataUrl));
+        const layoutRefBadge = translate('imageGen.layoutRefBadge');
         const incoming: UploadedFile = {
           id: optimized.id,
-          name: '构图参考图.png',
+          name: translate('imageGen.layoutRefFilename'),
           preview: optimized.preview,
           dataUrl: optimized.dataUrl,
           mimeType: optimized.mimeType,
-          badge: '构图参考图',
+          badge: layoutRefBadge,
         };
         setPendingFiles(prev => {
           // 构图变化只换图不堆叠：先移除旧的构图参考图条目
-          const withoutPrev = prev.filter(file => file.badge !== '构图参考图');
+          const withoutPrev = prev.filter(file => file.badge !== '构图参考图' && file.badge !== 'Layout Ref');
           return [incoming, ...withoutPrev].slice(0, activeMax);
         });
       } catch {
-        dispatchImageActionToast('参考图渲染失败，请重试', 'error');
+        dispatchImageActionToast(translate('imageGen.renderRefFailed'), 'error');
       }
     },
     [aspectRatio, gptImageAdvancedParams, model, outputSize],
@@ -769,8 +786,8 @@ export function ImageGenerationWorkbench({
   const handleExitLayoutMode = useCallback(() => {
     setLayoutSpec(null);
     setLayoutSourceAssetId('');
-    setPendingFiles(prev => prev.filter(file => file.badge !== '构图参考图'));
-    dispatchImageActionToast('已退出构图模式', 'info');
+    setPendingFiles(prev => prev.filter(file => file.badge !== '构图参考图' && file.badge !== 'Layout Ref'));
+    dispatchImageActionToast(translate('imageGen.exitedLayoutMode'), 'info');
   }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -793,10 +810,10 @@ export function ImageGenerationWorkbench({
               <Info className="h-5 w-5" />
             </div>
             <div className="max-w-md">
-              <p className="text-base font-medium text-foreground">API 密钥未配置</p>
+              <p className="text-base font-medium text-foreground">{t('imageGen.missingKeyTitle')}</p>
               <p className="mt-2 text-sm text-muted-foreground">{disabledMessage}</p>
             </div>
-            <Button onClick={() => setMissingApiKeyDialogOpen(true)}>配置</Button>
+            <Button onClick={() => setMissingApiKeyDialogOpen(true)}>{t('imageGen.configure')}</Button>
           </div>
         ) : (
           <>
@@ -827,30 +844,30 @@ export function ImageGenerationWorkbench({
                   <CloudUpload className={cn('mx-auto mb-1 h-6 w-6', isDragOver && refsSupported ? 'text-primary' : 'text-muted-foreground')} />
                   <p className="text-sm font-medium">
                     {!refsSupported
-                      ? '当前模型不支持参考图'
+                      ? t('imageGen.refUnsupported')
                       : loading
-                        ? '读取中...'
+                        ? t('imageGen.reading')
                         : isDragOver
-                          ? '将图像拖放到这里'
-                          : '参考图（可选）'}
+                          ? t('imageGen.dropImagesHere')
+                          : t('imageGen.refImagesOptional')}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {refsSupported ? '点击选择 · 拖放 · Ctrl+V 粘贴' : '请切换到支持编辑的模型'}
+                    {refsSupported ? t('imageGen.refImagesHintSupported') : t('imageGen.refImagesHintUnsupported')}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {pendingFiles.length} / {maxImages} 张
+                    {t('imageGen.refImagesCount', { current: pendingFiles.length, max: maxImages })}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAssetPickerOpen(true)}
                   disabled={loading || !refsSupported || pendingFiles.length >= maxImages}
-                  title={refsSupported ? '从素材库导入参考图' : '当前模型不支持参考图'}
+                  title={refsSupported ? t('imageGen.importFromAssetsTitle') : t('imageGen.refUnsupported')}
                   className="flex flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-primary/30 bg-primary/5 px-3 py-4 text-center transition-all hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <ImagePlus className="h-6 w-6 text-muted-foreground" />
-                  <span className="text-sm font-medium">素材库</span>
-                  <span className="text-xs text-muted-foreground">{refsSupported ? '导入参考图' : '不支持参考图'}</span>
+                  <span className="text-sm font-medium">{t('imageGen.assetsTitle')}</span>
+                  <span className="text-xs text-muted-foreground">{refsSupported ? t('imageGen.importFromAssetsDesc') : t('imageGen.assetsUnsupportedDesc')}</span>
                 </button>
               </div>
             </div>
@@ -861,7 +878,7 @@ export function ImageGenerationWorkbench({
                   files={pendingFiles}
                   onRemove={handleRemovePending}
                   sourceKind="upload"
-                  sourceLabel="生图参考图"
+                  sourceLabel={t('imageGen.refImageSourceLabel')}
                   prompt={prompt}
                   showDownload={false}
                   showCopy
@@ -871,15 +888,15 @@ export function ImageGenerationWorkbench({
                   <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <Button type="button" variant="outline" size="xs" disabled={loading} onClick={() => setMarkupEditorOpen(true)}>
-                        {activeMarkup ? '重新标注图 1' : '标注图 1'}
+                        {activeMarkup ? t('imageGen.reAnnotateRef1') : t('imageGen.annotateRef1')}
                       </Button>
-                      {activeMarkup && <Button type="button" variant="ghost" size="xs" onClick={() => setGptImageMarkup(undefined)}>清除标注</Button>}
-                      <span className="text-xs text-muted-foreground">Markup · 圈选修改区域，独立透明图层随图 1 提交</span>
+                      {activeMarkup && <Button type="button" variant="ghost" size="xs" onClick={() => setGptImageMarkup(undefined)}>{t('imageGen.clearAnnotation')}</Button>}
+                      <span className="text-xs text-muted-foreground">{t('imageGen.markupHint')}</span>
                     </div>
                     {activeMarkup && (
                       <div className="relative inline-block overflow-hidden rounded-md border border-border">
-                        <img src={pendingFiles[0].dataUrl} alt="标注参考图预览" className="max-h-32 max-w-full object-contain" />
-                        <img src={activeMarkup.dataUrl} alt="独立透明标注图层" className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+                        <img src={pendingFiles[0].dataUrl} alt={t('imageGen.markupRefAlt')} className="max-h-32 max-w-full object-contain" />
+                        <img src={activeMarkup.dataUrl} alt={t('imageGen.markupLayerAlt')} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
                       </div>
                     )}
                   </div>
@@ -892,7 +909,7 @@ export function ImageGenerationWorkbench({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={pendingFiles.length > 0 ? '描述如何调整参考图...' : '描述你想要生成的图像...'}
+              placeholder={pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i')}
               rows={3}
               className="resize-none rounded-none border-0 bg-transparent px-3 pt-3 placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0 sm:px-4 sm:pt-4"
             />
@@ -904,20 +921,20 @@ export function ImageGenerationWorkbench({
               />
             </div>
 
-            <div role="group" aria-label="生图工具栏" className="flex w-full flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4">
-              <Button variant="ghost" size="icon" onClick={() => setQuickPromptOpen(true)} title="快速提示词">
+            <div role="group" aria-label={t('imageGen.toolbarAriaLabel')} className="flex w-full flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4">
+              <Button variant="ghost" size="icon" onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
                 <Zap className="w-4 h-4" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={() => setTextAssetPickerOpen(true)} title="导入提示词素材">
+              <Button variant="ghost" size="icon" onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
                 <FileText className="w-4 h-4" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title="存为提示词素材">
+              <Button variant="ghost" size="icon" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
                 <Save className="w-4 h-4" />
               </Button>
               {nativeOutputSupported && (
                 <label className="flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap px-1 text-[11px] text-foreground">
-                  <Switch size="sm" variant="neutral" checked={outputFormat === 'svg'} onCheckedChange={checked => setOutputFormat(checked ? 'svg' : 'png')} aria-label="SVG 矢量图" />
-                  原生 SVG 矢量图
+                  <Switch size="sm" variant="neutral" checked={outputFormat === 'svg'} onCheckedChange={checked => setOutputFormat(checked ? 'svg' : 'png')} aria-label={t('imageGen.svgAriaLabel')} />
+                  {t('imageGen.nativeSvgLabel')}
                 </label>
               )}
               <div
@@ -931,10 +948,10 @@ export function ImageGenerationWorkbench({
                   size="sm"
                   className={cn('gap-1.5', hasLayout && 'text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground')}
                   onClick={() => setLayoutDialogOpen(true)}
-                  title={hasLayout ? `构图模式（已设 ${layoutSpec?.objects.length ?? 0} 个物体）` : '构图模式'}
+                  title={hasLayout ? t('imageGen.layoutModeActiveTitle', { count: layoutSpec?.objects.length ?? 0 }) : t('imageGen.layoutModeTitle')}
                 >
                   <LayoutTemplate className="w-4 h-4" />
-                  <span className="text-xs">构图</span>
+                  <span className="text-xs">{t('imageGen.layoutShortLabel')}</span>
                 </Button>
                 {hasLayout && (
                   <Button
@@ -942,25 +959,25 @@ export function ImageGenerationWorkbench({
                     size="icon-xs"
                     className="mr-0.5 text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground"
                     onClick={handleExitLayoutMode}
-                    title="退出构图模式"
+                    title={t('imageGen.exitLayoutModeTitle')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </Button>
                 )}
               </div>
-              <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim()} title="优化提示词">
+              <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim()} title={t('imageGen.optimizePromptTitle')}>
                 <Sparkles className="w-4 h-4" />
               </Button>
-              <Button variant="outline" size="icon" onClick={handleClearDraft} disabled={!canClear} title="清空提示词和图片">
+              <Button variant="outline" size="icon" onClick={handleClearDraft} disabled={!canClear} title={t('imageGen.clearDraftTitle')}>
                 <X className="w-5 h-5" />
               </Button>
-              <Button onClick={handleSubmit} disabled={!canSubmit} size="icon" title={currentMode === 'image-to-image' ? '按图生图提交' : '按文生图提交'}>
+              <Button onClick={handleSubmit} disabled={!canSubmit} size="icon" title={currentMode === 'image-to-image' ? t('imageGen.submitAsI2iTitle') : t('imageGen.submitAsT2iTitle')}>
                 {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowUp className="w-5 h-5" />}
               </Button>
             </div>
             {svgReferencesUnsupported && (
               <p role="alert" className="px-3 pb-3 text-xs text-destructive sm:px-4">
-                原生 SVG 仅支持文生图；请移除参考图，或关闭 SVG 后编辑图片。
+                {t('imageGen.svgI2iBlockedNotice')}
               </p>
             )}
           </>
@@ -1014,7 +1031,7 @@ export function ImageGenerationWorkbench({
         <ImageAnnotationEditor
           key={pendingFiles[0].id}
           src={pendingFiles[0].dataUrl}
-          title="图 1 · Markup 标注"
+          title={t('imageGen.markupEditorTitle')}
           outputMode="markup"
           initialPrompt={prompt}
           onClose={() => setMarkupEditorOpen(false)}
@@ -1033,9 +1050,9 @@ export function ImageGenerationWorkbench({
       )}
       {pendingTextAsset && createPortal(
         <ConfirmDialog
-          title="覆盖当前提示词"
-          message="将用素材内容覆盖当前输入框，是否继续？"
-          confirmText="覆盖"
+          title={t('imageGen.overwritePromptTitle')}
+          message={t('imageGen.overwritePromptMessage')}
+          confirmText={t('imageGen.overwriteConfirm')}
           variant="default"
           onConfirm={() => applyTextAsset(pendingTextAsset)}
           onCancel={() => setPendingTextAsset(null)}

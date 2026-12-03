@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   addManualProviderModel,
+  applyFetchedModelSelection,
+  buildFetchedModelSyncPlan,
+  compareModelsByPrefix,
+  createProviderDraftFromPlugin,
+  extractModelPrefix,
   guessModelUses,
   guessTextProtocol,
   mergeFetchedModels,
@@ -8,6 +13,7 @@ import {
   parseUpstreamModelList,
   toggleProviderModelUse,
 } from '@/lib/provider-registry';
+import type { InstalledPlugin } from '@/lib/plugin-schema';
 import {
   deriveImageAndTextModels,
   loadRegistry,
@@ -295,4 +301,147 @@ describe('provider registry', () => {
     });
     expect(localStorage.getItem('nova-model-registry') || '').not.toMatch(/alibb123|ccwu\.cc/);
   });
+
+  it('builds a prefilled provider draft from a plugin package and applies modelRules on fetch/manual add', () => {
+    const ccodeLikePlugin: InstalledPlugin = {
+      id: 'ccode',
+      name: 'Ccode API',
+      version: '1.0.0',
+      kind: 'provider',
+      capabilities: ['text', 'image', 'video'],
+      description: '站点自营，高性价比中转站',
+      author: 'Ccode',
+      homepage: 'https://api.ccode.vip',
+      outputs: ['text', 'image', 'video'],
+      credential: {
+        source: 'client',
+        label: '视频 API Key',
+        defaultBaseUrl: 'https://api.ccode.vip',
+      },
+      permissions: { hosts: ['api.ccode.vip'] },
+      provider: {
+        defaultKind: 'openai-compatible',
+        listProtocol: 'openai',
+        presetModels: [
+          { modelId: 'gpt-6.2-astra-c', name: 'GPT-6.2 Astra', uses: ['text'], textProtocol: 'openai-responses' },
+          { modelId: 'gemini-nano-banana-2.1', name: 'Nano Banana 2.1', uses: ['image'], imageProtocol: 'google', maxRefImages: 14, maxOutputSize: '4K' },
+          { modelId: 'grok-imagine-image-2.0', name: 'Grok 2.0', uses: ['image'], imageProtocol: 'grok', maxRefImages: 5, maxOutputSize: '2K' },
+        ],
+        modelRules: [
+          { match: '^(seedance-|minimax-h3-)', uses: ['video'] },
+          { match: '^grok-imagine-image-2\\.0', uses: ['image'], imageProtocol: 'grok', maxRefImages: 5 },
+          { match: '(gemini-.*image|nano-banana)', uses: ['image'], imageProtocol: 'google', maxRefImages: 14 },
+          { match: '^gemini-', uses: ['text'], textProtocol: 'google-gemini' },
+        ],
+      },
+      media: {},
+      models: [],
+      uiSchema: null,
+    };
+
+    const draft = createProviderDraftFromPlugin(ccodeLikePlugin);
+    expect(draft.pluginId).toBe('ccode');
+    expect(draft.name).toBe('Ccode API');
+    expect(draft.baseUrl).toBe('https://api.ccode.vip');
+    expect(draft.models.map((m) => m.modelId)).toEqual([
+      'gpt-6.2-astra-c',
+      'gemini-nano-banana-2.1',
+      'grok-imagine-image-2.0',
+    ]);
+
+    const fetched = mergeFetchedModels(
+      draft.models,
+      ['seedance-2.5-pro-720p', 'gemini-3.8-flash-i', 'gemini-3-pro-image-preview'],
+      ccodeLikePlugin.provider?.modelRules,
+    );
+    expect(fetched.find((m) => m.modelId === 'seedance-2.5-pro-720p')?.uses).toEqual(['video']);
+    expect(fetched.find((m) => m.modelId === 'gemini-3.8-flash-i')?.textProtocol).toBe('google-gemini');
+    expect(fetched.find((m) => m.modelId === 'gemini-3-pro-image-preview')?.imageProtocol).toBe('google');
+
+    const manuallyAdded = addManualProviderModel(
+      { ...draft, apiKey: 'sk-ccode' },
+      'grok-imagine-image-2.0',
+      ccodeLikePlugin.provider?.modelRules,
+    );
+    expect(manuallyAdded.models[manuallyAdded.models.length - 1]).toMatchObject({
+      modelId: 'grok-imagine-image-2.0',
+      imageProtocol: 'grok',
+      maxRefImages: 5,
+      manual: true,
+    });
+
+    const derived = deriveImageAndTextModels([{ ...draft, models: fetched, apiKey: 'sk-ccode' }]);
+    // video 条目不会进入 textModels 或 imageModels
+    expect(derived.textModels.map((m) => m.modelId)).toEqual(['gpt-6.2-astra-c', 'gemini-3.8-flash-i']);
+    const banana = derived.imageModels.find((m) => m.modelId === 'gemini-nano-banana-2.1');
+    const grok2 = derived.imageModels.find((m) => m.modelId === 'grok-imagine-image-2.0');
+    expect(banana).toMatchObject({ protocol: 'google', maxRefImages: 14, maxOutputSize: '4K' });
+    expect(grok2).toMatchObject({ protocol: 'grok', maxRefImages: 5, maxOutputSize: '2K' });
+    expect(guessModelUses('seedance-2.5-pro-720p')).toEqual(['video']);
+    expect(guessModelUses('minimax-h3-original-768p')).toEqual(['video']);
+  });
+
+  it('extracts prefixes and sorts fetched sync plan into removed, added, synced categories', () => {
+    expect(extractModelPrefix('openai/gpt-5.4')).toBe('openai');
+    expect(extractModelPrefix('gpt-image-2.6')).toBe('gpt');
+    expect(extractModelPrefix('codex-auto-review')).toBe('codex');
+    expect(['qwen/qwen3.8-max', 'anthropic/claude-opus-5', 'deepseek/deepseek-v4', 'gpt-4o'].sort(compareModelsByPrefix)).toEqual([
+      'anthropic/claude-opus-5',
+      'deepseek/deepseek-v4',
+      'gpt-4o',
+      'qwen/qwen3.8-max',
+    ]);
+
+    const existing = [
+      { id: 'row_synced_qwen', modelId: 'qwen/qwen3.8-max', name: '千问主力', uses: ['text' as const] },
+      { id: 'row_removed_1', modelId: 'zzz-legacy', name: '旧模型', uses: ['text' as const] },
+      { id: 'row_removed_2', modelId: 'alpha-deprecated', name: 'Alpha Old', uses: ['text' as const] },
+      { id: 'row_synced_auto', modelId: 'orcarouter/free', name: '免费路由', uses: ['text' as const] },
+    ];
+    const fetchedIds = [
+      'qwen/qwen3.8-max',
+      'orcarouter/free',
+      'openai/gpt-5.4',
+      'deepseek/deepseek-v4.1-flash-free',
+      'openai/text-embedding-3-small',
+      'anthropic/claude-sonnet-5.5',
+    ];
+    const rules = [
+      { match: 'text-embedding', ignore: true },
+      { match: '^openai/gpt-5', uses: ['text' as const], textProtocol: 'openai-responses' as const },
+    ];
+
+    const plan = buildFetchedModelSyncPlan(existing, fetchedIds, rules);
+    expect(plan.removed.map((item) => item.entry.modelId)).toEqual([
+      'alpha-deprecated',
+      'zzz-legacy',
+    ]);
+    expect(plan.added.map((item) => item.entry.modelId)).toEqual([
+      'anthropic/claude-sonnet-5.5',
+      'deepseek/deepseek-v4.1-flash-free',
+      'openai/gpt-5.4',
+    ]);
+    expect(plan.added.find((item) => item.entry.modelId === 'openai/gpt-5.4')?.entry.textProtocol).toBe('openai-responses');
+    expect(plan.synced.map((item) => item.entry.modelId)).toEqual([
+      'orcarouter/free',
+      'qwen/qwen3.8-max',
+    ]);
+
+    const next = applyFetchedModelSelection(
+      existing,
+      ['deepseek/deepseek-v4.1-flash-free', 'openai/gpt-5.4'],
+      ['row_removed_2'],
+      rules,
+    );
+    expect(next.map((m) => m.modelId)).toEqual([
+      'qwen/qwen3.8-max',
+      'zzz-legacy',
+      'orcarouter/free',
+      'deepseek/deepseek-v4.1-flash-free',
+      'openai/gpt-5.4',
+    ]);
+    expect(next.find((m) => m.modelId === 'qwen/qwen3.8-max')?.name).toBe('千问主力');
+    expect(next.find((m) => m.modelId === 'openai/gpt-5.4')?.textProtocol).toBe('openai-responses');
+  });
 });
+

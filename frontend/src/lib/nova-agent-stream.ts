@@ -20,6 +20,7 @@ import {
 } from '@/lib/nova-agent-protocol';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
+import { t } from '@/lib/i18n';
 
 export interface NovaToolCallDraft {
   callId: string;
@@ -129,7 +130,7 @@ export async function readNovaAgentStream(
     };
   }
 
-  if (!response.body) throw new Error('响应没有可读流');
+  if (!response.body) throw new Error(t('agent.errors.noReadableStream'));
 
   await readSseStream(response.body, readSignal, (event) => {
     handlers.onActivity?.();
@@ -156,7 +157,7 @@ export async function readNovaAgentStream(
       throw new Error(
         record.error?.message
           || (typeof record.message === 'string' ? record.message : '')
-          || '模型返回错误',
+          || t('agent.errors.modelReturnedError'),
       );
     }
 
@@ -361,7 +362,7 @@ export async function readNovaAgentStream(
    */
   function handleGemini(record: StreamRecord, payload: unknown) {
     if (record.promptFeedback?.blockReason) {
-      throw new Error(`内容被拦截: ${record.promptFeedback.blockReason}`);
+      throw new Error(t('agent.errors.contentBlocked', { reason: record.promptFeedback.blockReason }));
     }
 
     for (const candidate of record.candidates || []) {

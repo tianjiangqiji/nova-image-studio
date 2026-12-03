@@ -6,6 +6,7 @@ import {
   extractTextOutput,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { getLocale, t } from '@/lib/i18n';
 
 const ASSET_METADATA_MODEL = 'gpt-5.4-mini';
 
@@ -35,7 +36,7 @@ function parseSuggestion(text: string): AssetMetadataSuggestion {
     : [];
 
   if (!name || tags.length === 0 || !note) {
-    throw new Error('模型返回的标题、标签或备注不完整');
+    throw new Error(t('assets.errors.metaIncomplete'));
   }
 
   return { name, tags: Array.from(new Set(tags)), note };
@@ -47,16 +48,28 @@ export async function generateAssetMetadata(input: GenerateAssetMetadataInput): 
   const actualModel = configured?.modelId || input.model || ASSET_METADATA_MODEL;
   const baseUrl = configured?.baseUrl || input.baseUrl || 'https://api.openai.com';
 
-  const prompt = [
-    '请观察这张图片，为个人素材库生成一组中文元数据。',
-    '只输出 JSON，不要 Markdown，不要解释。',
-    'JSON 结构必须是 {"name":"短标题","tags":["标签1","标签2"],"note":"图片内容和用途描述"}。',
-    '标题 6 到 24 个中文字符；标签 3 到 8 个，短词；备注 1 到 3 句。',
-    '',
-    `当前标题：${input.currentName || '(空)'}`,
-    `当前标签：${input.currentTags.join('、') || '(空)'}`,
-    `当前备注：${input.currentNote || '(空)'}`,
-  ].join('\n');
+  const isEn = getLocale() === 'en';
+  const prompt = isEn
+    ? [
+        'Inspect this image and generate concise English metadata for a personal asset library.',
+        'Output ONLY valid JSON with no Markdown fences or explanation.',
+        'JSON schema: {"name":"Short Title","tags":["tag1","tag2"],"note":"1-3 sentence description of visual contents and usage"}.',
+        'Title: 2 to 6 words; tags: 3 to 8 concise keywords; note: 1 to 3 sentences.',
+        '',
+        `Current title: ${input.currentName || '(empty)'}`,
+        `Current tags: ${input.currentTags.join(', ') || '(empty)'}`,
+        `Current notes: ${input.currentNote || '(empty)'}`,
+      ].join('\n')
+    : [
+        '请观察这张图片，为个人素材库生成一组中文元数据。',
+        '只输出 JSON，不要 Markdown，不要解释。',
+        'JSON 结构必须是 {"name":"短标题","tags":["标签1","标签2"],"note":"图片内容和用途描述"}。',
+        '标题 6 到 24 个中文字符；标签 3 到 8 个，短词；备注 1 到 3 句。',
+        '',
+        `当前标题：${input.currentName || '(空)'}`,
+        `当前标签：${input.currentTags.join('、') || '(空)'}`,
+        `当前备注：${input.currentNote || '(空)'}`,
+      ].join('\n');
 
   const body = buildSimpleProxyTextRequestBody(
     protocol,
@@ -93,6 +106,6 @@ export async function generateAssetMetadata(input: GenerateAssetMetadataInput): 
   }
 
   const text = extractTextOutput(protocol, await response.json());
-  if (!text.trim()) throw new Error('模型没有返回素材信息');
+  if (!text.trim()) throw new Error(t('assets.errors.metaEmpty'));
   return parseSuggestion(text);
 }

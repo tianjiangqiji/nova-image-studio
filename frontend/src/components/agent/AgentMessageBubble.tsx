@@ -24,8 +24,16 @@ import { cn, clampIndex } from '@/lib/utils';
 import { renderReasoning, renderMarkdown } from '@/lib/render-reasoning';
 import { handleMarkdownCodeCopyButtonClick } from '@/lib/markdown-code-copy';
 import { getAgentImageBytes } from '@/lib/agent-context-store';
-import type { AgentMessage, AgentImageRecord } from '@/lib/agent-chat-config';
+import {
+  getAgentImageSourceLabel,
+  getUsableAgentImageDescription,
+  isAgentGenerationResultText,
+  isPlaceholderAgentDescription,
+  type AgentMessage,
+  type AgentImageRecord,
+} from '@/lib/agent-chat-config';
 import type { ImageActionPayload } from '@/lib/image-actions';
+import { getIntlLocale, useI18n } from '@/lib/i18n';
 
 export interface AgentMessageBubbleProps {
   message: AgentMessage;
@@ -44,25 +52,6 @@ export interface AgentMessageBubbleProps {
   onRedescribe?: (imgId: string) => Promise<string>;
 }
 
-function getUsableDescription(description: string): string {
-  const trimmed = description.trim();
-  if (
-    !trimmed ||
-    trimmed === 'AI 未生成描述' ||
-    trimmed === '(无描述)' ||
-    trimmed === '(图片描述生成失败)'
-  ) {
-    return '';
-  }
-  return trimmed;
-}
-
-function getAgentImageSourceLabel(source: AgentImageRecord['source']): string {
-  if (source === 'generated') return 'Agent 生成图片';
-  if (source === 'asset') return '素材库导入';
-  return 'Agent 上传图片';
-}
-
 export function AgentMessageBubble({
   message,
   imageMap,
@@ -77,6 +66,7 @@ export function AgentMessageBubble({
   onRedescribe,
   sessionId,
 }: AgentMessageBubbleProps) {
+  const { t, locale } = useI18n();
   const [previewImages, setPreviewImages] = useState<string[] | null>(null);
   const [previewSourceImages, setPreviewSourceImages] = useState<AgentImageRecord[]>([]);
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -103,10 +93,7 @@ export function AgentMessageBubble({
   }, []);
 
   const isGenerationResult = message.role === 'assistant' &&
-    message.text &&
-    message.text.includes('分析：') &&
-    message.text.includes('优化提示词：') &&
-    message.text.includes('结果：') &&
+    isAgentGenerationResultText(message.text) &&
     message.imageIds &&
     message.imageIds.length > 0;
 
@@ -158,8 +145,8 @@ export function AgentMessageBubble({
     sourceKind: 'agent',
     sourceLabel: getAgentImageSourceLabel(img.source),
     sourceRef: img.imgId,
-    prompt: getUsableDescription(img.description) || img.description,
-    note: getUsableDescription(img.description),
+    prompt: getUsableAgentImageDescription(img.description) || img.description,
+    note: getUsableAgentImageDescription(img.description),
     sessionId,
   }), [sessionId]);
 
@@ -183,10 +170,10 @@ export function AgentMessageBubble({
               type="button"
               onClick={() => onWithdraw(message.id)}
               className="inline-flex items-center gap-0.5 font-medium text-foreground/70 hover:text-foreground"
-              title="撤回上一条已发消息，避免干扰后续上下文"
+              title={t('agent.recallLastTitle')}
             >
               <Undo2 className="h-3 w-3" />
-              撤回消息
+              {t('agent.recallLastBtn')}
             </button>
           )}
         </span>
@@ -216,7 +203,7 @@ export function AgentMessageBubble({
               className="flex w-full items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               <Brain className="h-3.5 w-3.5" />
-              思考过程
+              {t('agent.thoughtProcess')}
               <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', reasoningOpen && 'rotate-180')} />
             </button>
             {reasoningOpen && (
@@ -268,10 +255,10 @@ export function AgentMessageBubble({
                       onClick={event => {
                         event.preventDefault();
                         event.stopPropagation();
-                        setDescDialogImg({ imgId: img.imgId, description: img.description || 'AI 未生成描述' });
+                        setDescDialogImg({ imgId: img.imgId, description: img.description || t('agent.aiNoDesc') });
                       }}
                       className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-white shadow-sm backdrop-blur-sm transition-colors hover:bg-white/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-                      title="查看描述"
+                      title={t('agent.viewDescTitle')}
                     >
                       <FileText className="h-3 w-3" />
                     </button>
@@ -287,16 +274,16 @@ export function AgentMessageBubble({
             onClick={() => onReedit?.(message.id)}
             disabled={reeditDisabled}
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors self-start disabled:pointer-events-none disabled:opacity-40"
-            title={reeditDisabled ? '生成或提案确认进行中，结束后再重新编辑' : '重新编辑此轮生图请求'}
+            title={reeditDisabled ? t('agent.reeditDisabledTitle') : t('agent.reeditTitle')}
           >
             <Pencil className="h-3 w-3" />
-            重新编辑
+            {t('agent.reeditBtn')}
           </button>
         )}
 
         <div className={cn('mt-1 flex items-center gap-1.5 opacity-0 transition-opacity group-hover/message:opacity-100', isUser && 'self-end')}>
           <span className="text-[10px] text-muted-foreground/70 tabular-nums select-none">
-            {new Date(message.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {new Date(message.createdAt).toLocaleString(getIntlLocale(locale), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
           </span>
           <span className="h-3 w-px bg-border/50" />
           <button
@@ -307,20 +294,20 @@ export function AgentMessageBubble({
               setTimeout(() => setCopiedText(false), 2000);
             }}
             className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
-            title="复制文本"
+            title={t('agent.copyTextTitle')}
           >
             {copiedText ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copiedText ? '已复制' : '复制'}
+            {copiedText ? t('agent.copiedShort') : t('agent.copyShort')}
           </button>
           {onRetry && (
             <button
               type="button"
               onClick={onRetry}
               className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
-              title="用这条消息重新提问，丢弃它之后的回复"
+              title={t('agent.retryAskTitle')}
             >
               <RefreshCw className="h-3 w-3" />
-              重试
+              {t('agent.retryBtn')}
             </button>
           )}
           {onRollback && (
@@ -328,10 +315,10 @@ export function AgentMessageBubble({
               type="button"
               onClick={onRollback}
               className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
-              title="删除此条及之后的所有消息"
+              title={t('agent.recallBelowTitle')}
             >
               <Undo2 className="h-3 w-3" />
-              撤回以下所有
+              {t('agent.recallBelowBtn')}
             </button>
           )}
           {onDelete && (
@@ -339,10 +326,10 @@ export function AgentMessageBubble({
               type="button"
               onClick={onDelete}
               className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-destructive/70 hover:text-destructive hover:bg-destructive/10 transition-colors"
-              title="仅删除本条消息"
+              title={t('agent.deleteSingleTitle')}
             >
               <Trash2 className="h-3 w-3" />
-              仅删除本条
+              {t('agent.deleteSingleBtn')}
             </button>
           )}
         </div>
@@ -351,7 +338,7 @@ export function AgentMessageBubble({
       {previewImages && createPortal(
         <HistoryImagePreview
           images={previewImages}
-          alt="agent 图片"
+          alt={t('agent.agentImageAlt')}
           initialIndex={previewIndex}
           onClose={closePreview}
           actionPayloads={previewSourceImages.map(makeActionPayload)}
@@ -363,13 +350,13 @@ export function AgentMessageBubble({
         <Dialog open={!!descDialogImg} onOpenChange={(open) => { if (!open) setDescDialogImg(null); }}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>图片描述 — {descDialogImg.imgId}</DialogTitle>
+              <DialogTitle>{t('agent.descDialogTitle', { imgId: descDialogImg.imgId })}</DialogTitle>
             </DialogHeader>
             <div className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
               {descDialogImg.description}
             </div>
             <div className="mt-2 flex items-center justify-end gap-2 border-t pt-3">
-              {(!descDialogImg.description || descDialogImg.description === 'AI 未生成描述' || descDialogImg.description === '(无描述)' || descDialogImg.description === '(图片描述生成失败)') && onRedescribe && (
+              {isPlaceholderAgentDescription(descDialogImg.description) && onRedescribe && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -388,7 +375,7 @@ export function AgentMessageBubble({
                   }}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${isRedescribing ? 'animate-spin' : ''}`} />
-                  {isRedescribing ? '生成中…' : '重新生成描述'}
+                  {isRedescribing ? t('agent.redescribing') : t('agent.redescribeBtn')}
                 </Button>
               )}
               <Button
@@ -402,7 +389,7 @@ export function AgentMessageBubble({
                 }}
               >
                 {descCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {descCopied ? '已复制' : '复制描述'}
+                {descCopied ? t('agent.copiedShort') : t('agent.copyDescBtn')}
               </Button>
             </div>
           </DialogContent>

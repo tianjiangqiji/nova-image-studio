@@ -5,6 +5,7 @@
 
 import { nanoid } from 'nanoid';
 
+import { t } from './i18n';
 import type { SliceWorkspaceDraft } from './slice-types';
 
 export const SLICE_DB_NAME = 'nova-slice-db';
@@ -31,7 +32,7 @@ let dbPromise: Promise<IDBDatabase> | null = null;
  */
 export function openSliceDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
-    return Promise.reject(new Error('IndexedDB 不可用'));
+    return Promise.reject(new Error(t('slice.errors.idbUnavailable')));
   }
   if (dbPromise) return dbPromise;
 
@@ -39,7 +40,7 @@ export function openSliceDb(): Promise<IDBDatabase> {
     const req = indexedDB.open(SLICE_DB_NAME, SLICE_DB_VERSION);
     req.onerror = () => {
       dbPromise = null;
-      reject(req.error || new Error('打开 nova-slice-db 失败'));
+      reject(req.error || new Error(t('slice.errors.openDbFailed')));
     };
     req.onupgradeneeded = (e) => {
       const db = (e.target as IDBOpenDBRequest).result;
@@ -213,9 +214,9 @@ export async function copyWorkspaceBlobReferences(
     const existing = copied.get(key);
     if (existing) return existing;
     const blob = await read(key);
-    if (!blob) throw new Error(`缺少工作区 Blob: ${key}`);
+    if (!blob) throw new Error(t('slice.errors.missingWsBlob', { key }));
     const nextKey = await write(blob, blob.type || 'image/png');
-    if (!nextKey) throw new Error(`复制工作区 Blob 失败: ${key}`);
+    if (!nextKey) throw new Error(t('slice.errors.copyWsBlobFailed', { key }));
     copied.set(key, nextKey);
     return nextKey;
   };
@@ -277,7 +278,7 @@ export async function copyWorkspace(id: string, newNote?: string): Promise<Slice
     // 新 id 与时间戳
     const now = new Date().toISOString();
     next.id = nanoid();
-    next.note = newNote ?? (source.note ? `${source.note} 副本` : '未命名切图副本');
+    next.note = newNote ?? (source.note ? t('slice.sliceNoteCopySuffix', { note: source.note }) : t('slice.unnamedSliceCopy'));
     next.createdAt = now;
     next.updatedAt = now;
 

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { Braces, CheckCircle2, CircleDot, Code2, Loader2 } from 'lucide-react';
 
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 interface StreamingCodePanelProps {
@@ -35,6 +36,7 @@ export function StreamingCodePanel({
   maxHeight = 'min(42vh, 28rem)',
   showTrafficDots = true,
 }: StreamingCodePanelProps) {
+  const { t } = useI18n();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const visibleText = text.length > MAX_VISIBLE_CHARS
     ? `…\n${text.slice(-MAX_VISIBLE_CHARS)}`
@@ -81,7 +83,7 @@ export function StreamingCodePanel({
         ) : (
           <div className="streaming-code-panel__muted flex items-center gap-2">
             <Braces className="streaming-code-panel__accent size-3.5 animate-pulse" />
-            <span>等待模型输出</span>
+            <span>{t('webReplica.waitingModelOutput')}</span>
           </div>
         )}
         {isStreaming && (
@@ -96,16 +98,16 @@ export function StreamingCodePanel({
         {isStreaming ? (
           <>
             <Loader2 className="streaming-code-panel__accent size-3 animate-spin" />
-            <span>{phase || '正在生成'}</span>
+            <span>{phase || t('webReplica.generatingPhaseFallback')}</span>
           </>
         ) : (
           <>
             <CheckCircle2 className="streaming-code-panel__success size-3" />
-            <span>输出完成</span>
+            <span>{t('webReplica.outputDone')}</span>
           </>
         )}
         <span className="ml-auto tabular-nums">
-          {lineCount} 行 · {text.length.toLocaleString()} 字符
+          {t('webReplica.streamStats', { lines: lineCount, chars: text.length.toLocaleString() })}
           {typeof elapsed === 'number' ? ` · ${elapsed}s` : ''}
         </span>
         <CircleDot className={cn('streaming-code-panel__accent size-3', isStreaming && 'animate-pulse')} />

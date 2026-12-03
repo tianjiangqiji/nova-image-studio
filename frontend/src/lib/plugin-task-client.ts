@@ -5,6 +5,7 @@
  * 且服务端要按 pluginId 找到对应的 provider.json 才知道怎么发上游请求。
  */
 
+import { t } from '@/lib/i18n';
 import type { FacetValues, FieldValues, MediaKind } from '@/lib/plugin-schema';
 
 export interface CreatePluginTaskPayload {
@@ -68,11 +69,11 @@ export async function createPluginTask(payload: CreatePluginTaskPayload): Promis
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || data.message || `任务创建失败: ${response.status}`);
+    throw new Error(data.error || data.message || t('plugins.runner.taskCreateHttpFailed', { status: response.status }));
   }
 
   const data = await response.json();
-  if (!data.taskId) throw new Error('未收到有效任务 ID');
+  if (!data.taskId) throw new Error(t('plugins.runner.missingTaskId'));
   return data.taskId;
 }
 
@@ -83,7 +84,7 @@ export async function getPluginTask(taskId: string): Promise<PluginTaskResponse>
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || data.message || `查询任务失败: ${response.status}`);
+    throw new Error(data.error || data.message || t('plugins.runner.taskQueryHttpFailed', { status: response.status }));
   }
   return response.json();
 }
@@ -115,11 +116,11 @@ function parseUploadResponse(rawText: string, status: number): UploadedMedia {
   if (status < 200 || status >= 300) {
     const message = (typeof data.error === 'string' && data.error)
       || (typeof data.message === 'string' && data.message)
-      || `素材上传失败: ${status}`;
+      || t('plugins.runner.mediaUploadHttpFailed', { status });
     throw new Error(message);
   }
   if (typeof data.url !== 'string' || !data.url) {
-    throw new Error('上传成功但未返回素材 URL');
+    throw new Error(t('plugins.runner.missingUploadUrl'));
   }
   return { url: data.url };
 }
@@ -141,7 +142,7 @@ export function uploadPluginMedia(
 
   return new Promise<UploadedMedia>((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new Error('上传已取消'));
+      reject(new Error(t('plugins.runner.uploadAborted')));
       return;
     }
 
@@ -172,9 +173,9 @@ export function uploadPluginMedia(
         reject(error);
       }
     };
-    xhr.onerror = () => { cleanup(); reject(new Error('素材上传失败：网络错误')); };
-    xhr.ontimeout = () => { cleanup(); reject(new Error(`素材上传超时（${Math.round(timeoutMs / 1000)}秒）`)); };
-    xhr.onabort = () => { cleanup(); reject(new Error('上传已取消')); };
+    xhr.onerror = () => { cleanup(); reject(new Error(t('plugins.runner.uploadNetworkError'))); };
+    xhr.ontimeout = () => { cleanup(); reject(new Error(t('plugins.runner.uploadTimeout', { seconds: Math.round(timeoutMs / 1000) }))); };
+    xhr.onabort = () => { cleanup(); reject(new Error(t('plugins.runner.uploadAborted'))); };
 
     xhr.send(file);
   });

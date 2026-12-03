@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AlertCircle, Check, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
+import { useI18n, t as translateGlobal } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { formatBytes } from '@/lib/plugin-media-config';
 import {
@@ -79,6 +80,7 @@ interface PluginJobProgressPanelProps {
  * 上游没给 progress 的那几轮不显示百分比，改显示已用时间——宁可少说，不编数字。
  */
 export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const items = useUploadProgress(job.id);
   const isUploading = job.status === 'uploading';
@@ -107,12 +109,12 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
   const elapsedText = generateStartedAt ? formatDuration(now - generateStartedAt) : null;
 
   const statusText = isUploading
-    ? `上传素材 ${doneCount}/${items.length}`
+    ? t('plugins.progress.uploadingMedia', { done: doneCount, total: items.length })
     : isLocalQueued
-      ? '本机排队等待中'
+      ? t('plugins.progress.localQueued')
       : isUpstreamQueued
-        ? '上游排队等待中'
-        : 'AI 正在生成';
+        ? t('plugins.progress.upstreamQueued')
+        : t('plugins.progress.aiGenerating');
 
   return (
     <div className="rounded-xl border border-border/50 bg-card/40 p-3">
@@ -124,7 +126,7 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
         <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
         <span className="text-xs font-medium text-foreground">{statusText}</span>
         <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-          {totalPercent === null ? (elapsedText ?? '进行中') : `${Math.round(totalPercent)}%`}
+          {totalPercent === null ? (elapsedText ?? t('plugins.progress.inProgress')) : `${Math.round(totalPercent)}%`}
         </span>
         {items.length > 0 && (expanded
           ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -152,7 +154,7 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
                     {item.status === 'done' && <Check className="ml-auto size-3.5 text-emerald-600" />}
                     {item.status === 'failed' && <AlertCircle className="ml-auto size-3.5 text-destructive" />}
                     {item.status === 'uploading' && `${Math.round(percent)}%`}
-                    {item.status === 'pending' && '等待'}
+                    {item.status === 'pending' && t('plugins.progress.pending')}
                   </span>
                 </div>
                 <ProgressBar
@@ -166,9 +168,9 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
 
           <div className="space-y-1 border-t border-border/40 pt-2">
             <div className="flex items-center gap-2 text-[11px]">
-              <span className="min-w-0 flex-1 text-foreground">生成进度</span>
+              <span className="min-w-0 flex-1 text-foreground">{t('plugins.progress.generationProgress')}</span>
               <span className="w-14 shrink-0 text-right tabular-nums text-muted-foreground">
-                {isUploading ? '等待' : genUnknown ? (elapsedText ?? '进行中') : `${Math.round(genRatio! * 100)}%`}
+                {isUploading ? t('plugins.progress.pending') : genUnknown ? (elapsedText ?? t('plugins.progress.inProgress')) : `${Math.round(genRatio! * 100)}%`}
               </span>
             </div>
             <ProgressBar
@@ -177,7 +179,7 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
               indeterminate={genUnknown}
             />
             {genUnknown && (
-              <p className="text-[10px] text-muted-foreground">上游本轮未返回进度百分比</p>
+              <p className="text-[10px] text-muted-foreground">{t('plugins.progress.noUpstreamPercent')}</p>
             )}
           </div>
         </div>
@@ -188,10 +190,12 @@ export function PluginJobProgressPanel({ job }: PluginJobProgressPanelProps) {
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}秒`;
+  if (totalSeconds < 60) return translateGlobal('plugins.progress.seconds', { s: totalSeconds });
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  return seconds === 0 ? `${minutes}分` : `${minutes}分${seconds}秒`;
+  return seconds === 0
+    ? translateGlobal('plugins.progress.minutes', { m: minutes })
+    : translateGlobal('plugins.progress.minutesSeconds', { m: minutes, s: seconds });
 }
 
 /**
@@ -199,6 +203,7 @@ function formatDuration(ms: number): string {
  * 缺时间戳的旧记录（本次改动之前创建的）对应段直接不显示，不用 Date.now() 倒推假数据。
  */
 export function PluginJobTimings({ job, live }: { job: PluginJob; live: boolean }) {
+  const { t } = useI18n();
   const now = useTicker(live);
 
   const uploadStart = job.uploadStartedAt ? Date.parse(job.uploadStartedAt) : null;
@@ -209,11 +214,11 @@ export function PluginJobTimings({ job, live }: { job: PluginJob; live: boolean 
   const parts: string[] = [];
   if (uploadStart) {
     const end = uploadEnd ?? (job.status === 'uploading' ? now : null);
-    if (end) parts.push(`上传 ${formatDuration(end - uploadStart)}`);
+    if (end) parts.push(t('plugins.progress.uploadDuration', { duration: formatDuration(end - uploadStart) }));
   }
   if (generateStart) {
     const end = finishedAt ?? now;
-    parts.push(`生成 ${formatDuration(end - generateStart)}`);
+    parts.push(t('plugins.progress.generateDuration', { duration: formatDuration(end - generateStart) }));
   }
 
   if (parts.length === 0) return null;

@@ -12,6 +12,7 @@ import { CanvasEditor } from "./CanvasEditor";
 import { CanvasThumbnail } from "./components/canvas-thumbnail";
 import { useCanvasStore } from "./stores/use-canvas-store";
 import { exportCanvasProjects, importCanvasProjectsFromZip } from "./utils/canvas-export";
+import { getIntlLocale, useI18n } from "@/lib/i18n";
 
 type CanvasWorkspaceProps = {
   wideMode?: boolean;
@@ -23,13 +24,14 @@ type CanvasWorkspaceProps = {
 
 type SortMode = "updated" | "created" | "name";
 
-const SORT_OPTIONS: { value: SortMode; label: string }[] = [
-  { value: "updated", label: "最近修改" },
-  { value: "created", label: "创建时间" },
-  { value: "name", label: "名称" },
-];
-
 export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast, showPromptGallery }: CanvasWorkspaceProps) {
+  const { locale, t } = useI18n();
+  const intlLocale = getIntlLocale(locale);
+  const sortOptions: { value: SortMode; label: string }[] = [
+    { value: "updated", label: t("canvas.sortUpdated") },
+    { value: "created", label: t("canvas.sortCreated") },
+    { value: "name", label: t("canvas.sortName") },
+  ];
   const hydrated = useCanvasStore((state) => state.hydrated);
   const projects = useCanvasStore((state) => state.projects);
   const createProject = useCanvasStore((state) => state.createProject);
@@ -52,11 +54,11 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
 
   const sortedProjects = useMemo(() => {
     const list = [...projects];
-    if (sortMode === "name") list.sort((a, b) => a.title.localeCompare(b.title, "zh"));
+    if (sortMode === "name") list.sort((a, b) => a.title.localeCompare(b.title, locale === "en" ? "en" : "zh"));
     else if (sortMode === "created") list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     else list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return list;
-  }, [projects, sortMode]);
+  }, [locale, projects, sortMode]);
 
   // 画布仅在宽屏模式下可用（按宽度模式判断，非检测设备），以降低适配成本。
   if (!wideMode) {
@@ -64,11 +66,11 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
       <div className="grid place-items-center rounded-2xl border border-dashed border-border py-20">
         <div className="flex max-w-sm flex-col items-center gap-3 px-6 text-center">
           <Frame className="size-10 text-muted-foreground" />
-          <h2 className="text-base font-semibold">无限画布需要宽屏模式</h2>
-          <p className="text-sm text-muted-foreground">请使用电脑，或切换到宽屏模式（窗口宽度需 ≥ 1280px）。</p>
+          <h2 className="text-base font-semibold">{t("canvas.wideRequiredTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("canvas.wideRequiredDesc")}</p>
           <Button size="sm" onClick={onEnableWideMode}>
             <PanelLeftOpen className="size-4" />
-            切换宽屏模式
+            {t("canvas.switchWideMode")}
           </Button>
         </div>
       </div>
@@ -87,9 +89,9 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
     try {
       const imported = await importCanvasProjectsFromZip(file);
       imported.forEach((project) => importProject(project));
-      showToast(`已导入 ${imported.length} 个画布`, "success");
+      showToast(t("canvas.importedToast", { count: imported.length }), "success");
     } catch {
-      showToast("导入失败，请确认是导出的画布 zip", "error");
+      showToast(t("canvas.importFailedToast"), "error");
     }
   };
 
@@ -97,27 +99,27 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight">无限画布</h2>
-          <p className="text-xs text-muted-foreground">节点式画布生图 · 连线引用 · 生成走任务队列</p>
+          <h2 className="text-lg font-semibold tracking-tight">{t("canvas.workspaceTitle")}</h2>
+          <p className="text-xs text-muted-foreground">{t("canvas.workspaceDesc")}</p>
         </div>
         <div className="flex items-center gap-2">
           {projects.length > 0 && (
-            <Select<SortMode> value={sortMode} onValueChange={setSortMode} options={SORT_OPTIONS} size="sm" contentClassName="min-w-32" />
+            <Select<SortMode> value={sortMode} onValueChange={setSortMode} options={sortOptions} size="sm" contentClassName="min-w-32" />
           )}
           <input ref={importInputRef} type="file" accept=".zip" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleImport(file); event.target.value = ""; }} />
           <Button variant="outline" size="sm" onClick={() => importInputRef.current?.click()}>
             <Upload className="size-4" />
-            导入
+            {t("canvas.import")}
           </Button>
           <Button size="sm" onClick={() => setActiveProjectId(createProject())}>
             <Plus className="size-4" />
-            新建画布
+            {t("canvas.newCanvas")}
           </Button>
         </div>
       </div>
 
       {!mounted || !hydrated ? (
-        <div className="grid place-items-center rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground">加载中…</div>
+        <div className="grid place-items-center rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground">{t("canvas.loading")}</div>
       ) : projects.length === 0 ? (
         <button
           type="button"
@@ -125,13 +127,13 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
           className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
         >
           <Layers className="size-8" />
-          还没有画布，点击新建第一个
+          {t("canvas.emptyCanvases")}
         </button>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sortedProjects.map((project) => (
             <div key={project.id} className={cn("group flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm transition-colors hover:border-primary/40")}>
-              <button type="button" className="block w-full" aria-label="打开画布" onClick={() => setActiveProjectId(project.id)}>
+              <button type="button" className="block w-full" aria-label={t("canvas.openCanvasAria")} onClick={() => setActiveProjectId(project.id)}>
                 <CanvasThumbnail nodes={project.nodes} />
               </button>
 
@@ -146,23 +148,26 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
                   <Input autoFocus value={editingTitle} onChange={(event) => setEditingTitle(event.target.value)} onBlur={() => { renameProject(project.id, editingTitle); setEditingId(null); }} />
                 </form>
               ) : (
-                <button type="button" className="w-full rounded-md text-left transition-colors hover:text-primary" title="点击重命名" onClick={() => { setEditingId(project.id); setEditingTitle(project.title); }}>
+                <button type="button" className="w-full rounded-md text-left transition-colors hover:text-primary" title={t("canvas.clickToRename")} onClick={() => { setEditingId(project.id); setEditingTitle(project.title); }}>
                   <span className="line-clamp-1 font-medium">{project.title}</span>
                 </button>
               )}
 
               <p className="text-xs text-muted-foreground">
-                {project.nodes.length} 个节点 · {new Date(project.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                {t("canvas.nodeCountMeta", {
+                  count: project.nodes.length,
+                  time: new Date(project.updatedAt).toLocaleString(intlLocale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
+                })}
               </p>
               <div className="flex items-center gap-1">
                 <Button variant="secondary" size="sm" className="flex-1" onClick={() => setActiveProjectId(project.id)}>
                   <FolderOpen className="size-4" />
-                  打开
+                  {t("canvas.open")}
                 </Button>
-                <Button variant="ghost" size="icon-sm" aria-label="导出" onClick={() => void exportCanvasProjects([project], project.title || "无限画布")}>
+                <Button variant="ghost" size="icon-sm" aria-label={t("canvas.export")} onClick={() => void exportCanvasProjects([project], project.title || t("canvas.workspaceTitle"))}>
                   <Download className="size-4" />
                 </Button>
-                <Button variant="ghost" size="icon-sm" aria-label="删除" onClick={() => setDeleteId(project.id)}>
+                <Button variant="ghost" size="icon-sm" aria-label={t("canvas.delete")} onClick={() => setDeleteId(project.id)}>
                   <Trash2 className="size-4" />
                 </Button>
               </div>
@@ -174,12 +179,12 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
       <Dialog open={Boolean(deleteId)} onOpenChange={(open) => !open && setDeleteId(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>删除画布</DialogTitle>
+            <DialogTitle>{t("canvas.deleteCanvasTitle")}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">删除后无法恢复（未被其他画布引用的图片和媒体会从本地清理）。确定删除该画布吗？</p>
+          <p className="text-sm text-muted-foreground">{t("canvas.deleteCanvasDesc")}</p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteId(null)}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button
               variant="destructive"
@@ -188,7 +193,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
                 setDeleteId(null);
               }}
             >
-              删除
+              {t("canvas.delete")}
             </Button>
           </DialogFooter>
         </DialogContent>

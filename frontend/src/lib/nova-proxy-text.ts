@@ -1,6 +1,7 @@
 'use client';
 
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { t } from '@/lib/i18n';
 
 export type TextContentPart =
   | { type: 'text'; text: string }
@@ -96,7 +97,7 @@ export function handleSimpleTextStreamEvent(
       message?: string;
     };
     if (rawEventType === 'error' || record.error?.message) {
-      throw new Error(record.error?.message || record.message || '模型返回错误');
+      throw new Error(record.error?.message || record.message || t('agent.errors.modelReturnedError'));
     }
     const content = record.choices?.[0]?.delta?.content ?? record.choices?.[0]?.message?.content;
     const delta = typeof content === 'string'
@@ -134,7 +135,7 @@ export function handleSimpleTextStreamEvent(
       return accumulated;
     }
     if (eventType === 'error') {
-      throw new Error(record.error?.message || '模型返回错误');
+      throw new Error(record.error?.message || t('agent.errors.modelReturnedError'));
     }
     return accumulated;
   }
@@ -146,7 +147,7 @@ export function handleSimpleTextStreamEvent(
       error?: { message?: string };
     };
     if (record.error?.message) throw new Error(record.error.message);
-    if (record.promptFeedback?.blockReason) throw new Error(`内容被拦截: ${record.promptFeedback.blockReason}`);
+    if (record.promptFeedback?.blockReason) throw new Error(t('agent.errors.contentBlocked', { reason: record.promptFeedback.blockReason }));
     for (const candidate of record.candidates || []) {
       for (const part of candidate.content?.parts || []) {
         if (part.thought === true) continue;
@@ -199,7 +200,7 @@ export function handleSimpleTextStreamEvent(
     return accumulated;
   }
   if (eventType === 'error' || eventType === 'response.error') {
-    throw new Error(record.error?.message || record.message || '模型返回错误');
+    throw new Error(record.error?.message || record.message || t('agent.errors.modelReturnedError'));
   }
   return accumulated;
 }

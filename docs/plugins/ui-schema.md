@@ -207,7 +207,13 @@
 
 ---
 
+## 多语言翻译
+
+`ui.schema.json` 只需保留一种默认语言（通常为中文），不要混写双语判断。若需要适配英文等其它界面语言，可在插件目录下新增 [`locales/<locale>.json`](manifest.md#插件多语言localeslocalejson)，在其中的 `uiSchema` 块里覆盖 `modelSelector`（`label`、`familyLabel`、`familyDescription`、`facets`、`facetOptions`）以及各字段的 `label` / `hint` / `requiredHint` / `placeholder` / `suffix` / `presets` / `options`。
+
+---
+
 ## 一个完整例子
 
-见 `backend/plugins/ccode-h3/ui.schema.json`：两个 facet、四种字段类型、
+见 [`backend/plugins/ccode/ui.schema.json`](../../backend/plugins/ccode/ui.schema.json)（配套英文翻译见 [`backend/plugins/ccode/locales/en.json`](../../backend/plugins/ccode/locales/en.json)）：两个 facet、四种字段类型、
 五个素材槽、`showIf` / `requiredIf` / `availableWhen` / `maxCount.byFacet` 全都用到了。

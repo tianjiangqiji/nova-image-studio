@@ -10,14 +10,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 type Theme = 'light' | 'dark' | 'system';
 
-const themeOptions: { value: Theme; label: string; icon: typeof Sun }[] = [
-  { value: 'light', label: '亮色', icon: Sun },
-  { value: 'dark', label: '暗色', icon: Moon },
-  { value: 'system', label: '跟随系统', icon: Monitor },
+const themeOptions: { value: Theme; labelKey: 'theme.light' | 'theme.dark' | 'theme.system'; icon: typeof Sun }[] = [
+  { value: 'light', labelKey: 'theme.light', icon: Sun },
+  { value: 'dark', labelKey: 'theme.dark', icon: Moon },
+  { value: 'system', labelKey: 'theme.system', icon: Monitor },
 ];
 
 function isTheme(value: string | null): value is Theme {
@@ -34,6 +35,7 @@ function applyTheme(newTheme: Theme) {
 }
 
 export function ThemeToggle() {
+  const { t } = useI18n();
   const [theme, setTheme] = useState<Theme>('system');
   const [mounted, setMounted] = useState(false);
 
@@ -72,7 +74,7 @@ export function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <Button variant="outline" size="icon" aria-label="切换主题">
+      <Button variant="outline" size="icon" aria-label={t('theme.toggle')}>
         <div className="w-5 h-5" />
       </Button>
     );
@@ -80,16 +82,17 @@ export function ThemeToggle() {
 
   const currentOption = themeOptions.find(o => o.value === theme)!;
   const CurrentIcon = currentOption.icon;
+  const currentLabel = t(currentOption.labelKey);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-0 px-2 sm:gap-2 sm:px-3")}
-        title={`主题：${currentOption.label}`}
-        aria-label="切换主题"
+        title={t('theme.title', { label: currentLabel })}
+        aria-label={t('theme.toggle')}
       >
         <CurrentIcon className="size-4" />
-        <span className="hidden sm:inline">{currentOption.label}</span>
+        <span className="hidden sm:inline">{currentLabel}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
         <DropdownMenuRadioGroup value={theme} onValueChange={selectTheme}>
@@ -98,7 +101,7 @@ export function ThemeToggle() {
             return (
               <DropdownMenuRadioItem key={option.value} value={option.value}>
                 <Icon className="size-4" />
-                {option.label}
+                {t(option.labelKey)}
               </DropdownMenuRadioItem>
             );
           })}

@@ -14,6 +14,7 @@ import {
   type ImageAsset,
   type TextAsset,
 } from '@/lib/asset-store';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
 interface AgentAssetPickerDialogProps {
@@ -93,6 +94,7 @@ export function AgentTextAssetPickerDialog({
   onConfirm,
   sourceKindFilter,
 }: AgentTextAssetPickerDialogProps) {
+  const { t } = useI18n();
   const [assets, setAssets] = useState<TextAsset[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
@@ -147,7 +149,7 @@ export function AgentTextAssetPickerDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FileText className="h-4 w-4" />
-            {sourceKindFilter === 'layout' ? '导入构图素材' : '导入提示词素材'}
+            {sourceKindFilter === 'layout' ? t('agent.pickerImportLayout') : t('agent.pickerImportPrompt')}
           </DialogTitle>
         </DialogHeader>
 
@@ -158,7 +160,7 @@ export function AgentTextAssetPickerDialog({
               type="text"
               value={query}
               onChange={event => setQuery(event.target.value)}
-              placeholder="搜索提示词内容、来源"
+              placeholder={t('agent.pickerSearchPrompt')}
               className="h-8 w-full rounded-lg border border-input bg-transparent pl-8 pr-8 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
             {query && (
@@ -166,17 +168,17 @@ export function AgentTextAssetPickerDialog({
                 type="button"
                 onClick={() => setQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                title="清空搜索"
+                title={t('canvas.clearSearch')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button size="sm" onClick={handleConfirm} disabled={!selectedAsset}>
-            导入选中
+            {t('agent.pickerImportSelected')}
           </Button>
         </div>
 
@@ -187,7 +189,7 @@ export function AgentTextAssetPickerDialog({
         ) : filteredAssets.length === 0 ? (
           <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-muted-foreground">
             <FileText className="h-8 w-8 opacity-50" />
-            <p className="text-sm">{assets.length === 0 ? '素材库暂无提示词' : '没有匹配的提示词'}</p>
+            <p className="text-sm">{assets.length === 0 ? t('agent.pickerNoPrompts') : t('agent.pickerNoMatchPrompts')}</p>
           </div>
         ) : (
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
@@ -244,6 +246,7 @@ export function AgentAssetPickerDialog({
   onOpenChange,
   onConfirm,
 }: AgentAssetPickerDialogProps) {
+  const { t } = useI18n();
   const [assets, setAssets] = useState<ImageAsset[]>([]);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
@@ -361,9 +364,9 @@ export function AgentAssetPickerDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Grid3X3 className="h-4 w-4" />
-            从素材库导入
+            {t('agent.pickerImportFromAssets')}
             <span className="text-xs font-normal text-muted-foreground">
-              已选 {selectedIds.size} / {maxSelected}
+              {t('agent.pickerSelectedRatio', { selected: selectedIds.size, max: maxSelected })}
             </span>
           </DialogTitle>
         </DialogHeader>
@@ -375,7 +378,7 @@ export function AgentAssetPickerDialog({
               type="text"
               value={query}
               onChange={event => setQuery(event.target.value)}
-              placeholder="搜索名称、标签、备注、来源"
+              placeholder={t('agent.pickerSearchImage')}
               className="h-8 w-full rounded-lg border border-input bg-transparent pl-8 pr-8 text-sm outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             />
             {query && (
@@ -383,17 +386,17 @@ export function AgentAssetPickerDialog({
                 type="button"
                 onClick={() => setQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                title="清空搜索"
+                title={t('canvas.clearSearch')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button size="sm" onClick={handleConfirm} disabled={selectedIds.size === 0}>
-            导入选中
+            {t('agent.pickerImportSelected')}
           </Button>
         </div>
 
@@ -433,7 +436,7 @@ export function AgentAssetPickerDialog({
               onClick={() => setSelectedTag('')}
               className={cn('inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-xs leading-tight transition-colors', !selectedTag ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted')}
             >
-              全部
+              {t('agent.pickerAllTag')}
             </button>
             {allTags.map(tag => (
               <button
@@ -455,7 +458,7 @@ export function AgentAssetPickerDialog({
         ) : filteredAssets.length === 0 ? (
           <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-muted-foreground">
             <ImageIcon className="h-8 w-8 opacity-50" />
-            <p className="text-sm">{assets.length === 0 ? '素材库暂无图片' : '没有匹配的素材'}</p>
+            <p className="text-sm">{assets.length === 0 ? t('agent.pickerNoImages') : t('agent.pickerNoMatchImages')}</p>
           </div>
         ) : (
           <div
@@ -512,10 +515,10 @@ export function AgentAssetPickerDialog({
                               <div className="flex min-h-5 flex-wrap gap-1 overflow-hidden">
                                 {asset.tags.length > 0
                                   ? asset.tags.slice(0, 3).map(tag => <Badge key={tag} variant="outline" className="h-auto min-h-5 max-w-full px-1.5 py-0.5 text-[10px] leading-tight">{tag}</Badge>)
-                                  : <span className="text-[11px] text-muted-foreground">无标签</span>}
+                                  : <span className="text-[11px] text-muted-foreground">{t('canvas.noTags')}</span>}
                               </div>
                               <p className="line-clamp-2 min-w-0 text-xs leading-relaxed text-muted-foreground">
-                                {asset.note || asset.prompt || '暂无备注'}
+                                {asset.note || asset.prompt || t('agent.pickerNoNote')}
                               </p>
                             </div>
                           </button>

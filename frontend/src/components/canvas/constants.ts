@@ -1,5 +1,6 @@
 import { CanvasNodeType } from "./types";
 import type { CanvasNodeMetadata } from "./types";
+import { t } from "@/lib/i18n";
 
 type CanvasNodeSpec = {
   width: number;
@@ -49,6 +50,21 @@ export const NODE_SPECS = {
   },
 } satisfies Record<CanvasNodeType, CanvasNodeSpec>;
 
+export function getDefaultNodeTitle(type: CanvasNodeType): string {
+  switch (type) {
+    case CanvasNodeType.Image: return t("canvas.nodeTypes.image");
+    case CanvasNodeType.Video: return t("canvas.nodeTypes.video");
+    case CanvasNodeType.Audio: return t("canvas.nodeTypes.audio");
+    case CanvasNodeType.Text: return t("canvas.nodeTypes.text");
+    case CanvasNodeType.Config: return t("canvas.nodeTypes.config");
+    case CanvasNodeType.TextAnnotation: return t("canvas.nodeTypes.annotation");
+    case CanvasNodeType.LayoutCard: return t("canvas.nodeTypes.layoutCard");
+  }
+}
+
 export function getNodeSpec(type: CanvasNodeType) {
-  return NODE_SPECS[type];
+  return {
+    ...NODE_SPECS[type],
+    title: getDefaultNodeTitle(type),
+  };
 }

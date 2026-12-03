@@ -7,17 +7,20 @@
 
 ## 你的任务
 
-为 Nova Studio 开源版编写一个**视频生成插件**。插件是一个目录，包含 3 个 JSON 文件，
-**没有任何可执行代码**。宿主（Nova Studio）读这 3 个文件，据此渲染表单、发上游请求、
-轮询状态、归一化产物。
+为 Nova Studio 开源版编写插件包或内置供应商包。按能力支持三种形式：
 
-产出物：
+1. **三 JSON 声明式视频插件**（纯 JSON，无可执行代码）：`manifest.json` + `ui.schema.json` + `provider.json`
+2. **极简 JS 驱动视频/全能力插件**（服务端纯函数）：`manifest.json` + `index.js`（可选 `ui.schema.json`）
+3. **纯模型供应商（仅 `text` / `image`）**：仅需单个 `manifest.json`，出现在「设置 → 模型配置 → 内置供应商」，不在「设置 → 插件」生成视频密钥框。
+
+产出物（视频声明式示例）：
 
 ```
 backend/plugins/<plugin-id>/
-  manifest.json     身份、模型清单、申报价、凭据、出网白名单、素材配额
+  manifest.json     身份、能力、模型清单、凭据（含 baseUrlEditable 默认 false）、出网白名单
   ui.schema.json    表单描述（宿主渲染，插件不写前端代码）
-  provider.json     上游请求模板 + 轮询规则 + 结果取值路径
+  provider.json     上游请求模板 + 轮询规则 + 结果取值路径（mode: "script" 时改用 index.js）
+  locales/          可选：插件独立多语言包（如 en.json / zh-CN.json）
   README.md         可选
   fixtures/         可选但强烈建议：离线契约用例
 ```
@@ -64,11 +67,12 @@ backend/plugins/<plugin-id>/
 {
   "apiVersion": 1,                    // 必需，只能是数字 1
   "id": "example-video",              // 必需，= 目录名，小写字母数字短横线，2-64 字符
-  "name": "Example 视频",              // 必需
+  "name": "Example 视频",              // 必需（也是内置供应商卡片标题）
   "version": "1.0.0",                 // 必需，严格语义化版本（x.y.z）
-  "kind": "video",                    // 必需，只能是 "video"
-  "mode": "declarative",              // 可选，只能是 "declarative"
-  "description": "一句话说明",          // 可选
+  "kind": "video",                    // "video" | "text" | "image" | "provider"
+  "capabilities": ["video"],          // 可选，未写时由 kind 推断（"provider" -> ["text","image"]）
+  "mode": "declarative",              // 可选，"declarative" 或 "script"
+  "description": "一句话说明",          // 可选（显示在卡片简介与提示）
   "author": "",                       // 可选
   "homepage": "https://...",          // 可选
   "outputs": ["video"],               // 可选，缺省 ["video"]
@@ -76,12 +80,28 @@ backend/plugins/<plugin-id>/
   "credential": {                     // 必需
     "source": "client",               // 必需，只能是 "client"
     "label": "Example API Key",       // 必需，密钥输入框标签
-    "defaultBaseUrl": "https://api.example.com",  // 可选
+    "defaultBaseUrl": "https://api.example.com",  // 含 text/image 时必填，主机须在 hosts 中
+    "baseUrlEditable": false,         // 可选：有 defaultBaseUrl 时默认 false；省略 URL 时默认 true
     "helpUrl": "https://..."          // 可选
   },
 
   "permissions": {                    // 必需
     "hosts": ["api.example.com"]      // 必需，至少一项，纯主机名（不带协议/路径）
+  },
+
+  "sponsor": {                        // 可选：控制「内置供应商」卡片徽章与选中后介绍横幅
+    "badge": "赞助商",
+    "summary": "详细说明",
+    "highlights": ["要点 1"],
+    "perks": { "title": "福利", "description": "说明", "code": "NOVA", "url": "https://..." },
+    "links": [{ "label": "控制台", "url": "https://..." }]
+  },
+
+  "provider": {                       // 可选：控制模型配置页预设模型与 /v1/models 正则识别
+    "defaultKind": "openai-compatible",
+    "listProtocol": "openai",
+    "presetModels": [],
+    "modelRules": []
   },
 
   "media": {                          // 用到参考素材时必需
@@ -269,6 +289,47 @@ facet 约束，反之不然（避免「当前是 1080P」导致「量化版」�
 
 ---
 
+## locales/<locale>.json 多语言规格（可选）
+
+如果插件面向中 / 英双语用户，**不要**修改宿主 `frontend/src/locales/`，而是在插件目录里新增 `locales/en.json`（或 `locales/zh-CN.json`）。所有块均可选，缺省键自动回退至 `manifest.json` / `ui.schema.json`：
+
+```jsonc
+{
+  "name": "Example Provider",
+  "description": "Concise English summary",
+  "credential": { "label": "Video API Key" },
+  "sponsor": {
+    "badge": "Sponsor",
+    "summary": "Platform overview",
+    "highlights": ["Highlight 1"],
+    "perks": { "title": "Promo", "description": "Details" },
+    "links": { "控制台": "Console" }          // 或按链接顺序写 ["Console"]
+  },
+  "provider": {
+    "presetModels": { "model-id": { "name": "English Display Name" } }
+  },
+  "models": {
+    "video-model-id": { "name": "...", "shortName": "...", "description": "..." }
+  },
+  "uiSchema": {
+    "modelSelector": {
+      "label": "Model & Tier", "familyLabel": "...", "familyDescription": "...",
+      "facets": { "tier": { "label": "Tier" } },
+      "facetOptions": { "tier": { "standard": { "label": "Standard", "fullLabel": "...", "description": "..." } } }
+    },
+    "fields": {
+      "seconds": { "label": "Duration", "suffix": "s" },
+      "mode": { "label": "Mode", "options": { "fl2v": { "label": "FL2V", "description": "..." } } },
+      "prompt": { "label": "Prompt", "placeholder": "...", "presets": ["Preset 1"] }
+    }
+  }
+}
+```
+
+文件名必须是合法语言标签（如 `en.json`、`zh-CN.json`），`npm run plugins:verify` 会自动校验。参考 `backend/plugins/ccode/locales/en.json` 与 `backend/plugins/orcarouter/locales/en.json`。
+
+---
+
 ## provider.json 完整规格
 
 ### 模板语言（只有这些，没有更多）
@@ -430,12 +491,10 @@ cd backend && npm run plugins:verify <plugin-id>
 
 ## 完整参考实现
 
-`backend/plugins/ccode-h3/` 是随仓库分发的示例，覆盖了协议几乎所有特性：
-2 个 facet × 8 个模型、4 种字段类型、5 个素材槽、`showIf` / `requiredIf` /
-`availableWhen` / `maxCount.byFacet`、`string` / `concat` / 两处 `$switch`、
-`fallbackUrl`、16 个状态词、7 个 fixtures（它有意不使用 `rewriteHosts`）。
+- `backend/plugins/ccode/` 是随仓库分发的完整三合一示例，包含 `sponsor`、`provider.presetModels` / `modelRules`、多维度视频 `ui.schema.json`、`script` 模式驱动 `index.js` 与 `fixtures/`（并演示 `credential.baseUrlEditable: false` 的默认锁定写法）。
+- 如需纯 JSON 声明式三文件示例，可参考 `nova-studio-plugins` 仓库的 `_example-video/` 目录。
 
-**写新插件时先完整读一遍它。** 遇到不确定的写法，那里大概率已经有答案。
+**写新插件时先完整读一遍对应示例。** 遇到不确定的写法，那里大概率已经有答案。
 
 ---
 
@@ -476,6 +535,7 @@ cd backend && npm run plugins:verify <plugin-id>
 - [ ] `poll.status` 四类词尽量列全；`progress.scale` 与上游一致（没有进度就不写）
 - [ ] `result.assets[].url` 覆盖所有已知形状，且有 `fallbackUrl` 或确认上游必给 URL
 - [ ] 写了 fixtures 并且 `npm run plugins:verify <id>` 全绿
+- [ ] 如附带 `locales/*.json` 多语言包，确认文件名符合语言标签且覆盖 `sponsor` / `provider.presetModels` / `models` / `uiSchema` 所需字段，并通过 `npm run plugins:verify <id>`
 - [ ] JSON 里没有注释、没有尾随逗号、没有单引号、没有真实密钥
 
 ---
@@ -486,7 +546,5 @@ cd backend && npm run plugins:verify <plugin-id>
 轮询调度与超时判死、素材上传与落盘与 TTL 清理、上传进度与重试、历史记录、
 预览与下载、链接失效探测、限流、表单渲染、价格显示、凭据存储。
 
-插件拿不到：数据库、文件系统、`fetch`、`process`、任何 Node 模块。
-v1 不支持自定义 HTML/JS、不支持沙箱脚本、不支持外部进程、不支持回调端点。
-如果需求真的超出声明式协议的表达力，正确做法是向仓库提 issue 说明具体卡在哪里，
-而不是把模板语言撑成半个编程语言。
+插件拿不到：前端 DOM / React 运行时；在声明式（`declarative`）模式下无数据库、文件系统、`fetch`、`process` 或任何 Node 模块。
+若需求确实超出声明式模板表达力，请改用 `mode: "script"` 并编写仅含纯请求拼装与响应解析函数的 `index.js`（同样运行在服务端受控运行时，前端不执行任何插件代码）。

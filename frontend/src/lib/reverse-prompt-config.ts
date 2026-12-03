@@ -5,6 +5,7 @@
 import type { TextModelConfig } from '@/lib/nova-models';
 import { getDefaultConfiguredTextModel, getConfiguredTextModel } from '@/lib/model-endpoints';
 import { getTextProviderDescription } from '@/lib/nova-text-protocol';
+import { t, type Locale } from '@/lib/i18n';
 
 export type ReversePromptModelId = string;
 
@@ -97,11 +98,24 @@ export function isReversePromptModel(value: string): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+export function getReversePromptModeOptions(): ReversePromptModeOption[] {
+  return [
+    {
+      value: 'style-extract',
+      label: t('reversePrompt.modeStyleExtractLabel'),
+      description: t('reversePrompt.modeStyleExtractDesc'),
+    },
+    {
+      value: 'replicate',
+      label: t('reversePrompt.modeReplicateLabel'),
+      description: t('reversePrompt.modeReplicateDesc'),
+    },
+  ];
+}
+
 export function getReverseModeOption(mode: ReversePromptMode): ReversePromptModeOption {
-  return (
-    REVERSE_PROMPT_MODE_OPTIONS.find(o => o.value === mode)
-    || REVERSE_PROMPT_MODE_OPTIONS[0]
-  );
+  const options = getReversePromptModeOptions();
+  return options.find(o => o.value === mode) || options[0];
 }
 
 export function isReversePromptMode(value: string): value is ReversePromptMode {
@@ -307,3 +321,14 @@ export const REVERSE_PROMPT_TEMPLATES: Record<ReversePromptMode, string> = {
   'style-extract': STYLE_EXTRACT_TEMPLATE,
   replicate: REPLICATE_TEMPLATE,
 };
+
+const STYLE_EXTRACT_TEMPLATE_EN = `You are a top AI image-prompt engineer. Analyze the reference image and extract a reusable English style prompt by stripping away specific characters, text, and story details while preserving its artistic medium, composition, lighting, color palette, textures, atmosphere, and rendering characteristics so a user can drop any [SUBJECT] into the template. Output ONLY the final prompt text with no analysis, headers, or preamble.`;
+
+const REPLICATE_TEMPLATE_EN = `You are a top AI image-prompt engineer. Analyze the reference image in exhaustive detail—subject appearance, pose, expression, clothing, props, setting, composition, lighting, colors, materials, and artistic rendering style—and write one rich, cohesive English prompt that faithfully recreates the scene. Output ONLY the final prompt paragraph with no headers, bullet lists, or commentary.`;
+
+export function getReversePromptTemplate(mode: ReversePromptMode, locale: Locale): string {
+  if (locale === 'en') {
+    return mode === 'replicate' ? REPLICATE_TEMPLATE_EN : STYLE_EXTRACT_TEMPLATE_EN;
+  }
+  return REVERSE_PROMPT_TEMPLATES[mode];
+}

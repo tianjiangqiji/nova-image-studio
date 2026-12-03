@@ -11,6 +11,7 @@ import { PluginPicker } from "@/components/plugin/PluginPicker";
 import { PluginTotalPrice } from "@/components/plugin/PluginPriceTag";
 import { SchemaToolbar } from "@/components/plugin/SchemaToolbar";
 import { cn } from "@/lib/utils";
+import { t, useI18n } from "@/lib/i18n";
 import { getCredentialVersion, getPluginCredential, subscribePluginCredentials } from "@/lib/plugin-registry-client";
 import {
   bodyEntries,
@@ -22,6 +23,7 @@ import {
   defaultFieldValues,
   estimateCost,
   isFieldVisible,
+  localizePlugin,
   resolveModel,
   toolbarEntries,
   visibleOptions,
@@ -73,6 +75,7 @@ export function effectiveVideoState(
   fields: FieldValues | undefined,
 ): { facets: FacetValues; fields: FieldValues } {
   const schema = plugin.uiSchema;
+  if (!schema) return { facets: {}, fields: {} };
   const baseFacets = facets && Object.keys(facets).length > 0 ? facets : defaultFacets(schema);
   const nextFacets = coerceFacets(schema, baseFacets);
   const baseFields = fields && Object.keys(fields).length > 0 ? fields : defaultFieldValues(schema, nextFacets);
@@ -136,7 +139,8 @@ export function computeCanvasVideoSlotCounts(args: CanvasVideoSlotInput): Canvas
 export function computeCanvasVideoBlockReason(args: CanvasVideoSlotInput): string | null {
   const { plugin, facets, fields } = args;
   const schema = plugin.uiSchema;
-  if (!resolveModel(schema, facets)) return "当前参数组合没有对应的模型";
+  if (!schema) return t("canvas.videoSection.pluginUnsupported");
+  if (!resolveModel(schema, facets)) return t("canvas.videoSection.noModelForParams");
 
   const mediaCounts: Record<string, number> = {};
   for (const slot of computeCanvasVideoSlotCounts(args)) mediaCounts[slot.field.key] = slot.count;
@@ -195,21 +199,24 @@ export function CanvasVideoConfigSection({
   prompt,
   pendingMedia,
 }: CanvasVideoConfigSectionProps) {
-  const schema = plugin.uiSchema;
-  const promptField = findCanvasPromptField(plugin);
+  const { locale, t } = useI18n();
+  const localizedPlugin = useMemo(() => localizePlugin(plugin, locale), [locale, plugin]);
+  const localizedPlugins = useMemo(() => plugins.map(item => localizePlugin(item, locale)), [locale, plugins]);
+  const schema = localizedPlugin.uiSchema;
+  const promptField = findCanvasPromptField(localizedPlugin);
 
   // 凭据状态：用户在设置里填了 key 后立刻可用
   const credentialVersion = useSyncExternalStore(subscribePluginCredentials, getCredentialVersion, () => 0);
   const credential = useMemo(
-    () => getPluginCredential(plugin),
+    () => getPluginCredential(localizedPlugin),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- credentialVersion 是外部 store 的变更信号
-    [plugin, credentialVersion],
+    [localizedPlugin, credentialVersion],
   );
 
   // 各槽位的拒绝原因行内小字（面板没有 toast，直接小字提示「已忽略 N 个…」）
   const [rejections, setRejections] = useState<Partial<Record<string, string | null>>>({});
 
-  const slots = useMemo(() => visibleCanvasMediaFields(plugin, facets, fields), [plugin, facets, fields]);
+  const slots = useMemo(() => visibleCanvasMediaFields(localizedPlugin, facets, fields), [localizedPlugin, facets, fields]);
   const slotCaps = useMemo(() => {
     const caps: Partial<Record<string, number>> = {};
     for (const { field, maxCount } of slots) caps[field.key] = maxCount;
@@ -238,6 +245,7 @@ export function CanvasVideoConfigSection({
   }, [configNodeId, pendingMedia, slotCaps]);
 
   const handleFacetChange = (key: string, value: string | number) => {
+    if (!schema) return;
     const next = coerceFacets(schema, { ...facets, [key]: value });
     onFacetsChange(next);
     onFieldsChange(coerceFieldValues(schema, next, fields));
@@ -294,25 +302,26 @@ export function CanvasVideoConfigSection({
     const cap = slotCaps[slot] ?? 0;
     const used = current.filter(id => canvasMediaIds.has(id)).length + pendingMedia.filter(item => item.slot === slot).length;
     if (used >= cap) {
-      setRejections(prev => ({ ...prev, [slot]: `已达上限 ${cap} 个，请先移除已选素材` }));
+      setRejections(prev => ({ ...prev, [slot]: t("canvas.videoSection.slotCapReached", { cap }) }));
       return;
     }
     setRejections(prev => ({ ...prev, [slot]: null }));
     onMediaRefsChange(slot, [...current, nodeId]);
   };
 
-  const model = resolveModel(schema, facets);
+  const model = schema ? resolveModel(schema, facets) : null;
   const effectiveFields = promptField ? { ...fields, [promptField.key]: prompt } : fields;
-  const cost = model ? estimateCost(plugin, model, effectiveFields) : null;
+  const cost = model ? estimateCost(localizedPlugin, model, effectiveFields) : null;
 
   const firstImageSlot = slots.find(({ field }) => field.kind === "images" && field.style !== "frame");
   const blockedReason = computeCanvasVideoBlockReason({
-    plugin, facets, fields: effectiveFields, imageCount, frameRefs, canvasImageIds, mediaRefs, canvasMediaIds, pendingMedia,
+    plugin: localizedPlugin, facets, fields: effectiveFields, imageCount, frameRefs, canvasImageIds, mediaRefs, canvasMediaIds, pendingMedia,
   });
 
   // 工具栏已覆盖的字段不在正文重复渲染；正文只放开关/文本，以及 layout.toolbar 漏掉的选项字段
-  const toolbarKeys = useMemo(() => new Set(toolbarEntries(schema).filter(entry => !entry.startsWith("$"))), [schema]);
+  const toolbarKeys = useMemo(() => new Set(schema ? toolbarEntries(schema).filter(entry => !entry.startsWith("$")) : []), [schema]);
   const bodyFieldKeys = useMemo(() => {
+    if (!schema) return [];
     const ordered = bodyEntries(schema);
     const missing = schema.fields
       .filter(field => (field.type === "select" || field.type === "select-grid") && !toolbarKeys.has(field.key))
@@ -320,16 +329,18 @@ export function CanvasVideoConfigSection({
     return [...new Set([...ordered, ...missing])];
   }, [schema, toolbarKeys]);
 
+  if (!schema) return null;
+
   return (
     <div className="animate-in space-y-2 rounded-lg border border-border bg-muted/20 p-2 text-xs duration-200 fade-in-0 slide-in-from-top-1">
       {/* —— 插件选择（多于一个时展示；与视频工作台同款切换器） —— */}
-      {plugins.length > 1 && (
-        <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onPluginChange} className="border-b-0 pb-0" />
+      {localizedPlugins.length > 1 && (
+        <PluginPicker plugins={localizedPlugins} activeId={localizedPlugin.id} onSelect={onPluginChange} className="border-b-0 pb-0" />
       )}
 
       {/* —— 模型/档位/选项参数：与视频工作台同款的 SchemaToolbar（弹层里带说明与单价） —— */}
       <SchemaToolbar
-        plugin={plugin}
+        plugin={localizedPlugin}
         facets={facets}
         fields={fields}
         model={model}
@@ -352,14 +363,14 @@ export function CanvasVideoConfigSection({
         <div className="flex items-center justify-between gap-2 text-[10px] leading-tight">
           {cost !== null && model && (
             <span className="flex min-w-0 items-center gap-1 truncate text-muted-foreground">
-              预估计费
-              <PluginTotalPrice plugin={plugin} modelId={model} cost={cost} className="text-[11px]" />
+              {t("canvas.videoSection.estimatedCost")}
+              <PluginTotalPrice plugin={localizedPlugin} modelId={model} cost={cost} className="text-[11px]" />
             </span>
           )}
           {!credential.apiKey && (
             <span className="flex shrink-0 items-center gap-1 text-destructive">
               <AlertCircle className="size-3" />
-              未配置该插件的 API 密钥
+              {t("canvas.videoSection.missingApiKey")}
             </span>
           )}
         </div>
@@ -407,7 +418,7 @@ export function CanvasVideoConfigSection({
         <p className="animate-in text-[10px] leading-tight text-destructive fade-in-0">{blockedReason}</p>
       )}
       {configNodeId && pendingMedia.length > 0 && (
-        <p className="text-[10px] leading-tight text-muted-foreground/70">本地上传的素材仅存于内存，刷新页面后需重新添加；引用画布视频/音频节点则不会丢</p>
+        <p className="text-[10px] leading-tight text-muted-foreground/70">{t("canvas.videoSection.localMediaHint")}</p>
       )}
     </div>
   );
@@ -425,7 +436,7 @@ function BodyFields({
   promptFieldKey,
   onFieldChange,
 }: {
-  schema: InstalledPlugin["uiSchema"];
+  schema: NonNullable<InstalledPlugin["uiSchema"]>;
   facets: FacetValues;
   fields: FieldValues;
   fieldKeys: string[];
@@ -565,13 +576,14 @@ function FrameSlot({
   onSelectCanvasImage: (slot: string, imageId: string) => void;
   onClearCanvasImage: () => void;
 }) {
+  const { t } = useI18n();
   const selected = canvasImages.find(image => image.id === selectedId);
   return (
     <div className="space-y-1">
       <div className="flex min-w-0 items-center gap-1">
         <span className="shrink-0 text-[11px] font-medium">{field.label || field.key}</span>
         <span className="min-w-0 truncate text-[10px] text-muted-foreground">
-          {field.hint ? `${field.hint} · ` : ""}上限 {maxCount}
+          {field.hint ? `${field.hint} · ` : ""}{t("canvas.videoSection.capLabel", { maxCount })}
         </span>
       </div>
 
@@ -582,7 +594,7 @@ function FrameSlot({
             <img src={selected.previewUrl} alt={selected.title} className="size-8 shrink-0 rounded object-cover" draggable={false} />
           )}
           <span className="min-w-0 flex-1 truncate text-[10px] text-foreground" title={selected.title}>{selected.title}</span>
-          <button type="button" title="取消引用" className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onClearCanvasImage}>
+          <button type="button" title={t("canvas.videoSection.unpinRef")} className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onClearCanvasImage}>
             <X className="size-3" />
           </button>
         </div>
@@ -596,7 +608,7 @@ function FrameSlot({
           )}
           <span className="min-w-0 flex-1 truncate text-[10px] text-foreground" title={item.file.name}>{item.file.name}</span>
           <span className="shrink-0 text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</span>
-          <button type="button" title="移除" className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => onRemoveItem(item.id)}>
+          <button type="button" title={t("common.remove")} className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => onRemoveItem(item.id)}>
             <X className="size-3" />
           </button>
         </div>
@@ -610,14 +622,14 @@ function FrameSlot({
               className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <ImageIcon className="size-3" />
-              从画布选择
+              {t("canvas.videoSection.selectFromCanvas")}
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-56 p-1">
-            <p className="px-1.5 py-1 text-[10px] text-muted-foreground">选择画布图片节点作为{field.label || field.key}</p>
+            <p className="px-1.5 py-1 text-[10px] text-muted-foreground">{t("canvas.videoSection.pickCanvasImage", { label: field.label || field.key })}</p>
             <div className="max-h-52 overflow-auto">
               {canvasImages.length === 0 && (
-                <p className="px-1.5 py-2 text-[10px] text-muted-foreground">画布上暂无图片节点</p>
+                <p className="px-1.5 py-2 text-[10px] text-muted-foreground">{t("canvas.videoSection.noCanvasImages")}</p>
               )}
               {canvasImages.map(image => (
                 <button
@@ -637,7 +649,7 @@ function FrameSlot({
         </Popover>
         <FilePickButton kind={field.kind ?? "images"} slot={field.key} onPick={onPickFiles}>
           <Upload className="size-3" />
-          上传文件
+          {t("canvas.videoSection.uploadFile")}
         </FilePickButton>
       </div>
 
@@ -673,10 +685,12 @@ function MediaSlot({
   onPickFiles: (slot: string, kind: MediaKind, files: File[]) => void;
   onRemoveItem: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const isTimelineMedia = field.kind === "videos" || field.kind === "audios";
   const total = (isReferenceImageSlot ? imageCount : 0) + (isTimelineMedia ? selectedMediaIds.length : 0) + pendingMedia.length;
   const icon = field.kind === "videos" ? <Film className="size-3" /> : field.kind === "audios" ? <Music className="size-3" /> : <ImageIcon className="size-3" />;
-  const kindLabel = field.kind === "videos" ? "视频" : field.kind === "audios" ? "音频" : "图片";
+  const kind = field.kind ?? "images";
+  const kindLabel = t(`plugins.mediaKind.${kind}`);
   const selectedNodes = selectedMediaIds
     .map(id => canvasMedia.find(item => item.id === id))
     .filter((item): item is CanvasMediaOption => Boolean(item));
@@ -692,7 +706,7 @@ function MediaSlot({
       </div>
       {isReferenceImageSlot && (
         <p className="text-[10px] leading-tight text-muted-foreground/80">
-          画布图片请在提示词中输入 @ 引用（当前 {imageCount} 张），或直接上传本地文件
+          {t("canvas.videoSection.canvasImageMentionHint", { count: imageCount })}
         </p>
       )}
 
@@ -703,7 +717,7 @@ function MediaSlot({
           <span className="min-w-0 flex-1 truncate text-[10px] text-foreground" title={item.name || item.title}>{item.title}</span>
           <button
             type="button"
-            title="取消引用"
+            title={t("canvas.videoSection.unpinRef")}
             className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             onClick={() => onToggleCanvasMedia(field.key, item.id)}
           >
@@ -720,7 +734,7 @@ function MediaSlot({
           )}
           <span className="min-w-0 flex-1 truncate text-[10px] text-foreground" title={item.file.name}>{item.file.name}</span>
           <span className="shrink-0 text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</span>
-          <button type="button" title="移除" className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={() => onRemoveItem(item.id)}>
+          <button type="button" title={t("common.remove")} className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" onClick={() => onRemoveItem(item.id)}>
             <X className="size-3" />
           </button>
         </div>
@@ -729,6 +743,7 @@ function MediaSlot({
       <div className="flex flex-wrap items-center gap-1">
         {isTimelineMedia && (
           <CanvasMediaPicker
+            kind={kind === "videos" ? "videos" : "audios"}
             kindLabel={kindLabel}
             slot={field.key}
             slotLabel={field.label || field.key}
@@ -737,9 +752,9 @@ function MediaSlot({
             onToggle={onToggleCanvasMedia}
           />
         )}
-        <FilePickButton kind={field.kind ?? "images"} slot={field.key} onPick={onPickFiles}>
+        <FilePickButton kind={kind} slot={field.key} onPick={onPickFiles}>
           <Upload className="size-3" />
-          上传{kindLabel}
+          {t("canvas.videoSection.uploadKind", { kind: kindLabel })}
         </FilePickButton>
       </div>
       {rejection && <p className="animate-in text-[10px] text-destructive fade-in-0">{rejection}</p>}
@@ -749,6 +764,7 @@ function MediaSlot({
 
 /** 从画布的视频/音频素材节点里挑选（可多选，受槽位名额限制）。 */
 function CanvasMediaPicker({
+  kind,
   kindLabel,
   slot,
   slotLabel,
@@ -756,6 +772,7 @@ function CanvasMediaPicker({
   selectedIds,
   onToggle,
 }: {
+  kind: "videos" | "audios";
   kindLabel: string;
   slot: string;
   slotLabel: string;
@@ -763,6 +780,7 @@ function CanvasMediaPicker({
   selectedIds: string[];
   onToggle: (slot: string, nodeId: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -770,16 +788,16 @@ function CanvasMediaPicker({
           type="button"
           className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[10px] font-medium text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground active:scale-95"
         >
-          {kindLabel === "视频" ? <Film className="size-3" /> : <Music className="size-3" />}
-          从画布选择
+          {kind === "videos" ? <Film className="size-3" /> : <Music className="size-3" />}
+          {t("canvas.videoSection.selectFromCanvas")}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-60 p-1">
-        <p className="px-1.5 py-1 text-[10px] text-muted-foreground">选择画布{kindLabel}节点作为{slotLabel}</p>
+        <p className="px-1.5 py-1 text-[10px] text-muted-foreground">{t("canvas.videoSection.pickCanvasKind", { kind: kindLabel, slot: slotLabel })}</p>
         <div className="max-h-52 overflow-auto">
           {canvasMedia.length === 0 && (
             <p className="px-1.5 py-2 text-[10px] leading-snug text-muted-foreground">
-              画布上暂无已上传文件的{kindLabel}节点（生成结果的直链需先下载再上传）
+              {t("canvas.videoSection.noCanvasKindFiles", { kind: kindLabel })}
             </p>
           )}
           {canvasMedia.map(item => {
@@ -799,7 +817,7 @@ function CanvasMediaPicker({
                   <span className="block truncate">{item.title}</span>
                   {item.name && <span className="block truncate text-[10px] text-muted-foreground">{item.name}</span>}
                 </span>
-                {selected && <span className="shrink-0 text-[10px] text-primary">已选</span>}
+                {selected && <span className="shrink-0 text-[10px] text-primary">{t("canvas.videoSection.selectedBadge")}</span>}
               </button>
             );
           })}

@@ -28,6 +28,8 @@ import { copyImagePayload, type ImageActionPayload } from "@/lib/image-actions";
 import { CanvasCropDialog, CanvasUpscaleDialog, CanvasSplitDialog, CanvasAngleDialog } from "./components/canvas-node-dialogs";
 import { canvasTheme } from "./lib/canvas-theme";
 import { getNodeSpec } from "./constants";
+import { t, useI18n } from "@/lib/i18n";
+import { localizePlugin } from "@/lib/plugin-schema";
 import { flushPendingCanvasSave, useCanvasStore } from "./stores/use-canvas-store";
 import { useCanvasConfigStore } from "./stores/use-canvas-config-store";
 import { CanvasApiKeyMissingError, submitNodeGeneration, pollNodeTask, checkExistingTask, type CanvasGeneratedImage } from "./canvas-generation-service";
@@ -57,7 +59,7 @@ import {
   loadPluginRegistry,
   subscribePluginRegistry,
 } from "@/lib/plugin-registry-client";
-import type { FacetValues, FieldValues, InstalledPlugin } from "@/lib/plugin-schema";
+import { getVideoPlugins, type FacetValues, type FieldValues, type InstalledPlugin } from "@/lib/plugin-schema";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, hydrateNodeGenerationContext } from "./components/canvas-node-generation";
 import { buildNodeMentionReferences } from "./utils/canvas-resource-references";
 import { fitNodeSize } from "./utils/canvas-node-size";
@@ -134,7 +136,59 @@ function connectedNodeIds(seedId: string, connections: CanvasConnection[]) {
  * 构建AI文本生成的系统提示词
  * 包含使用场景说明、用户意图识别和节点内容上下文
  */
-function buildAiTextSystemPrompt(existingContent?: string): string {
+function buildAiTextSystemPrompt(existingContent: string | undefined, locale: string): string {
+  if (locale === "en") {
+    const sections: string[] = [];
+    sections.push(
+      "You are an AI text generation assistant helping create content for a Text node in an Infinite Canvas.",
+      "",
+      "[Use Case]",
+      "- Infinite Canvas is a visual orchestration tool where users create text nodes for ideas, prompts, notes, and descriptions.",
+      "- Text nodes can stand alone or connect to other nodes (images, config nodes, etc.).",
+      "- The user may want to draft something new or refine, expand, or rewrite existing text.",
+      "",
+      "[Intent Recognition]",
+      "- Analyze the user's request carefully to identify the core intent:",
+      "  1) New draft: create specific text from scratch",
+      "  2) Refinement: polish, improve, condense, or expand existing content",
+      "  3) Reformat: convert into lists, headings, descriptions, etc.",
+      "  4) Tone/style shift: adjust voice, tone, or writing style",
+      "  5) Enrichment: add details or missing context",
+      "  6) Summarization: summarize or extract key points",
+      "- Choose the most suitable strategy and structure based on that intent."
+    );
+    if (existingContent && existingContent.trim()) {
+      sections.push(
+        "",
+        "[Existing Node Content]",
+        "The current text node contains the following context:",
+        "---",
+        existingContent,
+        "---",
+        "",
+        "Notes:",
+        "- Understand the theme, tone, and structure of the existing text",
+        "- Keep consistency if modifying or expanding it",
+        "- Offer a fresh angle if asked to regenerate"
+      );
+    } else {
+      sections.push(
+        "",
+        "[Existing Node Content]",
+        "The current text node is empty. Create fresh content matching the user's request."
+      );
+    }
+    sections.push(
+      "",
+      "[Output Requirements]",
+      "- Output only the final text without preambles or meta-explanations",
+      "- Keep it clear, concise, and coherent",
+      "- Use standard bullet formatting for lists and blank lines between paragraphs",
+      "- Match length appropriately to the user's request"
+    );
+    return sections.join("\n");
+  }
+
   const sections: string[] = [];
 
   // 1. 使用场景说明
@@ -199,15 +253,31 @@ function buildAiTextSystemPrompt(existingContent?: string): string {
   return sections.join("\n");
 }
 
-function formatImageLabels(count: number) {
+function formatImageLabels(count: number, locale: string) {
   const labels = Array.from({ length: count }, (_, index) => imageReferenceLabel(index));
-  if (labels.length <= 1) return labels[0] || "模板参考图";
+  if (labels.length <= 1) return labels[0] || (locale === "en" ? "Template Reference" : "模板参考图");
+  if (locale === "en") return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
   return `${labels.slice(0, -1).join("、")}和${labels[labels.length - 1]}`;
 }
 
-function buildPromptGalleryCanvasPrompt(referenceImageCount: number) {
-  const referenceLabels = formatImageLabels(referenceImageCount);
+function buildPromptGalleryCanvasPrompt(referenceImageCount: number, locale: string) {
+  const referenceLabels = formatImageLabels(referenceImageCount, locale);
   const targetLabel = imageReferenceLabel(referenceImageCount);
+  if (locale === "en") {
+    if (referenceImageCount <= 0) {
+      return [
+        `Task: Use the character/OC in ${targetLabel} as the sole identity source and generate the scene guided by the reference prompt.`,
+        `Target Character Image: ${targetLabel}. Preserve their facial structure, features, hairstyle, hair color, body build, outfit, accessories, signature traits, and overall identity recognizability.`,
+        "Do not invent a different character identity or blend traits from other figures.",
+      ].join("\n");
+    }
+    return [
+      `Task: Use the character/OC in ${targetLabel} as the sole identity source and place their character identity into the template composition shown in ${referenceLabels}.`,
+      `Template Reference(s): ${referenceLabels}. Reference only pose, gesture, expression cues, composition, camera angle, background, lighting, materials, style, and action.`,
+      `Target Character Image: ${targetLabel}. Preserve their facial structure, features, hairstyle, hair color, body build, outfit, accessories, signature traits, and overall identity recognizability.`,
+      "Do not take the face, hair, outfit, or accessories from the template reference image as the final character, and do not blend traits across multiple images. Keep the template layout and structure intact aside from replacing the character identity.",
+    ].join("\n");
+  }
   if (referenceImageCount <= 0) {
     return [
       `任务：以${targetLabel}中的角色/OC作为唯一身份来源，结合参考提示词生成画面。`,
@@ -275,7 +345,7 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
       model: textModel.id,
       mode: "canvas-prompt-gallery-import",
       prompt: original,
-      context: `当前模板包含 ${referenceImageCount} 张参考图。画布会在生成配置里单独放置模板参考图，并用“目标角色图”单独指定用户上传的目标角色/OC图。`,
+      context: t("canvas.promptOptimizeContext", { count: referenceImageCount }),
     },
     {
       onDelta(token) { output += token; },
@@ -291,12 +361,13 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
 }
 
 export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true }: CanvasEditorProps) {
+  const { locale, t: tr } = useI18n();
   const theme = canvasTheme;
   const openProject = useCanvasStore((state) => state.openProject);
   const updateProject = useCanvasStore((state) => state.updateProject);
   const saveStatus = useCanvasStore((state) => state.saveStatus);
   const renameProject = useCanvasStore((state) => state.renameProject);
-  const projectTitle = useCanvasStore((state) => state.projects.find((item) => item.id === projectId)?.title) ?? "画布";
+  const projectTitle = useCanvasStore((state) => state.projects.find((item) => item.id === projectId)?.title) ?? tr("canvas.canvasFallbackTitle");
   const defaultConfig = useCanvasConfigStore((state) => state.config);
   const setStoreConfig = useCanvasConfigStore((state) => state.setConfig);
 
@@ -466,7 +537,10 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   useEffect(() => {
     void loadPluginRegistry();
   }, []);
-  const videoPlugins = useMemo(() => pluginRegistry.plugins.filter((plugin) => plugin.kind === "video"), [pluginRegistry.plugins]);
+  const videoPlugins = useMemo(
+    () => getVideoPlugins(pluginRegistry.plugins).map((item) => localizePlugin(item, locale)),
+    [locale, pluginRegistry.plugins],
+  );
 
   // 画布上可作为帧引用/参考素材的图片节点（blob: 预览刷新后失效，参照 nodeImageUrl 只下发可靠地址）
   const canvasImages = useMemo<CanvasImageOption[]>(
@@ -595,7 +669,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const rejection = describeRejections(kind, result);
       const file = result.accepted[0];
       if (!file) {
-        showToast(rejection || "该文件格式不支持", "error");
+        showToast(rejection || tr("canvas.unsupportedFormat"), "error");
         return null;
       }
       if (rejection) showToast(rejection, "info");
@@ -605,11 +679,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         setImageUrls((prev) => ({ ...prev, [stored.storageKey]: stored.url }));
         return stored;
       } catch (error) {
-        showToast(error instanceof Error ? error.message : "素材读取失败", "error");
+        showToast(error instanceof Error ? error.message : tr("canvas.assetReadFailed"), "error");
         return null;
       }
     },
-    [showToast],
+    [showToast, tr],
   );
 
   /** 把本地音视频文件写进已有素材节点。 */
@@ -796,7 +870,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           setNodes((prev) => [...prev, node]);
           offset += 28;
         } catch {
-          showToast("图片读取失败", "error");
+          showToast(tr("canvas.imgReadFailed"), "error");
         }
       }
       // 拖入的音视频直接落成素材节点，供编排节点的参考视频/音频槽引用
@@ -822,7 +896,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         }
       }
     },
-    [createImageNode, createMediaNode, prepareMediaFile, pushHistory, showToast, viewportCenterWorld],
+    [createImageNode, createMediaNode, prepareMediaFile, pushHistory, showToast, tr, viewportCenterWorld],
   );
 
   const handleNodeUpload = useCallback((nodeId: string) => {
@@ -861,16 +935,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       try {
         const blob = await getAssetBlob(asset.id);
         if (!blob) {
-          showToast("素材读取失败", "error");
+          showToast(tr("canvas.assetReadFailed"), "error");
           return;
         }
         const stored = await uploadImage(blob);
         fillNodeWithConfirm(targetId, stored);
       } catch {
-        showToast("从素材库导入失败", "error");
+        showToast(tr("canvas.importAssetFailed"), "error");
       }
     },
-    [assetPicker.nodeId, fillNodeWithConfirm, showToast],
+    [assetPicker.nodeId, fillNodeWithConfirm, showToast, tr],
   );
 
   const fillTextNode = useCallback(
@@ -911,15 +985,15 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         await addTextAsset({
           content,
           sourceKind: 'manual',
-          sourceLabel: '无限画布',
+          sourceLabel: tr("canvas.sourceTitle"),
           sourceRef: node.id,
         });
-        showToast("提示词素材已保存", "success");
+        showToast(tr("canvas.textAssetSavedToast"), "success");
       } catch (error) {
-        showToast(error instanceof Error ? error.message : "保存提示词素材失败", "error");
+        showToast(error instanceof Error ? error.message : tr("canvas.saveTextAssetFailedToast"), "error");
       }
     },
-    [showToast],
+    [showToast, tr],
   );
 
   const importPromptGalleryTemplate = useCallback(
@@ -946,7 +1020,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         const referenceNodes = importedImages.map((image, index) => {
           const size = fitNodeSize(image.width, image.height, 240, 240);
           return createImageNode(positionForInput(index), {
-            title: `参考图 ${index + 1}`,
+            title: tr("canvas.refImageTitle", { index: index + 1 }),
             width: size.width,
             height: size.height,
             metadata: image.metadata,
@@ -954,7 +1028,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         });
 
         const targetNode = createImageNode(positionForInput(referenceNodes.length), {
-          title: "目标人物/OC图",
+          title: tr("canvas.targetCharacterTitle"),
           width: 260,
           height: 220,
           metadata: { status: "idle", canvasRole: "target" },
@@ -964,7 +1038,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         const textNode: CanvasNodeData = {
           id: nanoid(),
           type: CanvasNodeType.Text,
-          title: "参考提示词",
+          title: tr("canvas.refPromptTitle"),
           position: { x: baseX, y: baseY + inputRows * cellHeight + 36 },
           width: Math.max(340, cols * cellWidth - 24),
           height: 200,
@@ -976,17 +1050,17 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         const promptToken = `@[node:${textNode.id}]`;
         const targetToken = `@[node:${targetNode.id}]`;
         const composerContent = [
-          referenceTokens ? `模板参考图：${referenceTokens}` : "",
-          `参考提示词：${promptToken}`,
-          `目标角色图：${targetToken}`,
+          referenceTokens ? tr("canvas.templateRefImgTag", { tokens: referenceTokens }) : "",
+          tr("canvas.refPromptTag", { token: promptToken }),
+          tr("canvas.targetCharTag", { token: targetToken }),
           "",
-          buildPromptGalleryCanvasPrompt(referenceNodes.length),
+          buildPromptGalleryCanvasPrompt(referenceNodes.length, locale),
         ].join("\n");
         const configSpec = getNodeSpec(CanvasNodeType.Config);
         const configNode: CanvasNodeData = {
           id: nanoid(),
           type: CanvasNodeType.Config,
-          title: "提示词广场生成配置",
+          title: tr("canvas.promptGalleryConfigTitle"),
           position: { x: baseX + cols * cellWidth + 96, y: baseY },
           width: configSpec.width,
           height: configSpec.height,
@@ -1006,19 +1080,19 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         setPromptGalleryOpen(false);
         showToast(
           failedCount > 0
-            ? `已导入模板，${failedCount} 张参考图使用远程 URL 兜底`
+            ? tr("canvas.importedGalleryFallback", { count: failedCount })
             : optimizedPrompt.optimized
-              ? "已从提示词广场导入并优化提示词"
-              : "已从提示词广场导入模板",
+              ? tr("canvas.importedGalleryOptimized")
+              : tr("canvas.importedGalleryOk"),
           "success",
         );
       } catch {
-        showToast("从提示词广场导入失败", "error");
+        showToast(tr("canvas.importedGalleryFail"), "error");
       } finally {
         setPromptGalleryImporting(false);
       }
     },
-    [createImageNode, defaultConfig, promptGalleryImporting, pushHistory, showToast, viewportCenterWorld],
+    [createImageNode, defaultConfig, locale, promptGalleryImporting, pushHistory, showToast, tr, viewportCenterWorld],
   );
 
   const applyCanvasTemplate = useCallback(
@@ -1038,11 +1112,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         metadata: { ...textSpec.metadata, content: template.prompt },
       };
 
-      const composerContent = `参考提示词：@[node:${textNode.id}]`;
+      const composerContent = tr("canvas.refPromptTag", { token: `@[node:${textNode.id}]` });
       const configNode: CanvasNodeData = {
         id: nanoid(),
         type: CanvasNodeType.Config,
-        title: "流程模板生成配置",
+        title: tr("canvas.workflowTemplateConfigTitle"),
         position: { x: center.x + configSpec.width / 2 + gap / 2, y: center.y - configSpec.height / 2 },
         width: configSpec.width,
         height: configSpec.height,
@@ -1057,16 +1131,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       setSelectedConnectionId(null);
       setSelectedIds([configNode.id]);
       setTemplateOpen(false);
-      showToast(`已导入模板：${template.title}`, "success");
+      showToast(tr("canvas.importedTemplateToast", { title: template.title }), "success");
     },
-    [defaultConfig, pushHistory, showToast, viewportCenterWorld],
+    [defaultConfig, pushHistory, showToast, tr, viewportCenterWorld],
   );
 
   // 构图规范 → 构图卡片（承载 JSON，预览图与文字段落实时生成）+ 编排节点
   const applyLayoutSpec = useCallback(
     (spec: LayoutSpec) => {
       if (isLayoutSpecEmpty(spec)) {
-        showToast("构图规范为空", "error");
+        showToast(tr("canvas.emptyLayoutError"), "error");
         return;
       }
       const center = viewportCenterWorld();
@@ -1077,18 +1151,18 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const cardNode: CanvasNodeData = {
         id: nanoid(),
         type: CanvasNodeType.LayoutCard,
-        title: "构图",
+        title: tr("canvas.shortTypes.layoutCard"),
         position: { x: center.x - cardSpec.width - gap / 2, y: center.y - cardSpec.height / 2 },
         width: cardSpec.width,
         height: cardSpec.height,
         metadata: { ...cardSpec.metadata, layoutSpec: spec },
       };
 
-      const composerContent = `参考构图：@[node:${cardNode.id}]`;
+      const composerContent = tr("canvas.layoutRefTag", { token: `@[node:${cardNode.id}]` });
       const configNode: CanvasNodeData = {
         id: nanoid(),
         type: CanvasNodeType.Config,
-        title: "构图生成配置",
+        title: tr("canvas.layoutConfigTitle"),
         position: { x: center.x + configSpec.width / 2 + gap / 2, y: center.y - configSpec.height / 2 },
         width: configSpec.width,
         height: configSpec.height,
@@ -1103,9 +1177,9 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       setSelectedConnectionId(null);
       setSelectedIds([configNode.id]);
       setLayoutOpen(false);
-      showToast(`已导入构图：${spec.objects.length} 个物体`, "success");
+      showToast(tr("canvas.importedLayoutToast", { count: spec.objects.length }), "success");
     },
-    [defaultConfig, pushHistory, showToast, viewportCenterWorld],
+    [defaultConfig, pushHistory, showToast, tr, viewportCenterWorld],
   );
 
   const handleSaveToAssets = useCallback(
@@ -1118,16 +1192,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           if (url) blob = await (await fetch(url)).blob();
         }
         if (!blob) {
-          showToast("无法读取图片", "error");
+          showToast(tr("canvas.cannotReadImage"), "error");
           return;
         }
-        await addImageAsset({ blob, sourceKind: "manual", sourceLabel: "无限画布", name: node.title, prompt: node.metadata?.prompt });
-        showToast("已存入我的素材", "success");
+        await addImageAsset({ blob, sourceKind: "manual", sourceLabel: tr("canvas.sourceTitle"), name: node.title, prompt: node.metadata?.prompt });
+        showToast(tr("canvas.savedAssetToast"), "success");
       } catch {
-        showToast("存入素材失败", "error");
+        showToast(tr("canvas.saveAssetFailedToast"), "error");
       }
     },
-    [nodeImageUrl, showToast],
+    [nodeImageUrl, showToast, tr],
   );
 
   // ---- generation (编排节点 → 输出图片节点；走宿主任务队列；逐节点独立并发) ----
@@ -1246,7 +1320,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   const validateVideoSubmission = useCallback(
     (sourceNode: CanvasNodeData, promptText: string, imageCount: number): string | null => {
       const { plugin, facets, fields } = effectiveVideoConfig(sourceNode);
-      if (!plugin) return "未安装视频插件";
+      if (!plugin) return tr("canvas.noVideoPlugin");
       const promptField = findCanvasPromptField(plugin);
       const mergedFields = promptField ? { ...fields, [promptField.key]: promptText } : fields;
       return computeCanvasVideoBlockReason({
@@ -1261,7 +1335,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         pendingMedia: getPendingMedia(sourceNode.id),
       });
     },
-    [canvasImages, canvasMediaIds, effectiveVideoConfig],
+    [canvasImages, canvasMediaIds, effectiveVideoConfig, tr],
   );
 
   // 预览对话框：视频模式下展示插件参数与素材槽占用（图片模式沿用 genConfig）
@@ -1298,27 +1372,27 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     // 视频模式：一次只产出一个结果节点，素材/参数按插件规则校验
     if ((node.metadata?.generationMode ?? "image") === "video") {
       const videoReason = !context.routeValid
-        ? "路线已失效"
+        ? tr("canvas.routeInvalid")
         : !context.prompt.trim()
-          ? "提示词为空"
+          ? tr("canvas.promptEmpty")
           : busyNodeIds.includes(node.id)
-            ? "正在生成"
+            ? tr("canvas.generating")
             : validateVideoSubmission(node, context.prompt, context.imageCount) ?? undefined;
       return { node, valid: !videoReason, reason: videoReason, imageCount: 1 };
     }
     const limit = getConfigReferenceLimit(node);
     const config = node.metadata?.genConfig ?? defaultConfig;
     const reason = !context.routeValid
-      ? "路线已失效"
+      ? tr("canvas.routeInvalid")
       : !context.prompt.trim()
-        ? "提示词为空"
+        ? tr("canvas.promptEmpty")
         : limit.exceeded
-          ? "参考图超限"
+          ? tr("canvas.refLimitExceededShort")
           : busyNodeIds.includes(node.id)
-            ? "正在生成"
+            ? tr("canvas.generating")
             : undefined;
     return { node, valid: !reason, reason, imageCount: Number(config.count) || 1 };
-  }), [busyNodeIds, connections, defaultConfig, getConfigReferenceLimit, nodes, selectedConfigNodes, validateVideoSubmission]);
+  }), [busyNodeIds, connections, defaultConfig, getConfigReferenceLimit, nodes, selectedConfigNodes, tr, validateVideoSubmission]);
 
   // 对单个结果视频节点启动独立生成任务（素材上传 + 提交 + 轮询）。
   const startVideoNodeGeneration = useCallback(
@@ -1350,7 +1424,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "idle", generationTaskId: undefined, generationStartedAt: undefined } } : node)));
           onRequireApiKey();
         } else {
-          const message = error instanceof Error ? error.message : "生成失败";
+          const message = error instanceof Error ? error.message : tr("canvas.genFailed");
           setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "error", errorDetails: message } } : node)));
         }
       } finally {
@@ -1361,27 +1435,27 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         setBusy(sourceNodeId, false);
       }
     },
-    [onRequireApiKey, setBusy],
+    [onRequireApiKey, setBusy, tr],
   );
 
   // 视频模式生成入口：校验素材 → 新建结果视频节点 → 上传素材并提交任务
   const runVideoGeneration = useCallback(
     async (sourceNode: CanvasNodeData) => {
       const promptText = (sourceNode.metadata?.composerContent ?? sourceNode.metadata?.prompt ?? "").trim();
-      if (!promptText) { showToast("请输入提示词", "info"); return; }
+      if (!promptText) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
 
       const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
-      if (!context.routeValid) { showToast("所选提示词路线已失效，请重新选择", "error"); return; }
+      if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
 
       const { plugin, facets, fields } = effectiveVideoConfig(sourceNode);
-      if (!plugin) { showToast("未安装视频插件，无法生成视频", "error"); return; }
+      if (!plugin) { showToast(tr("canvas.noVideoPluginToast"), "error"); return; }
 
       const validationError = validateVideoSubmission(sourceNode, promptText, context.imageCount);
       if (validationError) { showToast(validationError, "error"); return; }
 
       pushHistory();
       // 视频一次只生成一个结果节点，放在编排节点右侧
-      const resultNode = createVideoNode({ x: sourceNode.position.x + sourceNode.width + 80, y: sourceNode.position.y }, { title: `${sourceNode.title} - 结果` });
+      const resultNode = createVideoNode({ x: sourceNode.position.x + sourceNode.width + 80, y: sourceNode.position.y }, { title: tr("canvas.resultTitle", { title: sourceNode.title }) });
       setNodes((prev) => [...prev, resultNode]);
       setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: resultNode.id }]);
 
@@ -1389,7 +1463,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const mediaSlots = collectVideoMediaSlots(sourceNode, hydrated);
       void startVideoNodeGeneration(resultNode.id, sourceNode.id, hydrated.prompt || promptText, plugin, facets, fields, mediaSlots);
     },
-    [collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, validateVideoSubmission],
+    [collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, tr, validateVideoSubmission],
   );
 
   // 对单个结果图片节点启动独立生成任务（提交 + 轮询）。
@@ -1426,7 +1500,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "idle", generationTaskId: undefined, generationStartedAt: undefined } } : node)));
           onRequireApiKey();
         } else {
-          const message = error instanceof Error ? error.message : "生成失败";
+          const message = error instanceof Error ? error.message : tr("canvas.genFailed");
           setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "error", errorDetails: message } } : node)));
         }
       } finally {
@@ -1441,7 +1515,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         if (!hasActive) setBusy(sourceNodeId, false);
       }
     },
-    [nodes, onRequireApiKey, setBusy],
+    [nodes, onRequireApiKey, setBusy, tr],
   );
 
   const applyGeneratedImage = useCallback((nodeId: string, image: CanvasGeneratedImage, prompt?: string) => {
@@ -1472,17 +1546,17 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const locked = Boolean(sourceNode.metadata?.lockResultNodes);
       const count = genConfig.count;
       const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
-      if (!context.routeValid) { showToast("所选提示词路线已失效，请重新选择", "error"); return; }
-      if (!context.prompt.trim()) { showToast("请输入提示词", "info"); return; }
+      if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
+      if (!context.prompt.trim()) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
       const model = normalizeModel(genConfig.model);
       const maxReferenceImages = typeof MODEL_IMAGE_LIMITS[model]?.max === "number" ? MODEL_IMAGE_LIMITS[model].max : 1;
 
       if (maxReferenceImages <= 0 && context.imageCount > 0) {
-        showToast("当前模型不支持参考图", "error");
+        showToast(tr("canvas.modelNoReferenceImages"), "error");
         return;
       }
       if (context.imageCount > maxReferenceImages) {
-        showToast("参考图超过模型限制", "error");
+        showToast(tr("canvas.refTooManyModel"), "error");
         return;
       }
 
@@ -1506,7 +1580,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             const resultIndex = targetIds.length + 1;
             const node = createImageNode(
               { x: sourceNode.position.x + sourceNode.width + 80 + (resultIndex - 1) * 400, y: sourceNode.position.y + sourceNode.height + 60 },
-              { title: `${sourceNode.title} - 结果 ${resultIndex}` },
+              { title: tr("canvas.resultTitleIndex", { title: sourceNode.title, index: resultIndex }) },
             );
             targetIds.push(node.id);
             newConnections.push({ id: nanoid(), fromNodeId: sourceNode.id, toNodeId: node.id });
@@ -1521,7 +1595,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         for (let i = 0; i < count; i++) {
           const node = createImageNode(
             { x: sourceNode.position.x + sourceNode.width + 80 + i * 400, y: sourceNode.position.y },
-            { title: `${sourceNode.title} - 结果 ${i + 1}` },
+            { title: tr("canvas.resultTitleIndex", { title: sourceNode.title, index: i + 1 }) },
           );
           targetIds.push(node.id);
           newConnections.push({ id: nanoid(), fromNodeId: sourceNode.id, toNodeId: node.id });
@@ -1540,7 +1614,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         void startNodeGeneration(nodeId, hydrated.prompt || promptText, hydrated.referenceImages, genConfig, sourceNode.id);
       }
     },
-    [connections, createImageNode, defaultConfig, nodes, pushHistory, runVideoGeneration, startNodeGeneration, showToast],
+    [connections, createImageNode, defaultConfig, nodes, pushHistory, runVideoGeneration, startNodeGeneration, showToast, tr],
   );
 
   // 单节点重试（带冷却）
@@ -1559,11 +1633,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
 
       // 视频节点：按当前可得素材重试（内存音视频素材刷新即丢；素材不合法时校验会 toast 拦截）
       if (node.type === CanvasNodeType.Video) {
-        if (!sourceNode) { showToast("无法获取生成配置", "info"); return; }
+        if (!sourceNode) { showToast(tr("canvas.cannotGetConfig"), "info"); return; }
         const { plugin, facets, fields } = effectiveVideoConfig(sourceNode);
-        if (!plugin) { showToast("未安装视频插件，无法重试", "error"); return; }
+        if (!plugin) { showToast(tr("canvas.noVideoPluginRetryToast"), "error"); return; }
         const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
-        if (!context.routeValid) { showToast("所选提示词路线已失效，请重新选择", "error"); return; }
+        if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
         const validationError = validateVideoSubmission(sourceNode, promptText, context.imageCount);
         if (validationError) { showToast(validationError, "error"); return; }
         void (async () => {
@@ -1580,20 +1654,20 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         const context = sourceNode
           ? buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText)
           : { prompt: promptText, referenceImages: [], textCount: 0, imageCount: 0, routeValid: true };
-        if (!context.routeValid) { showToast("所选提示词路线已失效，请重新选择", "error"); return; }
-        if (!context.prompt.trim()) { showToast("无法获取提示词", "info"); return; }
+        if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
+        if (!context.prompt.trim()) { showToast(tr("canvas.cannotGetPrompt"), "info"); return; }
         const hydrated = await hydrateNodeGenerationContext(context);
         void startNodeGeneration(node.id, hydrated.prompt || promptText, hydrated.referenceImages, genConfig, sourceNode?.id ?? "");
       })();
     },
-    [collectVideoMediaSlots, connections, defaultConfig, effectiveVideoConfig, nodes, showToast, startNodeGeneration, startVideoNodeGeneration, validateVideoSubmission],
+    [collectVideoMediaSlots, connections, defaultConfig, effectiveVideoConfig, nodes, showToast, startNodeGeneration, startVideoNodeGeneration, tr, validateVideoSubmission],
   );
 
   const handleRefreshProgress = useCallback(
     async (node: CanvasNodeData) => {
       const taskId = node.metadata?.generationTaskId;
       if (!taskId) {
-        showToast("该节点没有可查询的任务", "info");
+        showToast(tr("canvas.noTaskToCheck"), "info");
         return;
       }
       try {
@@ -1605,16 +1679,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             activeGenerationsRef.current.get(node.id)?.abort();
             activeGenerationsRef.current.delete(node.id);
             patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "success", videoUrl: video.videoUrl, videoPosterUrl: video.posterUrl, videoDurationSec: video.durationSec, videoProgress: undefined, videoUpstreamStatus: undefined } }));
-            showToast("已取回生成结果", "success");
+            showToast(tr("canvas.fetchedResultToast"), "success");
             return;
           }
           if (result.status === "failed" || result.status === "expired") {
-            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || "生成失败" } }));
-            showToast("任务已失败", "error");
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || tr("canvas.genFailed") } }));
+            showToast(tr("canvas.taskFailedToast"), "error");
             return;
           }
           patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: result.status === "queued" ? "queued" : "processing", videoProgress: result.progress, videoUpstreamStatus: result.upstreamStatus } }));
-          showToast("已获取当前进度", "info");
+          showToast(tr("canvas.fetchedProgressToast"), "info");
           return;
         }
 
@@ -1624,21 +1698,21 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           activeGenerationsRef.current.get(node.id)?.abort();
           activeGenerationsRef.current.delete(node.id);
           applyGeneratedImage(node.id, image);
-          showToast(image.cacheStatus === "cached" ? "已取回生成结果" : "原图暂时不可用，已保留远端结果并继续自动重试", image.cacheStatus === "cached" ? "success" : "info");
+          showToast(image.cacheStatus === "cached" ? tr("canvas.fetchedResultToast") : tr("canvas.origUnavailableRetrying"), image.cacheStatus === "cached" ? "success" : "info");
           return;
         }
         if (result.status === "failed" || result.status === "expired") {
-          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || "生成失败" } }));
-          showToast("任务已失败", "error");
+          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || tr("canvas.genFailed") } }));
+          showToast(tr("canvas.taskFailedToast"), "error");
           return;
         }
         patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: result.status as CanvasNodeMetadata["status"] } }));
-        showToast("已获取当前进度", "info");
+        showToast(tr("canvas.fetchedProgressToast"), "info");
       } catch {
-        showToast("获取进度失败", "error");
+        showToast(tr("canvas.fetchProgressFailedToast"), "error");
       }
     },
-    [applyGeneratedImage, patchNode, showToast],
+    [applyGeneratedImage, patchNode, showToast, tr],
   );
 
   // 已完成任务的图片缓存失败时，在后台按递增间隔继续取回；刷新页面后 pending 节点也会进入这里。
@@ -1679,20 +1753,20 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             if (result.status === "failed" || result.status === "expired") {
               patchNode(node.id, (current) => ({
                 ...current,
-                metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: result.error || "原图已无法取回" },
+                metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: result.error || t("canvas.origUnavailableError") },
               }));
               return;
             }
           }
           patchNode(node.id, (current) => ({
             ...current,
-            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: current.metadata?.resultCacheError || "自动取回原图失败" },
+            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: current.metadata?.resultCacheError || t("canvas.autoFetchFailed") },
           }));
         } catch (error) {
           if (controller.signal.aborted) return;
           patchNode(node.id, (current) => ({
             ...current,
-            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: error instanceof Error ? error.message : "自动取回原图失败" },
+            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: error instanceof Error ? error.message : t("canvas.autoFetchFailed") },
           }));
         } finally {
           resultCacheRetriesRef.current.delete(node.id);
@@ -1711,7 +1785,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     // 视频节点卡在上传阶段（无 taskId）：素材 File 只在内存里，刷新后已丢，只能置错让用户重新提交
     for (const node of nodes) {
       if (node.type === CanvasNodeType.Video && node.metadata?.status === "uploading") {
-        patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: "素材上传中断（页面已刷新），请重新提交任务" } }));
+        patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.uploadInterruptedReload") } }));
       }
     }
 
@@ -1739,7 +1813,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
               return;
             }
             if (result.status === "failed" || result.status === "expired") {
-              patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || "生成失败" } }));
+              patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || t("canvas.genFailed") } }));
               return;
             }
 
@@ -1754,7 +1828,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "success", videoUrl: finalResult.videoUrl, videoPosterUrl: finalResult.posterUrl, videoDurationSec: finalResult.durationSec, videoProgress: undefined, videoUpstreamStatus: undefined } }));
           } catch {
             if (controller.signal.aborted) return;
-            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: "恢复生成状态失败" } }));
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.recoverStateFailed") } }));
           } finally {
             activeGenerationsRef.current.delete(node.id);
           }
@@ -1789,7 +1863,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           if (images[0]) applyGeneratedImage(node.id, images[0]);
         } catch {
           if (controller.signal.aborted) return;
-          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: "恢复生成状态失败" } }));
+          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.recoverStateFailed") } }));
         } finally {
           activeGenerationsRef.current.delete(node.id);
         }
@@ -2080,14 +2154,14 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           setSelectedConnectionId(null);
           setSelectedIds([node.id]);
         } catch {
-          showToast("粘贴图片失败", "error");
+          showToast(tr("canvas.pasteImageFailed"), "error");
         }
       })();
       return;
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [createImageNode, fillNodeWithConfirm, nodes, pushHistory, selectedIds, showToast, viewportCenterWorld]);
+  }, [createImageNode, fillNodeWithConfirm, nodes, pushHistory, selectedIds, showToast, tr, viewportCenterWorld]);
 
   useEffect(() => {
     const handlePasteText = (event: ClipboardEvent) => {
@@ -2183,14 +2257,14 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           : nodes.map((node) => node.id)
       : selectedIds;
     if (targetIds.length < 2) {
-      showToast("至少需要两个节点才能排列", "info");
+      showToast(tr("canvas.arrangeNeedTwo"), "info");
       return;
     }
     pushHistory();
     setNodes((current) => mode === "graph"
       ? layoutCanvasGraph(current, connections, targetIds)
       : arrangeCanvasNodes(current, targetIds, mode));
-  }, [connections, nodes, pushHistory, selectedIds, showToast]);
+  }, [connections, nodes, pushHistory, selectedIds, showToast, tr]);
 
   // ---- AI 文本生成对话框逻辑 ----
   const handleAiTextOpen = useCallback((nodeId: string) => {
@@ -2224,11 +2298,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     const controller = new AbortController();
 
     try {
-      const systemPrompt = buildAiTextSystemPrompt(aiTextOriginal);
+      const systemPrompt = buildAiTextSystemPrompt(aiTextOriginal, locale);
       const body = buildSimpleProxyTextRequestBody(
         textModel.protocol,
         textModel.modelId,
-        [{ type: "text", text: `用户输入：\n${prompt}` }],
+        [{ type: "text", text: tr("canvas.userInputLabel", { prompt }) }],
         { stream: true, systemInstruction: systemPrompt, reasoningEffort: "low" }
       );
 
@@ -2246,8 +2320,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         signal: controller.signal,
       });
 
-      if (!response.ok) throw new Error(`生成失败 (${response.status})`);
-      if (!response.body) throw new Error("响应没有可读流");
+      if (!response.ok) throw new Error(tr("canvas.genHttpFailed", { status: response.status }));
+      if (!response.body) throw new Error(tr("canvas.noReadableStream"));
 
       let accumulated = "";
 
@@ -2270,12 +2344,12 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       setAiTextGenerated(accumulated);
     } catch (err) {
       if (controller.signal.aborted) return;
-      const message = err instanceof Error ? err.message : "AI 生成失败";
+      const message = err instanceof Error ? err.message : tr("canvas.aiGenFailed");
       setAiTextError(message);
     } finally {
       setAiTextGenerating(false);
     }
-  }, [aiTextTargetNodeId, onRequireApiKey]);
+  }, [aiTextTargetNodeId, aiTextOriginal, locale, onRequireApiKey, tr]);
 
   const handleAiTextAccept = useCallback(() => {
     const nodeId = aiTextTargetNodeId;
@@ -2326,11 +2400,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       }));
 
       try {
-        const systemPrompt = buildAiTextSystemPrompt(existingContent);
+        const systemPrompt = buildAiTextSystemPrompt(existingContent, locale);
         const body = buildSimpleProxyTextRequestBody(
           textModel.protocol,
           textModel.modelId,
-          [{ type: "text", text: `用户输入：\n${userPrompt}` }],
+          [{ type: "text", text: tr("canvas.userInputLabel", { prompt: userPrompt }) }],
           { stream: true, systemInstruction: systemPrompt, reasoningEffort: "low" }
         );
 
@@ -2348,8 +2422,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           signal: controller.signal,
         });
 
-        if (!response.ok) throw new Error(`生成失败 (${response.status})`);
-        if (!response.body) throw new Error("响应没有可读流");
+        if (!response.ok) throw new Error(tr("canvas.genHttpFailed", { status: response.status }));
+        if (!response.body) throw new Error(tr("canvas.noReadableStream"));
 
         let accumulated = "";
 
@@ -2385,7 +2459,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         }));
       } catch (err) {
         if (controller.signal.aborted) return;
-        const message = err instanceof Error ? err.message : "AI 生成失败";
+        const message = err instanceof Error ? err.message : tr("canvas.aiGenFailed");
         patchNode(nodeId, (n) => ({
           ...n,
           metadata: { ...n.metadata, isStreaming: false, streamPreview: undefined, lastError: message },
@@ -2395,7 +2469,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         textGenerationControllersRef.current.delete(nodeId);
       }
     },
-    [nodes, patchNode, showToast, onRequireApiKey],
+    [locale, nodes, patchNode, showToast, onRequireApiKey, tr],
   );
 
   // ---- 提示词优化：结合连接的上游图片（vision）/ 文字（context） ----
@@ -2409,7 +2483,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         return;
       }
       const promptText = (configNode.metadata?.composerContent ?? configNode.metadata?.prompt ?? "").trim();
-      if (!promptText) { showToast("请输入提示词", "info"); return; }
+      if (!promptText) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
 
       optimizeHandleRef.current?.abort();
       setOptimizeNodeId(configNode.id);
@@ -2452,9 +2526,9 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         const mode = hasPromptGalleryRoles ? "canvas-prompt-gallery-config" : images.length > 0 ? "image-to-image" : "text-to-image";
         const context = [
           hasPromptGalleryRoles
-            ? "这是提示词广场导入的配置节点。优化时不要读取模板参考图，只使用已提供的目标角色/OC图；不要把目标角色/OC图转写成外貌文字，请保留并强化对用户上传角色图的引用，让生图模型直接参考图片理解角色。"
+            ? tr("canvas.promptGalleryOptimizeContext")
             : "",
-          upstreamText ? `已连接的上游文字参考：\n${upstreamText}` : "",
+          upstreamText ? tr("canvas.upstreamTextRefHeader", { text: upstreamText }) : "",
         ].filter(Boolean).join("\n\n") || undefined;
 
         optimizeHandleRef.current = streamPromptOptimize(
@@ -2471,7 +2545,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         setOptimizing(false);
       }
     },
-    [connections, nodeById, nodes, onRequireApiKey, showToast],
+    [connections, nodeById, nodes, onRequireApiKey, showToast, tr],
   );
 
   const handleOptimizeCancel = useCallback(() => {
@@ -2616,8 +2690,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             ? "invalid"
             : selectedRoute?.id ?? MANUAL_PROMPT_ROUTE_VALUE;
           const routeOptions = [
-            { value: MANUAL_PROMPT_ROUTE_VALUE, label: "手动编排（@ 引用）" },
-            ...(routeInvalid ? [{ value: "invalid", label: "所选路线已失效，请重新选择", disabled: true }] : []),
+            { value: MANUAL_PROMPT_ROUTE_VALUE, label: tr("canvas.manualRouteOption") },
+            ...(routeInvalid ? [{ value: "invalid", label: tr("canvas.routeInvalidOption"), disabled: true }] : []),
             ...routeEnumeration.routes.map((route) => ({ value: route.id, label: route.label })),
           ];
           return (
@@ -2664,7 +2738,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
                     name: target.title,
                     src: url,
                     sourceKind: 'manual',
-                    sourceLabel: '无限画布',
+                    sourceLabel: tr("canvas.sourceTitle"),
                     sourceRef: target.metadata?.storageKey ?? target.id,
                     prompt: target.metadata?.prompt,
                   };
@@ -2795,7 +2869,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           }}
         >
           <ArrowLeft className="size-4" />
-          画布列表
+          {tr("canvas.canvasList")}
         </Button>
         {titleDraft !== null ? (
           <form
@@ -2819,7 +2893,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         ) : (
           <button
             type="button"
-            title="点击重命名"
+            title={tr("canvas.clickToRename")}
             onClick={() => setTitleDraft(projectTitle)}
             className="max-w-44 truncate rounded-lg border border-border bg-card/90 px-2.5 py-1 text-xs text-muted-foreground shadow-sm transition-colors hover:text-foreground"
           >
@@ -2828,7 +2902,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         )}
         <span className="flex items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
           {saveStatus === "saving" ? <LoaderCircle className="size-3 animate-spin" /> : saveStatus === "error" ? <CloudAlert className="size-3 text-destructive" /> : <Check className="size-3" />}
-          {saveStatus === "saving" ? "保存中" : saveStatus === "error" ? "保存失败" : "已保存"}
+          {saveStatus === "saving" ? tr("canvas.saveStatusSaving") : saveStatus === "error" ? tr("canvas.saveStatusError") : tr("canvas.saveStatusSaved")}
         </span>
       </div>
 
@@ -2904,8 +2978,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             const content = contextNode?.metadata?.content;
             if (!content) return;
             navigator.clipboard?.writeText(content)
-              .then(() => showToast("已复制文本", "success"))
-              .catch(() => showToast("复制文本失败", "error"));
+              .then(() => showToast(tr("canvas.copiedText"), "success"))
+              .catch(() => showToast(tr("canvas.copyTextFailed"), "error"));
           },
           onCopyImage: () => {
             if (!contextNode) return;
@@ -2918,11 +2992,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
                 } else if (contextNode.metadata?.content) {
                   await copyImagePayload({ src: contextNode.metadata.content, sourceKind: "manual" });
                 } else {
-                  throw new Error("图片数据不可用");
+                  throw new Error(tr("canvas.imgUnavailable"));
                 }
-                showToast("已复制图片", "success");
+                showToast(tr("canvas.copiedImage"), "success");
               } catch {
-                showToast("复制图片失败", "error");
+                showToast(tr("canvas.copyImageFailed"), "error");
               }
             })();
           },
@@ -3035,7 +3109,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         video={previewVideoInfo}
         onCopy={(text) => {
           void navigator.clipboard?.writeText(text);
-          showToast("最终提示词已复制", "success");
+          showToast(tr("canvas.copiedFinalPrompt"), "success");
         }}
       />
 
@@ -3069,12 +3143,12 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       <Dialog open={Boolean(replaceConfirm)} onOpenChange={(open) => !open && setReplaceConfirm(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>替换图片</DialogTitle>
+            <DialogTitle>{tr("canvas.replaceImageTitle")}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">该节点已有图片，是否替换为新图片？</p>
+          <p className="text-sm text-muted-foreground">{tr("canvas.replaceImageMessage")}</p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReplaceConfirm(null)}>
-              取消
+              {tr("common.cancel")}
             </Button>
             <Button
               onClick={() => {
@@ -3082,7 +3156,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
                 setReplaceConfirm(null);
               }}
             >
-              替换
+              {tr("canvas.replace")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3091,12 +3165,12 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       <Dialog open={Boolean(textReplaceConfirm)} onOpenChange={(open) => !open && setTextReplaceConfirm(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>覆盖文本</DialogTitle>
+            <DialogTitle>{tr("canvas.overwriteTextTitle")}</DialogTitle>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">该文本节点已有内容，是否用素材内容覆盖？</p>
+          <p className="text-sm text-muted-foreground">{tr("canvas.overwriteTextMessage")}</p>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTextReplaceConfirm(null)}>
-              取消
+              {tr("common.cancel")}
             </Button>
             <Button
               onClick={() => {
@@ -3104,7 +3178,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
                 setTextReplaceConfirm(null);
               }}
             >
-              覆盖
+              {tr("canvas.overwrite")}
             </Button>
           </DialogFooter>
         </DialogContent>

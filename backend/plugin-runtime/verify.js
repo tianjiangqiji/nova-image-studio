@@ -4,7 +4,7 @@
  * 插件包自检 CLI。
  *
  *   node plugin-runtime/verify.js            校验全部已安装插件
- *   node plugin-runtime/verify.js ccode-h3   只校验一个
+ *   node plugin-runtime/verify.js ccode        只校验一个
  *
  * 除了跑结构校验，还会执行插件目录下 fixtures/ 里的「契约用例」：
  * 给定一份表单值，断言拼出来的上游请求体；给定一份上游响应，断言归一化后的结果。
@@ -168,7 +168,10 @@ function main() {
   }
 
   for (const plugin of plugins) {
-    console.log(`✓ ${plugin.id}@${plugin.manifest.version} 结构校验通过（${plugin.manifest.models.length} 个模型）`);
+    const modelCount = Array.isArray(plugin.manifest.models) ? plugin.manifest.models.length : 0;
+    const localeKeys = plugin.locales ? Object.keys(plugin.locales) : [];
+    const localeNote = localeKeys.length > 0 ? `，语言包 ${localeKeys.join('/')}` : '';
+    console.log(`✓ ${plugin.id}@${plugin.manifest.version} 结构校验通过（能力 ${plugin.capabilities.join('/')}，视频模型 ${modelCount} 个${localeNote}）`);
     const results = verifyPlugin(plugin);
     if (results.length === 0) {
       console.log('    （没有 fixtures/，跳过契约用例）');

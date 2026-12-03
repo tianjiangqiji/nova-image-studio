@@ -14,6 +14,7 @@
 //   3. 模型不再是固定 ID 表，而是用户在设置里自建的 registry 条目
 
 import { readSseStream } from '@/lib/sse-stream-parser';
+import { t } from '@/lib/i18n';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 
 /** 后端文本代理端点。四种协议共用，由后端按 protocol 决定上游 URL 与鉴权头。 */
@@ -105,7 +106,7 @@ export function parseDataUrl(
 ): { base64: string; mimeType: string } {
   const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.*)$/i.exec(dataUrl);
   if (!match) {
-    throw new Error('图片数据格式无效');
+    throw new Error(t('agent.errors.invalidImageFormat'));
   }
   return {
     mimeType: match[1] || fallbackMimeType,
@@ -568,7 +569,7 @@ export async function readNovaAgentTextStream(
     return { text, finalPayload: data, complete: true };
   }
   if (!response.body) {
-    throw new Error('响应没有可读流');
+    throw new Error(t('agent.errors.noReadableStream'));
   }
 
   let text = '';
@@ -630,7 +631,7 @@ export async function readNovaAgentTextStream(
       throw new Error(
         record.error?.message
         || (typeof record.message === 'string' ? record.message : '')
-        || '模型返回错误',
+        || t('agent.errors.modelReturnedError'),
       );
     }
 
@@ -667,7 +668,7 @@ export async function readNovaAgentTextStream(
 
     if (protocol === 'google-gemini') {
       if (record.promptFeedback?.blockReason) {
-        throw new Error(`内容被拦截: ${record.promptFeedback.blockReason}`);
+        throw new Error(t('agent.errors.contentBlocked', { reason: record.promptFeedback.blockReason }));
       }
       for (const candidate of record.candidates || []) {
         for (const part of candidate.content?.parts || []) {

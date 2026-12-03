@@ -1,6 +1,7 @@
 'use client';
 
 import { Package } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { InstalledPlugin } from '@/lib/plugin-schema';
 
@@ -20,11 +21,12 @@ export function PluginPicker({
   /** 紧凑场景（如画布编排节点）可覆盖底部分隔线与间距 */
   className?: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5 border-b border-border/50 pb-3', className)}>
       <span className="mr-0.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
         <Package className="size-3" />
-        插件
+        {t('plugins.picker.label')}
       </span>
       {plugins.map(plugin => (
         <button

@@ -6,6 +6,7 @@ import { Eraser, Loader2, Paintbrush, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Slider } from '@/components/ui/slider';
+import { useI18n } from '@/lib/i18n';
 import { getBlob, putBlob } from '@/lib/slice-db';
 import { runSliceInpaintWithMask } from '@/lib/slice-inpaint';
 import { hasSliceImageModel } from '@/lib/slice-model-config';
@@ -39,6 +40,7 @@ export function SliceInpaintEditor({
   onConfigureApiKey,
   showToast,
 }: SliceInpaintEditorProps) {
+  const { t } = useI18n();
   const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -100,7 +102,7 @@ export function SliceInpaintEditor({
         });
         setDecoded(img);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : '图片加载失败', 'error');
+        showToast(err instanceof Error ? err.message : t('results.imageLoadFailed'), 'error');
       } finally {
         if (active) setLoading(false);
       }
@@ -109,7 +111,7 @@ export function SliceInpaintEditor({
     return () => {
       active = false;
     };
-  }, [open, asset, showToast]);
+  }, [open, asset, showToast, t]);
 
   /**
    * 底图与蒙版层的初始化。
@@ -220,7 +222,7 @@ export function SliceInpaintEditor({
   const handleGenerate = async () => {
     if (!asset) return;
     if (!hasSliceImageModel()) {
-      showToast('AI 补齐需要一个 OpenAI 协议的图片模型，请先在设置中添加', 'error');
+      showToast(t('slice.editor.needOpenAiImageModel'), 'error');
       onConfigureApiKey();
       return;
     }
@@ -237,7 +239,7 @@ export function SliceInpaintEditor({
       maskTemp.width = maskCanvas.width;
       maskTemp.height = maskCanvas.height;
       const mctx = maskTemp.getContext('2d');
-      if (!mctx) throw new Error('Canvas 2D 上下文不可用');
+      if (!mctx) throw new Error(t('slice.errors.canvas2dUnavailable'));
       mctx.fillStyle = '#000';
       mctx.fillRect(0, 0, maskTemp.width, maskTemp.height);
       mctx.drawImage(maskCanvas, 0, 0);
@@ -265,12 +267,12 @@ export function SliceInpaintEditor({
       const url = URL.createObjectURL(composite);
       previewUrlRef.current = url;
       setPreviewUrl(url);
-      showToast('AI 补齐完成，可切换「局部合成 / AI 原图」后保存', 'success');
+      showToast(t('slice.inpaint.completedToast'), 'success');
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        showToast('已取消 AI 补齐', 'info');
+        showToast(t('slice.inpaint.cancelledToast'), 'info');
       } else {
-        showToast(err instanceof Error ? err.message : 'AI 补齐失败', 'error');
+        showToast(err instanceof Error ? err.message : t('slice.inpaint.failedToast'), 'error');
       }
     } finally {
       setGenerating(false);
@@ -300,14 +302,14 @@ export function SliceInpaintEditor({
     try {
       const key = await putBlob(resultBlobRef.current, 'image/png');
       if (!key) {
-        showToast('保存失败', 'error');
+        showToast(t('slice.inpaint.saveFailedToast'), 'error');
         return;
       }
       onSaved(asset.id, key);
-      showToast('已保存到切图', 'success');
+      showToast(t('slice.inpaint.savedToast'), 'success');
       onOpenChange(false);
     } catch {
-      showToast('保存失败', 'error');
+      showToast(t('slice.inpaint.saveFailedToast'), 'error');
     }
   };
 
@@ -329,22 +331,22 @@ export function SliceInpaintEditor({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>AI 补齐编辑器</DialogTitle>
+          <DialogTitle>{t('slice.inpaint.title')}</DialogTitle>
         </DialogHeader>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-md border border-border p-0.5">
             <Button size="xs" variant={tool === 'brush' ? 'default' : 'ghost'} onClick={() => setTool('brush')}>
               <Paintbrush className="size-3.5" />
-              画笔
+              {t('slice.inpaint.brush')}
             </Button>
             <Button size="xs" variant={tool === 'eraser' ? 'default' : 'ghost'} onClick={() => setTool('eraser')}>
               <Eraser className="size-3.5" />
-              橡皮
+              {t('slice.inpaint.eraser')}
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">粗细</span>
+            <span className="text-xs text-muted-foreground">{t('slice.inpaint.size')}</span>
             <Slider
               value={[brushSize]}
               min={5}
@@ -357,28 +359,28 @@ export function SliceInpaintEditor({
           </div>
           <Button onClick={handleGenerate} disabled={generating || loading} size="sm">
             {generating ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-            {generating ? '补齐中…' : 'AI 补齐'}
+            {generating ? t('slice.inpaint.generating') : t('slice.inpaint.startBtn')}
           </Button>
           {generating && (
             <Button onClick={handleCancelRequest} variant="outline" size="sm">
               <X className="size-4" />
-              取消请求
+              {t('slice.inpaint.cancelRequest')}
             </Button>
           )}
         </div>
 
         <div className="grid max-h-[62vh] place-items-center overflow-auto rounded-lg border border-border bg-muted/30 p-2">
           {loading ? (
-            <div className="py-12 text-sm text-muted-foreground">图片加载中…</div>
+            <div className="py-12 text-sm text-muted-foreground">{t('slice.loadingImage')}</div>
           ) : previewUrl ? (
             <div className="space-y-2">
-              <img src={previewUrl} alt="补齐预览" className="max-h-[55vh] max-w-full object-contain" />
+              <img src={previewUrl} alt={t('slice.inpaint.previewAlt')} className="max-h-[55vh] max-w-full object-contain" />
               {/* 双结果二选一：不替用户决定哪个更好 */}
               <div className="flex items-center justify-center gap-1">
                 {(
                   [
-                    { key: 'composite' as const, label: '局部合成', hint: '只替换蒙版内像素，蒙版外与原图完全一致' },
-                    { key: 'raw' as const, label: 'AI 原图', hint: '模型完整输出，更自然但可能整体色偏' },
+                    { key: 'composite' as const, label: t('slice.variants.composite'), hint: t('slice.inpaint.compositeHint') },
+                    { key: 'raw' as const, label: t('slice.variants.raw'), hint: t('slice.inpaint.rawHint') },
                   ]
                 ).map((option) => (
                   <Button
@@ -394,9 +396,10 @@ export function SliceInpaintEditor({
               </div>
               <p className="text-center text-xs text-muted-foreground">
                 {variant === 'composite'
-                  ? '局部合成：蒙版外像素与原图逐位相同'
-                  : 'AI 原图：模型完整输出'}
-                　确认后点击「保存到切图」
+                  ? t('slice.inpaint.compositeSummary')
+                  : t('slice.inpaint.rawSummary')}
+                {' '}
+                {t('slice.inpaint.confirmHint')}
               </p>
             </div>
           ) : displaySize ? (
@@ -427,10 +430,10 @@ export function SliceInpaintEditor({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => handleClose(false)}>
-            不保存
+            {t('slice.inpaint.discardSave')}
           </Button>
           <Button onClick={handleSave} disabled={!previewUrl || generating}>
-            保存到切图
+            {t('slice.inpaint.saveToSlice')}
           </Button>
         </DialogFooter>
       </DialogContent>

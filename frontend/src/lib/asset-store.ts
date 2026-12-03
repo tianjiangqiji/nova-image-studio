@@ -1,5 +1,6 @@
 'use client';
 
+import { getIntlLocale, getLocale, t } from '@/lib/i18n';
 import { isLikelySvgMarkup } from '@/lib/svg-preview';
 
 export type AssetSourceKind =
@@ -176,7 +177,7 @@ function loadImageFromObjectUrl(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('图片读取失败'));
+    img.onerror = () => reject(new Error(t('assets.errors.imageReadFailed')));
     img.src = url;
   });
 }
@@ -294,14 +295,14 @@ function getFromStore<T>(db: IDBDatabase, storeName: string, key: string): Promi
 
 async function putAssetAndBlob(asset: AssetItem, blobRecord: AssetBlobRecord | null): Promise<void> {
   const db = await openAssetsDB();
-  if (!db) throw new Error('当前浏览器不支持素材库本地存储');
+  if (!db) throw new Error(t('assets.errors.idbUnsupported'));
   return new Promise((resolve, reject) => {
     const tx = db.transaction([ASSETS_STORE, BLOBS_STORE], 'readwrite');
     if (blobRecord) tx.objectStore(BLOBS_STORE).put(blobRecord);
     tx.objectStore(ASSETS_STORE).put(asset);
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => {
-      const error = tx.error || new Error('素材库写入失败');
+      const error = tx.error || new Error(t('assets.errors.dbWriteFailed'));
       db.close();
       reject(error);
     };
@@ -316,7 +317,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
   const createdAt = now();
   const db = await openAssetsDB();
   if (!db) {
-    throw new Error('当前浏览器不支持素材库本地存储');
+    throw new Error(t('assets.errors.idbUnsupported'));
   }
 
   let existingBlob: AssetBlobRecord | null = null;
@@ -365,7 +366,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
     kind: 'image',
     blobKey: key,
     hash,
-    name: input.name?.trim() || `素材-${new Date(createdAt).toLocaleString()}`,
+    name: input.name?.trim() || t('assets.errors.defaultNamePrefix', { time: new Date(createdAt).toLocaleString(getIntlLocale(getLocale())) }),
     mimeType,
     sizeBytes: sourceBlob.size,
     width: dimensions.width,
@@ -386,12 +387,12 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
 export async function addTextAsset(input: AddTextAssetInput): Promise<TextAsset> {
   const content = input.content.trim();
-  if (!content) throw new Error('提示词内容不能为空');
+  if (!content) throw new Error(t('assets.errors.promptEmpty'));
   const hash = await hashText(content);
   const createdAt = now();
   const db = await openAssetsDB();
   if (!db) {
-    throw new Error('当前浏览器不支持素材库本地存储');
+    throw new Error(t('assets.errors.idbUnsupported'));
   }
 
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
@@ -427,16 +428,16 @@ export async function addTextAsset(input: AddTextAssetInput): Promise<TextAsset>
 /** 更新文本素材内容（重算 hash/体积），用于构图规范编辑后回写原素材 */
 export async function updateTextAssetContent(assetId: string, content: string): Promise<TextAsset> {
   const trimmed = content.trim();
-  if (!trimmed) throw new Error('提示词内容不能为空');
+  if (!trimmed) throw new Error(t('assets.errors.promptEmpty'));
   const current = await getTextAsset(assetId);
-  if (!current) throw new Error('素材不存在');
+  if (!current) throw new Error(t('assets.errors.notFound'));
   const hash = await hashText(trimmed);
   const db = await openAssetsDB();
-  if (!db) throw new Error('当前浏览器不支持素材库本地存储');
+  if (!db) throw new Error(t('assets.errors.idbUnsupported'));
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
   db.close();
   const clash = assets.find(asset => isTextAsset(asset) && asset.id !== assetId && asset.hash === hash);
-  if (clash) throw new Error('素材库中已存在内容相同的素材');
+  if (clash) throw new Error(t('assets.errors.duplicateContent'));
   const updated: TextAsset = {
     ...current,
     hash,
@@ -521,7 +522,7 @@ export async function getAssetThumbnailBlob(asset: ImageAsset): Promise<Blob | n
 
 export async function updateImageAsset(assetId: string, input: UpdateImageAssetInput): Promise<void> {
   const current = await getImageAsset(assetId);
-  if (!current) throw new Error('素材不存在');
+  if (!current) throw new Error(t('assets.errors.notFound'));
   const updated: ImageAsset = {
     ...current,
     name: input.name?.trim() || current.name,
@@ -549,11 +550,11 @@ export async function touchAsset(assetId: string): Promise<void> {
 
 export async function deleteAsset(assetId: string): Promise<void> {
   const db = await openAssetsDB();
-  if (!db) throw new Error('当前浏览器不支持素材库本地存储');
+  if (!db) throw new Error(t('assets.errors.idbUnsupported'));
   const asset = await getFromStore<AssetItem>(db, ASSETS_STORE, assetId);
   if (!asset) {
     db.close();
-    throw new Error('素材不存在');
+    throw new Error(t('assets.errors.notFound'));
   }
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
   const shouldDeleteBlob = isImageAsset(asset) && assets.filter(item => isImageAsset(item) && item.id !== assetId && item.blobKey === asset.blobKey).length === 0;
@@ -563,7 +564,7 @@ export async function deleteAsset(assetId: string): Promise<void> {
     if (isImageAsset(asset) && shouldDeleteBlob) tx.objectStore(BLOBS_STORE).delete(asset.blobKey);
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => {
-      const error = tx.error || new Error('素材删除失败');
+      const error = tx.error || new Error(t('assets.errors.deleteFailed'));
       db.close();
       reject(error);
     };
@@ -576,22 +577,22 @@ export async function deleteImageAsset(assetId: string): Promise<void> {
 
 export function getSourceKindLabel(kind: AssetSourceKind): string {
   switch (kind) {
-    case 'text-to-image': return '文生图';
-    case 'image-to-image': return '图生图';
-    case 'agent': return 'Agent';
-    case 'reverse-prompt': return '反推提示词';
-    case 'gif': return 'GIF 工作流';
-    case 'upload': return '用户上传';
-    case 'random': return '随机图片';
-    case 'layout': return '构图规范';
-    case 'prompt-gallery': return '提示词广场';
-    case 'manual': return '手动导入';
-    default: return '图片素材';
+    case 'text-to-image': return t('assets.sourceKinds.text-to-image');
+    case 'image-to-image': return t('assets.sourceKinds.image-to-image');
+    case 'agent': return t('assets.sourceKinds.agent');
+    case 'reverse-prompt': return t('assets.sourceKinds.reverse-prompt');
+    case 'gif': return t('assets.sourceKinds.gif');
+    case 'upload': return t('assets.sourceKinds.upload');
+    case 'random': return t('assets.sourceKinds.random');
+    case 'layout': return t('assets.sourceKinds.layout');
+    case 'prompt-gallery': return t('assets.sourceKinds.prompt-gallery');
+    case 'manual': return t('assets.sourceKinds.manual');
+    default: return t('assets.sourceKinds.default');
   }
 }
 
 export function formatAssetSize(sizeBytes: number): string {
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return '未知大小';
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return t('assets.errors.unknownSize');
   if (sizeBytes < 1024) return `${sizeBytes} B`;
   if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
   return `${(sizeBytes / 1024 / 1024).toFixed(2)} MB`;

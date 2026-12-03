@@ -4,6 +4,7 @@ import { finalizeCompletedServerTask, type SubmitActions } from '@/lib/workspace
 import type { StoredJob } from '@/lib/job-store';
 import { classifyTaskFailure } from '@/lib/task-failure';
 import type { NovaTaskResponse } from '@/lib/ccode-task-client';
+import { t } from '@/lib/i18n';
 
 function isWaitingJob(job: StoredJob): boolean {
   return job.status === 'processing' || job.status === 'queued' || job.status === '排队中';
@@ -75,7 +76,7 @@ export function useServerTaskPolling(
         if (task.status === 'failed' || task.status === 'expired') {
           const { terminal } = classifyTaskFailure(task);
           const message = task.error || task.warning
-            || (task.status === 'expired' ? '该任务已超出取回时间' : '后端任务失败');
+            || (task.status === 'expired' ? t('workspace.taskExpired') : t('errors.backendTaskFailed'));
           void actions.failJob(jobId, message, { terminal });
           return;
         }

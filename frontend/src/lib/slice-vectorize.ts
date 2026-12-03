@@ -9,6 +9,7 @@
 // 实际是 <image> 包了一张 PNG，导入 Figma 或再次编辑时完全不可用。
 
 import tracer from 'imagetracerjs';
+import { t } from './i18n';
 
 /** 追踪采样的长边上限。原图直接追踪会产生上万条路径，先降采样再按比例放大坐标。 */
 const MAX_SAMPLE_SIZE = 420;
@@ -26,14 +27,14 @@ const SHAPE_TAG_PATTERN = /<(path|rect|circle|ellipse|line|polyline|polygon)\b/g
  * 模型 SVG 的禁止内容。
  * <image> 与 href/data: 是重点：它们能让「SVG」实际只是位图容器。
  */
-const BLOCKED_SVG_PATTERNS: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
-  { pattern: /<script\b/i, reason: '包含 script' },
-  { pattern: /<foreignObject\b/i, reason: '包含 foreignObject' },
-  { pattern: /<image\b/i, reason: '内嵌了位图而不是矢量路径' },
-  { pattern: /\bon[a-z]+\s*=/i, reason: '包含事件处理属性' },
-  { pattern: /\b(?:href|xlink:href)\s*=/i, reason: '引用了外部资源' },
-  { pattern: /data:image\//i, reason: '内嵌了 base64 位图' },
-  { pattern: /javascript:/i, reason: '包含 javascript: 协议' },
+const BLOCKED_SVG_PATTERNS: ReadonlyArray<{ pattern: RegExp; reasonKey: string }> = [
+  { pattern: /<script\b/i, reasonKey: 'hasScript' },
+  { pattern: /<foreignObject\b/i, reasonKey: 'hasForeignObject' },
+  { pattern: /<image\b/i, reasonKey: 'hasEmbeddedBitmap' },
+  { pattern: /\bon[a-z]+\s*=/i, reasonKey: 'hasEventHandler' },
+  { pattern: /\b(?:href|xlink:href)\s*=/i, reasonKey: 'hasExternalHref' },
+  { pattern: /data:image\//i, reasonKey: 'hasBase64Bitmap' },
+  { pattern: /javascript:/i, reasonKey: 'hasJsProtocol' },
 ];
 
 /** SVG 校验失败。与网络/额度错误区分开，便于调用方决定是否重试。 */
@@ -55,7 +56,7 @@ export function countSvgShapes(svg: string): number {
  */
 export function normalizeVectorSvg(svg: string, width: number, height: number): string {
   const openTagMatch = svg.match(/<svg\b[^>]*>/i);
-  if (!openTagMatch) throw new SvgValidationError('SVG 缺少根标签');
+  if (!openTagMatch) throw new SvgValidationError(t('slice.errors.vectorize.missingRootTag'));
   const openTag = openTagMatch[0];
   const normalized = openTag
     .replace(/\s(?:width|height|viewBox)\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
@@ -74,21 +75,25 @@ export function sanitizeGeneratedSvg(text: string): string {
     .trim();
 
   const match = withoutFence.match(/<svg\b[\s\S]*?<\/svg>/i);
-  if (!match) throw new SvgValidationError('模型没有返回有效 SVG');
+  if (!match) throw new SvgValidationError(t('slice.errors.vectorize.noValidSvg'));
   const svg = match[0].trim();
 
   const blocked = BLOCKED_SVG_PATTERNS.find((entry) => entry.pattern.test(svg));
-  if (blocked) throw new SvgValidationError(`模型返回的 SVG ${blocked.reason}`);
+  if (blocked) {
+    throw new SvgValidationError(t('slice.errors.vectorize.blockedSvg', {
+      reason: t(`slice.errors.vectorize.${blocked.reasonKey}`),
+    }));
+  }
 
   const openTag = svg.match(/<svg\b[^>]*>/i)?.[0] || '';
   if (!/\bviewBox\s*=/i.test(openTag)) {
-    throw new SvgValidationError('模型返回的 SVG 缺少 viewBox');
+    throw new SvgValidationError(t('slice.errors.vectorize.missingViewBox'));
   }
 
   const shapeCount = countSvgShapes(svg);
-  if (shapeCount === 0) throw new SvgValidationError('模型返回的 SVG 没有可编辑图形元素');
+  if (shapeCount === 0) throw new SvgValidationError(t('slice.errors.vectorize.noEditableShapes'));
   if (shapeCount > MAX_AI_SHAPES) {
-    throw new SvgValidationError(`AI SVG 图层过多（${shapeCount}），请重新切更小的区域或简化素材`);
+    throw new SvgValidationError(t('slice.errors.vectorize.tooManyLayers', { count: shapeCount }));
   }
 
   return svg;
@@ -116,7 +121,7 @@ export async function vectorizeToSvg(
     source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
   const sourceHeight =
     source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
-  if (!sourceWidth || !sourceHeight) throw new SvgValidationError('切图尺寸无效，无法矢量化');
+  if (!sourceWidth || !sourceHeight) throw new SvgValidationError(t('slice.errors.vectorize.invalidSize'));
 
   const width = Math.max(1, Math.round(targetWidth || sourceWidth));
   const height = Math.max(1, Math.round(targetHeight || sourceHeight));
@@ -130,7 +135,7 @@ export async function vectorizeToSvg(
   canvas.width = sampleWidth;
   canvas.height = sampleHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new SvgValidationError('Canvas 2D 上下文不可用');
+  if (!ctx) throw new SvgValidationError(t('slice.errors.canvas2dUnavailable'));
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, sampleWidth, sampleHeight);
@@ -159,9 +164,9 @@ export async function vectorizeToSvg(
   });
 
   const pathCount = (svg.match(/<path/g) || []).length;
-  if (pathCount === 0) throw new SvgValidationError('没有检测到可转换的 SVG 路径');
+  if (pathCount === 0) throw new SvgValidationError(t('slice.errors.vectorize.noVectorPaths'));
   if (pathCount > MAX_LOCAL_PATHS) {
-    throw new SvgValidationError(`路径过多（${pathCount}），这个素材更适合保留 PNG`);
+    throw new SvgValidationError(t('slice.errors.vectorize.tooManyPaths', { count: pathCount }));
   }
 
   return normalizeVectorSvg(svg, width, height);

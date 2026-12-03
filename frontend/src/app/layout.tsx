@@ -52,6 +52,23 @@ export default function RootLayout({
           }}
         />
         <Script
+          id="locale-init"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `
+              (function() {
+                try {
+                  var stored = window.localStorage.getItem('nova-locale');
+                  var locale = (stored === 'zh-CN' || stored === 'en')
+                    ? stored
+                    : (((navigator.languages && navigator.languages[0]) || navigator.language || 'zh-CN').toLowerCase().indexOf('zh') === 0 ? 'zh-CN' : 'en');
+                  document.documentElement.lang = locale;
+                } catch {}
+              })();
+            `,
+          }}
+        />
+        <Script
           id="wide-mode-init"
           strategy="beforeInteractive"
           dangerouslySetInnerHTML={{

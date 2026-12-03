@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { buildLayoutPromptSection, isLayoutSpecEmpty, parseAspectRatioValue, type LayoutSpec } from '@/lib/layout-spec';
 
 import { getLayoutBoxColor } from '@/lib/layout-spec';
+import { useI18n } from '@/lib/i18n';
 
 interface LayoutSpecPreviewProps {
   spec: LayoutSpec;
@@ -15,6 +16,7 @@ interface LayoutSpecPreviewProps {
 }
 
 export function LayoutSpecPreview({ spec, showPromptSection = true, className }: LayoutSpecPreviewProps) {
+  const { t } = useI18n();
   const ratio = parseAspectRatioValue(spec.aspectRatio);
   const section = buildLayoutPromptSection(spec);
   const empty = isLayoutSpecEmpty(spec);
@@ -26,7 +28,7 @@ export function LayoutSpecPreview({ spec, showPromptSection = true, className }:
         style={{ aspectRatio: String(ratio) }}
       >
         {empty && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">暂无构图</div>
+          <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">{t('layoutSpec.emptyPreview')}</div>
         )}
         {spec.objects.map((object, index) => {
           const color = getLayoutBoxColor(index);
