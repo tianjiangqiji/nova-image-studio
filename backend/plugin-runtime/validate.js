@@ -102,6 +102,10 @@ function validateSponsor(sponsor, errors) {
   if (!isPlainObject(sponsor)) {
     return void errors.add('manifest.sponsor 必须是对象');
   }
+  if (sponsor.priority !== undefined
+    && (typeof sponsor.priority !== 'number' || !Number.isFinite(sponsor.priority))) {
+    errors.add('manifest.sponsor.priority 必须是数字');
+  }
   if (sponsor.badge !== undefined && !isNonEmptyString(sponsor.badge)) {
     errors.add('manifest.sponsor.badge 必须是非空字符串');
   }

@@ -917,4 +917,26 @@ test('validatePluginPackage 校验 locales 语言标签与内部结构', () => {
   assert.match(invalid.message, /locales\/en\.json\.uiSchema/);
 });
 
-
+test('插件展示顺序稳定：priority 升序、未设置靠后、同值按 id 字典序', () => {
+  const make = (id, priority) => ({
+    id,
+    manifest: { id, sponsor: priority === undefined ? { badge: '赞助商' } : { badge: '赞助商', priority } },
+  });
+  const plugins = [
+    make('zulu'),
+    make('orcarouter'),
+    make('ccode', 0),
+    make('88api', 5),
+    make('sora', 5),
+    make('alpha'),
+  ];
+  assert.deepEqual(
+    plugins.sort(registry.comparePluginOrder).map((item) => item.id),
+    ['ccode', '88api', 'sora', 'alpha', 'orcarouter', 'zulu'],
+  );
+  // 两个都没有 priority 时不能算出 NaN（Infinity - Infinity），顺序只由 id 决定
+  assert.deepEqual(
+    [make('b'), make('a')].sort(registry.comparePluginOrder).map((item) => item.id),
+    ['a', 'b'],
+  );
+});

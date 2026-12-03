@@ -172,8 +172,29 @@ function reload() {
 }
 
 /** 返回可用插件（已通过校验）。 */
+/**
+ * 插件展示顺序：sponsor.priority 数字小者在前（未设置视为排在最后），
+ * 同优先级按插件 id 字典序。
+ *
+ * 必须显式排序：scan() 的顺序就是 fs.readdirSync 的顺序，Linux ext4 是哈希序、
+ * macOS APFS 近似字典序，同一份插件装在两个平台（或容器重建后）卡片顺序会漂移，
+ * 视频工作台的默认插件（plugins[0]）也跟着变。
+ */
+function pluginOrderPriority(plugin) {
+  const value = plugin && plugin.manifest ? plugin.manifest.sponsor && plugin.manifest.sponsor.priority : undefined;
+  return typeof value === 'number' && Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
+}
+
+function comparePluginOrder(a, b) {
+  const pa = pluginOrderPriority(a);
+  const pb = pluginOrderPriority(b);
+  if (pa !== pb) return pa < pb ? -1 : 1;
+  return String(a.id).localeCompare(String(b.id));
+}
+
+/** 返回可用插件（已通过校验，按展示顺序排列）。 */
 function listPlugins() {
-  return Array.from(ensureLoaded().plugins.values());
+  return Array.from(ensureLoaded().plugins.values()).sort(comparePluginOrder);
 }
 
 /** 加载失败的插件目录及原因，供设置页展示。 */
@@ -282,6 +303,7 @@ module.exports = {
   listFailures,
   getPlugin,
   reload,
+  comparePluginOrder,
   resolveCredentialBaseUrlEditable,
   describeForClient,
   describeRegistryForClient,

@@ -168,6 +168,7 @@
 
 ```json
 "sponsor": {
+  "priority": 0,
   "badge": "Nova自营",
   "summary": "详细说明支持协议与模型范围。",
   "highlights": [
@@ -188,6 +189,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `priority` | number | 展示顺序，数字小者在前；未设置排在有值之后，同值按插件 id 字典序。用于固定设置页卡片顺序与视频工作台默认插件 |
 | `badge` | string | 卡片与横幅标题旁的身份徽章 |
 | `summary` | string | 横幅正文介绍段落 |
 | `highlights` | string[] | 横幅亮点项目符号列表 |
