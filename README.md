@@ -6,7 +6,7 @@
 
 **Self-hosted AI video/image generation workbench · bring your own models · multi-mode · PWA · live task updates**
 
-[![Version](https://img.shields.io/badge/version-v4.0.1-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v4.0.2-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -29,7 +29,7 @@ Nova Studio is an AI video/image generation workbench for individuals and small 
 - **Bilingual UI (English / 简体中文)**: automatically detects system language on first startup (`zh*` → Simplified Chinese, all others → English), with a 1-click switcher directly in the workspace header/sidebar (no Settings menu required) and dedicated dictionaries under `frontend/src/locales/`
 - **Video generation is fully plugin-based**: the host ships no upstream video protocol at all — capability comes from plugin packs (with optional per-plugin `locales/<locale>.json` packs)
 
-> Current version: **v4.0.1**
+> Current version: **v4.0.2**
 
 ## 📚 Documentation
 

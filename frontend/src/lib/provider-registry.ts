@@ -8,6 +8,7 @@ import type {
 } from '@/lib/nova-models';
 import type { InstalledPlugin, PluginModelRule } from '@/lib/plugin-schema';
 import { getTextProviderLabel, isTextProviderProtocol, type TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { normalizeReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 
 function createId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -33,6 +34,7 @@ export interface ProviderModelEntry {
   textConfigId?: string;
   builtinPreset?: BuiltinImagePresetId;
   textProtocol?: TextProviderProtocol;
+  reasoningEfforts?: AgentReasoningEffort[];
   imageProtocol?: ProviderProtocol;
   maxRefImages?: number;
   maxOutputSize?: ImageOutputSize;
@@ -422,6 +424,7 @@ export function normalizeProviderModelEntry(raw: Partial<ProviderModelEntry> | n
     textConfigId: String(raw?.textConfigId || '').trim() || undefined,
     builtinPreset: raw?.builtinPreset,
     textProtocol: isTextProviderProtocol(raw?.textProtocol) ? raw.textProtocol : undefined,
+    reasoningEfforts: normalizeReasoningEfforts(raw?.reasoningEfforts),
     imageProtocol: isImageProtocolValue(raw?.imageProtocol) ? raw.imageProtocol : undefined,
     maxRefImages: raw?.maxRefImages,
     maxOutputSize: raw?.maxOutputSize,
@@ -629,6 +632,7 @@ export function migrateLegacyProviders(
       if (!current.uses.includes('text')) current.uses.push('text');
       current.textConfigId = model.id;
       if (isTextProviderProtocol(model.protocol)) current.textProtocol = model.protocol;
+      current.reasoningEfforts = model.reasoningEfforts;
       continue;
     }
     provider.models.push({
@@ -638,6 +642,7 @@ export function migrateLegacyProviders(
       uses: ['text'],
       textConfigId: model.id,
       textProtocol: isTextProviderProtocol(model.protocol) ? model.protocol : undefined,
+      reasoningEfforts: model.reasoningEfforts,
     });
   }
 

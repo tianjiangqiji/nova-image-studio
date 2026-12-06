@@ -33,7 +33,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   '其他': 'promptGallery.categories.其他',
 };
 
-const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask }: { wideMode?: boolean; agentTask?: AgentWorkbenchBinding }) {
+const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask, scrollContainer }: { wideMode?: boolean; agentTask?: AgentWorkbenchBinding; scrollContainer?: React.RefObject<HTMLDivElement | null> }) {
   const { t, locale } = useI18n();
   const pageStep = wideMode ? PROMPT_GALLERY_WIDE_STEP : PROMPT_GALLERY_STEP;
   const [allPrompts, setAllPrompts] = useState<PromptWithKey[]>([]);
@@ -161,12 +161,13 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask 
   }, [displayCount, filteredPrompts.length, pageStep]);
 
   useEffect(() => {
+    const target = scrollContainer?.current ?? window;
     const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 500);
+      setShowScrollTop((target instanceof HTMLElement ? target.scrollTop : window.scrollY) > 500);
     };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+    target.addEventListener('scroll', handleScroll, { passive: true });
+    return () => target.removeEventListener('scroll', handleScroll);
+  }, [scrollContainer]);
 
   const displayedPrompts = useMemo(() => filteredPrompts.slice(0, displayCount), [displayCount, filteredPrompts]);
   const hasMore = displayCount < filteredPrompts.length;
@@ -280,7 +281,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask 
 
       {showScrollTop && (
         <button
-          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          onClick={() => (scrollContainer?.current ?? window).scrollTo({ top: 0, behavior: 'smooth' })}
           className="fixed bottom-6 right-6 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95"
           aria-label={t('promptGallery.scrollToTopAria')}
         >

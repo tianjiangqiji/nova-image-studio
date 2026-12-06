@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Download, Pause, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DrawZoomViewport } from '@/components/draw-agent/DrawZoomViewport';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import {
@@ -219,10 +220,7 @@ export function DrawPreviewPanel({ artifact, liveSvg, livePixel, className }: Dr
         </div>
       </div>
 
-      <div
-        className="flex min-h-[240px] flex-1 items-center justify-center overflow-auto rounded-xl border border-border/60 p-3"
-        style={artifact.mode === 'pixel' ? CHECKER_STYLE : undefined}
-      >
+      <DrawZoomViewport style={artifact.mode === 'pixel' ? CHECKER_STYLE : undefined}>
         {!hasContent && (
           <div className="max-w-[240px] text-center">
             <p className="text-sm font-medium text-muted-foreground">{t('drawAgent.emptyCanvas')}</p>
@@ -230,16 +228,16 @@ export function DrawPreviewPanel({ artifact, liveSvg, livePixel, className }: Dr
           </div>
         )}
         {artifact.mode === 'svg' && hasContent && (
-          <img className="mx-auto h-auto max-h-[420px] w-full max-w-full" src={svgPreviewDataUrl(liveSafe || visibleSvg)} alt={t('drawAgent.preview')} />
+          <img draggable={false} className="mx-auto h-auto max-h-full max-w-full object-contain" src={svgPreviewDataUrl(liveSafe || visibleSvg)} alt={t('drawAgent.preview')} />
         )}
         {artifact.mode === 'pixel' && viewDoc && (
           <canvas
             ref={canvasRef}
-            className="max-h-[420px] w-auto max-w-full"
+            className="max-h-full w-auto max-w-full object-contain"
             style={{ imageRendering: 'pixelated' }}
           />
         )}
-      </div>
+      </DrawZoomViewport>
 
       {artifact.mode === 'svg' && svgFrames > 1 && !liveSafe && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -1,7 +1,15 @@
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 
-export type AgentReasoningEffort = 'low' | 'medium' | 'high';
-const EFFORTS: readonly AgentReasoningEffort[] = ['low', 'medium', 'high'];
+export const AGENT_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type AgentReasoningEffort = typeof AGENT_REASONING_EFFORTS[number];
+export const DEFAULT_AGENT_REASONING_EFFORTS: AgentReasoningEffort[] = ['low', 'medium', 'high'];
+export const EFFORT_KEYS = { low: 'agent.effortLow', medium: 'agent.effortMedium', high: 'agent.effortHigh', xhigh: 'agent.effortXHigh', max: 'agent.effortMax' } as const;
+
+export function normalizeReasoningEfforts(raw: unknown): AgentReasoningEffort[] {
+  return Array.isArray(raw)
+    ? AGENT_REASONING_EFFORTS.filter(effort => raw.includes(effort))
+    : [...DEFAULT_AGENT_REASONING_EFFORTS];
+}
 
 type ReasoningKind = 'openai' | 'anthropic-adaptive' | 'anthropic-budget' | 'gemini-level' | 'gemini-budget';
 
@@ -21,31 +29,33 @@ function reasoningKind(protocol: TextProviderProtocol, modelId: string): Reasoni
   return undefined;
 }
 
-export function getAgentReasoningEfforts(protocol: TextProviderProtocol, modelId: string): readonly AgentReasoningEffort[] {
+export function getAgentReasoningEfforts(protocol: TextProviderProtocol, modelId: string, configured?: readonly AgentReasoningEffort[]): readonly AgentReasoningEffort[] {
+  if (configured !== undefined) return configured;
   const kind = reasoningKind(protocol, modelId);
   if (kind === 'gemini-level' && /gemini-3[^/]*pro/i.test(modelId)) return ['low', 'high'];
-  return kind ? EFFORTS : [];
+  return kind ? DEFAULT_AGENT_REASONING_EFFORTS : [];
 }
 
-export function resolveAgentReasoningEffort(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort): AgentReasoningEffort | undefined {
-  const allowed = getAgentReasoningEfforts(protocol, modelId);
+export function resolveAgentReasoningEffort(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort, configured?: readonly AgentReasoningEffort[]): AgentReasoningEffort | undefined {
+  const allowed = getAgentReasoningEfforts(protocol, modelId, configured);
   return allowed.includes(effort) ? effort : allowed.includes('medium') ? 'medium' : allowed[0];
 }
 
-export function agentReasoningRequestFields(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort = 'medium', summary = true) {
-  const selected = resolveAgentReasoningEffort(protocol, modelId, effort);
+export function agentReasoningRequestFields(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort = 'medium', summary = true, configured?: readonly AgentReasoningEffort[]) {
+  const selected = resolveAgentReasoningEffort(protocol, modelId, effort, configured);
   if (!selected) return {};
-  switch (reasoningKind(protocol, modelId)) {
+  const kind = reasoningKind(protocol, modelId) ?? (protocol === 'google-gemini' ? 'gemini-level' : protocol === 'anthropic-messages' ? 'anthropic-adaptive' : 'openai');
+  switch (kind) {
     case 'openai':
       return protocol === 'openai-responses'
         ? { reasoning: { effort: selected, ...(summary ? { summary: 'detailed' } : {}) } }
         : { reasoning_effort: selected };
     case 'anthropic-adaptive':
-      return { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: selected } };
+      return { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: selected === 'xhigh' ? 'max' : selected } };
     case 'anthropic-budget':
       return { thinking: { type: 'enabled', budget_tokens: selected === 'low' ? 1024 : selected === 'medium' ? 2048 : 3072 } };
     case 'gemini-level':
-      return { thinkingConfig: { thinkingLevel: selected.toUpperCase(), includeThoughts: summary } };
+      return { thinkingConfig: { thinkingLevel: selected === 'low' ? 'LOW' : selected === 'medium' && !/gemini-3[^/]*pro/i.test(modelId) ? 'MEDIUM' : 'HIGH', includeThoughts: summary } };
     case 'gemini-budget':
       return { thinkingConfig: { thinkingBudget: selected === 'low' ? 1024 : selected === 'medium' ? 4096 : 8192, includeThoughts: summary } };
     default:

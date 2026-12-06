@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
+import { createPortal } from 'react-dom';
 import { Loader2, ExternalLink, Copy, Check, ChevronLeft, ChevronRight, Maximize2, X, Tag, Download, ImagePlus, Wand2, Save } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -304,7 +305,7 @@ export function PromptDetailModal({
     }, 150); // Match animation duration
   };
 
-  return (
+  return createPortal(
     <div 
       className={`fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 transition-opacity duration-150 ${
         isMounted && !isClosing ? 'opacity-100' : 'opacity-0'
@@ -316,7 +317,7 @@ export function PromptDetailModal({
         right: 0,
         bottom: 0,
         width: '100vw',
-        height: '100vh',
+        height: '100dvh',
         overflow: 'auto',
         willChange: 'opacity'
       }}
@@ -325,7 +326,7 @@ export function PromptDetailModal({
       onTouchMove={(e) => e.stopPropagation()}
     >
       <div 
-        className={`bg-card border border-border rounded-xl max-w-3xl w-full max-h-[80vh] overflow-y-auto shadow-lg transition-all duration-150 ${
+        className={`bg-card border border-border rounded-xl max-w-3xl min-w-0 w-full max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-lg transition-all duration-150 ${
           isMounted && !isClosing ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
         }`}
         style={{ willChange: 'transform, opacity' }}
@@ -447,7 +448,7 @@ export function PromptDetailModal({
           )}
         </div>
       </div>
-    </div>
+    </div>, document.body
   );
 }
 
@@ -571,7 +572,7 @@ export function PromptGalleryImagePreviewModal({
 
   const handleMouseUp = () => setDragging(false);
 
-  return (
+  return createPortal(
     <div
       className={`fixed inset-0 z-50 flex touch-none select-none items-center justify-center bg-black/80 transition-opacity duration-150 ${
         isMounted && !isClosing ? 'opacity-100' : 'opacity-0'
@@ -583,7 +584,7 @@ export function PromptGalleryImagePreviewModal({
         right: 0,
         bottom: 0,
         width: '100vw',
-        height: '100vh',
+        height: '100dvh',
         overflow: 'hidden',
         touchAction: 'none',
         willChange: 'opacity'
@@ -674,7 +675,7 @@ export function PromptGalleryImagePreviewModal({
 
       {/* Image container */}
       <div
-        className={`h-screen w-screen touch-none overflow-hidden transition-all duration-150 ${
+        className={`h-full w-full touch-none overflow-hidden transition-all duration-150 ${
           isMounted && !isClosing ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
         }`}
         onMouseDown={handleMouseDown}
@@ -687,11 +688,11 @@ export function PromptGalleryImagePreviewModal({
           src={currentSrc}
           alt={title}
           draggable={false}
-          className="w-screen h-screen object-contain origin-center transition-transform duration-75"
+          className="w-full h-full object-contain origin-center transition-transform duration-75"
           style={{ transform: `scale(${scale}) translate(${pos.x / scale}px, ${pos.y / scale}px)` }}
           onClick={(e) => e.stopPropagation()}
         />
       </div>
-    </div>
+    </div>, document.body
   );
 }

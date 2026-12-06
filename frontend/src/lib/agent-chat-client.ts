@@ -74,6 +74,7 @@ export interface StreamAgentInput {
   disableProposalTool?: boolean;
   /** 思考程度；各协议映射到自己的推理参数 */
   reasoningEffort?: AgentReasoningEffort;
+  reasoningEfforts?: readonly AgentReasoningEffort[];
   /** 工具循环上限；默认沿用 CDP 的 12 轮 */
   maxToolRounds?: number;
 }
@@ -807,6 +808,7 @@ async function runAgentStream(
       input.extraTools || [],
       input.reasoningEffort || 'medium',
       Boolean(input.disableProposalTool),
+      input.reasoningEfforts,
     );
     if (estimateAgentTokens(JSON.stringify(body)) > AGENT_CONTEXT_HARD_TOKENS) {
       throw new Error(t('agent.errors.contextTooLong'));
@@ -1017,9 +1019,10 @@ function buildAgentRequestBody(
   extraTools: NovaAgentToolDef[] = [],
   reasoningEffort: AgentReasoningEffort = 'medium',
   disableProposalTool = false,
+  reasoningEfforts?: readonly AgentReasoningEffort[],
 ) {
   const cdpTools = [...(enableCdpTools ? AGENT_CDP_TOOLS : []), ...extraTools];
-  const reasoningFields = agentReasoningRequestFields(protocol, model, reasoningEffort);
+  const reasoningFields = agentReasoningRequestFields(protocol, model, reasoningEffort, true, reasoningEfforts);
 
   if (protocol === 'openai-chat-completions') {
     return {

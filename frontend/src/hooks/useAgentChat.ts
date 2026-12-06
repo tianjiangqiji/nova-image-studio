@@ -75,7 +75,7 @@ import type { DrawArtifact, DrawTurnRequest, PixelDocument } from '@/lib/draw-ag
 import { supportsAgentNativeWebSearch } from '@/lib/nova-text-protocol';
 import { routeAgentIntent } from '@/lib/agent-router';
 import { agentMessageText, buildAgentIntentContext, createAgentWorkbenchTask } from '@/lib/agent-router/turn';
-import { resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { AGENT_REASONING_EFFORTS, resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import { getPluginJobsSnapshot, subscribePluginJobs, primaryAsset } from '@/lib/plugin-job-store';
 
 export type AgentPhase = 'idle' | 'loading' | 'describing' | 'routing' | 'streaming' | 'proposal' | 'generating';
@@ -258,7 +258,7 @@ export function useAgentChat(sessionId = 'default') {
   );
   const [reasoningEffort, setReasoningEffortState] = useState<AgentReasoningEffort>(() => {
     const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-reasoning-effort') : null;
-    return stored === 'low' || stored === 'high' ? stored : 'medium';
+    return AGENT_REASONING_EFFORTS.find(effort => effort === stored) ?? 'medium';
   });
   const [error, setError] = useState<string | null>(null);
   const [generatingTaskId, setGeneratingTaskId] = useState<string | null>(null);
@@ -326,7 +326,7 @@ export function useAgentChat(sessionId = 'default') {
   const effectiveTextModel = useMemo(() => textModels.find(model => model.id === textModelId) || getDefaultConfiguredTextModel('agent'), [textModelId, textModels]);
   const hasApiKey = Boolean(effectiveTextModel?.apiKey && effectiveTextModel.baseUrl && effectiveTextModel.modelId);
   const effectiveReasoningEffort = effectiveTextModel
-    ? resolveAgentReasoningEffort(effectiveTextModel.protocol, effectiveTextModel.modelId, reasoningEffort) || reasoningEffort
+    ? resolveAgentReasoningEffort(effectiveTextModel.protocol, effectiveTextModel.modelId, reasoningEffort, effectiveTextModel.reasoningEfforts) || reasoningEffort
     : reasoningEffort;
 
   // 订阅模型注册表更新：设置里保存/调整模型后，若当前 agent 图像模型已失效
@@ -800,6 +800,7 @@ export function useAgentChat(sessionId = 'default') {
         catalog: catalog.map(img => ({ imgId: img.imgId, description: img.description, productKey: img.productKey, productName: img.productName })),
         modelCatalog,
         reasoningEffort: reasoningEffortRef.current,
+        reasoningEfforts: configured.reasoningEfforts,
         maxToolRounds: drawTurn ? 32 : undefined,
         extraTools: drawTools,
         disableProposalTool: Boolean(drawTurn),

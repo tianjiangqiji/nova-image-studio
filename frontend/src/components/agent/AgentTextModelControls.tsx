@@ -5,7 +5,7 @@ import { Bot, Brain, Check, ChevronDown } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { TextModelConfig } from '@/lib/nova-models';
-import { getAgentReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { EFFORT_KEYS, getAgentReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 
@@ -20,13 +20,11 @@ interface AgentTextModelControlsProps {
   onConfigure?: () => void;
 }
 
-const EFFORT_KEYS = { low: 'agent.effortLow', medium: 'agent.effortMedium', high: 'agent.effortHigh' } as const;
-
 export function AgentTextModelControls({ models, modelId, effectiveModel, onModelChange, effort, onEffortChange, disabled, onConfigure }: AgentTextModelControlsProps) {
   const { t } = useI18n();
   const [modelOpen, setModelOpen] = useState(false);
   const [effortOpen, setEffortOpen] = useState(false);
-  const efforts = effectiveModel ? getAgentReasoningEfforts(effectiveModel.protocol, effectiveModel.modelId) : [];
+  const efforts = effectiveModel ? getAgentReasoningEfforts(effectiveModel.protocol, effectiveModel.modelId, effectiveModel.reasoningEfforts) : [];
   const modelLabel = modelId ? effectiveModel?.name || modelId : effectiveModel?.name ? `${t('agent.textModelDefault')} · ${effectiveModel.name}` : t('agent.textModelDefault');
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">

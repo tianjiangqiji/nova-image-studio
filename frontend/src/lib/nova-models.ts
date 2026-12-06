@@ -1,6 +1,7 @@
 'use client';
 
 import { getLocale } from '@/lib/i18n';
+import { normalizeReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import {
   getTextProviderDescription,
   isTextProviderProtocol,
@@ -56,6 +57,7 @@ export interface TextModelConfig {
   apiKey: string;
   baseUrl: string;
   note?: string;
+  reasoningEfforts?: AgentReasoningEffort[];
 }
 
 export interface BuiltinImagePreset {
@@ -406,6 +408,7 @@ function normalizeTextModelConfig(raw: Partial<TextModelConfig>): TextModelConfi
     apiKey: String(raw.apiKey || '').trim(),
     baseUrl: String(raw.baseUrl || template.baseUrl).trim(),
     note: typeof raw.note === 'string' ? raw.note : (template.note || getTextProviderDescription(protocol)),
+    reasoningEfforts: normalizeReasoningEfforts(raw.reasoningEfforts),
   };
 }
 
@@ -613,6 +616,7 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
           apiKey,
           baseUrl,
           note: getTextProviderDescription(protocol),
+          reasoningEfforts: normalizeReasoningEfforts(entry.reasoningEfforts),
         });
         textProviderNames.push(provider.name);
       }

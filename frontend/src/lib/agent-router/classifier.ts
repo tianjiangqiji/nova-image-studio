@@ -66,7 +66,7 @@ export function parseIntentJson(raw: string): Omit<AgentIntentResult, 'source' |
 }
 
 export async function classifyIntentWithModel(
-  model: Pick<TextModelConfig, 'protocol' | 'modelId' | 'apiKey' | 'baseUrl'>,
+  model: Pick<TextModelConfig, 'protocol' | 'modelId' | 'apiKey' | 'baseUrl' | 'reasoningEfforts'>,
   text: string,
   context: AgentIntentContext = {},
   signal?: AbortSignal,
@@ -90,7 +90,7 @@ export async function classifyIntentWithModel(
         { role: 'user', content: [{ type: 'text', text: JSON.stringify({ context, request: prompt.slice(0, 16000) }) }] },
       ],
     });
-    const reasoning = agentReasoningRequestFields(model.protocol, model.modelId, 'low', false);
+    const reasoning = agentReasoningRequestFields(model.protocol, model.modelId, 'low', false, model.reasoningEfforts);
     if (model.protocol === 'google-gemini') {
       body.generationConfig = { maxOutputTokens: 1024, ...reasoning };
     } else if (model.protocol !== 'anthropic-messages') {

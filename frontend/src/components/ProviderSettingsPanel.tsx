@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AlertTriangle, ChevronDown, ExternalLink, Eye, EyeOff, HelpCircle, Lock, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ExternalLink, Eye, EyeOff, HelpCircle, Lock, Plus, RefreshCw, Settings2, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { AGENT_REASONING_EFFORTS, DEFAULT_AGENT_REASONING_EFFORTS, EFFORT_KEYS } from '@/lib/agent-model-capabilities';
 import { getBuiltinImagePresetOptions, resolveDerivedImagePreset, type BuiltinImagePresetId } from '@/lib/nova-models';
 import { FetchedModelsDialog } from '@/components/FetchedModelsDialog';
 import { fetchUpstreamModels } from '@/lib/provider-models-client';
@@ -695,6 +696,40 @@ export function ProviderSettingsPanel({
                         )}
                       </td>
                       <td className="sticky right-0 z-10 border-l bg-background px-3 py-2 text-right whitespace-nowrap">
+                        {isText && (
+                          <Popover>
+                            <PopoverTrigger aria-label={`${entry.name} · ${t('agent.reasoningSettings')}`} title={t('agent.reasoningSettings')} className="mr-2 inline-flex size-8 items-center justify-center rounded-md hover:bg-muted">
+                              <Settings2 className="size-4" aria-hidden />
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-[min(20rem,calc(100vw-2rem))] space-y-3 p-4">
+                              <p className="font-medium">{t('agent.reasoningSettings')}</p>
+                              <fieldset className="space-y-2">
+                                <legend className="text-xs font-medium">{t('agent.reasoningEffortTitle')}</legend>
+                                {AGENT_REASONING_EFFORTS.map(effort => (
+                                  <label key={effort} className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
+                                    <input
+                                      type="checkbox"
+                                      className="size-4 accent-primary"
+                                      checked={(entry.reasoningEfforts ?? DEFAULT_AGENT_REASONING_EFFORTS).includes(effort)}
+                                      onChange={event => {
+                                        const checked = event.target.checked;
+                                        updateSelected(current => ({
+                                          ...current,
+                                          models: current.models.map(item => providerModelRowId(item) === rowId ? {
+                                            ...item,
+                                            reasoningEfforts: AGENT_REASONING_EFFORTS.filter(option => option === effort ? checked : (item.reasoningEfforts ?? DEFAULT_AGENT_REASONING_EFFORTS).includes(option)),
+                                          } : item),
+                                        }));
+                                      }}
+                                    />
+                                    {t(EFFORT_KEYS[effort])}
+                                  </label>
+                                ))}
+                              </fieldset>
+                              <p className="text-xs text-muted-foreground">{t('agent.reasoningSettingsHint')}</p>
+                            </PopoverContent>
+                          </Popover>
+                        )}
                         <button
                           type="button"
                           className="whitespace-nowrap text-xs text-destructive hover:underline"

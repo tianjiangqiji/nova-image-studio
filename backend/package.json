@@ -1,6 +1,6 @@
 {
   "name": "nova-image-backend",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "private": true,
   "description": "Nova Studio 后端 - 任务队列和 API 服务器",
   "scripts": {

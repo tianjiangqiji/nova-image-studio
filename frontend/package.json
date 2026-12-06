@@ -1,6 +1,6 @@
 {
   "name": "nova-image-frontend",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "private": true,
   "description": "Nova Studio 前端 - Next.js 应用",
   "scripts": {

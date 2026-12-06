@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CheckCircle2, ChevronRight, Film, Images, Image, Loader2, Palette, ScanText, Scissors, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -78,6 +78,7 @@ interface AgentWorkbenchDialogProps {
 export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate, onConfigureModel, onConfigurePlugin, galleryAccess, onUnlockGallery, onOpenEditor, showToast }: AgentWorkbenchDialogProps) {
   const { t } = useI18n();
   const [started, setStarted] = useState(open || (task.intent === 'gif' && task.status === 'running'));
+  const scrollContainer = useRef<HTMLDivElement>(null);
   if (open && !started) setStarted(true);
   const [images, setImages] = useState<RefImageData[] | null>(null);
   const [imageError, setImageError] = useState(false);
@@ -133,13 +134,13 @@ export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate,
         keepMounted={task.intent === 'gif' && task.status !== 'completed' && task.status !== 'cancelled' && task.status !== 'failed'}
         lockScroll={open}
         overlayClassName="z-40"
-        className="z-40 flex min-w-0 flex-col gap-4 overflow-hidden sm:w-[min(calc(100vw-2rem),72rem)] sm:max-w-none sm:p-5"
+        className={cn('z-40 flex min-w-0 flex-col gap-3 overflow-hidden sm:w-[min(calc(100vw-2rem),72rem)] sm:max-w-none sm:p-5', (task.intent === 'prompt-gallery' || task.intent === 'assets') && 'sm:h-[calc(100dvh-2rem)]')}
       >
-        <DialogHeader className="min-w-0 shrink-0 text-left">
+        <DialogHeader className="min-w-0 shrink-0 pr-8 text-left">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="line-clamp-3 break-words text-xs sm:text-sm">{task.prompt}</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto">
+        <div ref={scrollContainer} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain">
           {!binding && <p role="status" className="flex items-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('agent.statusLoading')}</p>}
           {imageError && <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{t('agent.workbench.imageMissing')}</p>}
           {binding && task.intent === 'gif' && (
@@ -155,7 +156,7 @@ export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate,
             </div>
           )}
           {binding && task.intent === 'prompt-gallery' && (galleryAccess === 'allowed'
-            ? <PromptGallery agentTask={binding} />
+            ? <PromptGallery agentTask={binding} scrollContainer={scrollContainer} />
             : <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
                 <p>{t(galleryAccess === 'loading' ? 'agent.statusLoading' : galleryAccess === 'locked' ? 'agent.workbench.galleryLocked' : 'agent.workbench.galleryDisabled')}</p>
                 {galleryAccess === 'locked' && <Button variant="outline" onClick={onUnlockGallery}>{t('promptGalleryAccess.unlock')}</Button>}
