@@ -9,6 +9,7 @@ import { PluginHistoryList } from '@/components/plugin/PluginHistoryList';
 import { ReversePromptForm } from '@/components/ReversePromptForm';
 import { GifGenerationWorkspace } from '@/components/GifGenerationWorkspace';
 import { AgentChatWorkspace } from '@/components/agent/AgentChatWorkspace';
+import { DrawAgentWorkspace } from '@/components/draw-agent/DrawAgentWorkspace';
 import { SessionSwitcher } from '@/components/agent/SessionSwitcher';
 import { AssetsWorkspace } from '@/components/assets/AssetsWorkspace';
 import { CanvasWorkspace } from '@/components/canvas/CanvasWorkspace';
@@ -70,7 +71,9 @@ export function WorkspaceShell() {
   }, []);
   const [missingApiKeyDialogOpen, setMissingApiKeyDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'image-generation' | 'video-generation' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery'>('agent');
+  const [activeTab, setActiveTab] = useState<'image-generation' | 'video-generation' | 'agent' | 'draw-agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery'>('agent');
+  // Agent 与绘图 tab 都使用「占满高度、内部滚动」的对话布局
+  const isChatTab = activeTab === 'agent' || activeTab === 'draw-agent';
   const [videoInitialJob, setVideoInitialJob] = useState<PluginJob | null>(null);
   const [generationHistoryFilter, setGenerationHistoryFilter] = useState<GenerationHistoryFilter>('all');
   const [generationClearScope, setGenerationClearScope] = useState<HistoryClearScope | null>(null);
@@ -267,19 +270,19 @@ export function WorkspaceShell() {
       className={cn(
         'mx-auto flex min-h-screen w-full flex-col gap-4 overflow-x-hidden px-3 py-3 transition-[max-width] duration-200 sm:gap-5 sm:px-6 sm:py-5 lg:px-8',
         wideMode ? 'max-w-none xl:h-dvh xl:min-h-0 xl:gap-3 xl:py-3 xl:overflow-hidden' : 'max-w-5xl',
-        !wideMode && activeTab === 'agent' && 'h-dvh min-h-0 overflow-hidden'
+        !wideMode && isChatTab && 'h-dvh min-h-0 overflow-hidden'
       )}
     >
       <div className={cn(
         'flex-1 bg-transparent shadow-none sm:rounded-3xl sm:bg-card/95 sm:shadow-sm sm:border sm:border-border/70',
         wideMode && 'flex min-h-0 flex-col',
-        !wideMode && activeTab === 'agent' && 'flex min-h-0 flex-col'
+        !wideMode && isChatTab && 'flex min-h-0 flex-col'
       )}>
         <div className={cn(
           'p-0 sm:p-5',
           wideMode
             ? 'flex h-full flex-1 flex-col min-h-0 sm:p-3'
-            : activeTab === 'agent'
+            : isChatTab
               ? 'flex h-full flex-1 flex-col min-h-0 gap-4'
               : 'space-y-4'
         )}>
@@ -300,7 +303,7 @@ export function WorkspaceShell() {
             className={cn(
               wideMode
                 ? 'gap-4 xl:flex-row xl:flex-1 xl:min-h-0'
-                : activeTab === 'agent'
+                : isChatTab
                   ? 'gap-2 flex flex-col flex-1 min-h-0'
                   : 'gap-2'
             )}
@@ -399,10 +402,10 @@ export function WorkspaceShell() {
 
             <div className={cn(
               wideMode && 'xl:flex xl:flex-1 xl:min-h-0 xl:min-w-0',
-              wideMode && (activeTab === 'image-generation' || activeTab === 'agent'
+              wideMode && (activeTab === 'image-generation' || isChatTab
                 ? 'xl:overflow-hidden'
                 : 'xl:overflow-y-auto xl:overflow-x-hidden'),
-              !wideMode && activeTab === 'agent' && 'flex flex-1 flex-col min-h-0'
+              !wideMode && isChatTab && 'flex flex-1 flex-col min-h-0'
             )}>
               <TabsContent value="image-generation" keepMounted className={cn(wideMode ? 'space-y-6 xl:flex xl:min-h-0 xl:space-y-0' : 'space-y-3')}>
                 <div className={cn(wideMode ? 'grid items-start gap-5 xl:h-full xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.35fr)] xl:items-stretch' : 'space-y-3')}>
@@ -471,6 +474,14 @@ export function WorkspaceShell() {
                     </div>
                   </div>
                 )}
+              </TabsContent>
+
+              <TabsContent
+                value="draw-agent"
+                keepMounted
+                className={cn('flex-1 flex flex-col min-h-0', wideMode && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}
+              >
+                <DrawAgentWorkspace wideMode={wideMode} onOpenSettings={() => openSettings()} />
               </TabsContent>
 
               <TabsContent value="video-generation" keepMounted className={cn(wideMode ? 'space-y-6 xl:flex xl:min-h-0 xl:space-y-0' : 'space-y-3')}>

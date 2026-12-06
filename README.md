@@ -108,13 +108,14 @@ Starting from one UI mockup: AI auto-slices it → you adjust in the slice edito
 
 ## ✨ Features
 
-### Seven working modes
+### Eight working modes
 
 | Mode | Entry point | Summary |
 | --- | --- | --- |
 | 🎨 Text to image | `TextToImageForm` | Generate from a text prompt, multiple images in parallel |
 | 🖼️ Image to image | `ImageToImageForm` | Upload references to edit / convert / restyle |
 | 🤖 Agent | `AgentChatWorkspace` | Conversational generation: chat → plan → images, with vision descriptions, web search, reasoning, and local browser CDP (open/read pages; Taobao product pages can extract title/SKU/main images) |
+| 🖌️ Drawing agent | `DrawAgentWorkspace` | Draw purely by conversation: SVG vector art and pixel art, each static or animated; the drawing process streams into view and results export as SVG/PNG/GIF; front-end only framework on top of any configured text model (via the backend proxy) |
 | ✂️ UI design mode | `SliceWorkspace` | UI mockup → slice assets → web reproduction (wide screens only, see below) |
 | 🔍 Reverse prompt | `ReversePromptForm` | Upload an image and stream back a prompt (any configured text model) |
 | 🎬 GIF generation | `GifGenerationWorkspace` | Multi-frame generation + grid assembly, GIF encoded in-browser (`gifenc`) |

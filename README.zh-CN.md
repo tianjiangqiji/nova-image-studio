@@ -108,13 +108,14 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 
 ## ✨ 功能特性
 
-### 七大工作模式
+### 八大工作模式
 
 | 模式 | 入口 | 简介 |
 | --- | --- | --- |
 | 🎨 文本生图 | `TextToImageForm` | 纯文字提示词生成图像，支持多图并行 |
 | 🖼️ 图生图 | `ImageToImageForm` | 上传参考图，编辑/转换/风格化 |
 | 🤖 Agent 智能体 | `AgentChatWorkspace` | 多轮对话式生成：聊天 → 方案 → 出图，支持 vision 描述、联网搜索、reasoning |
+| 🖌️ 绘图 Agent | `DrawAgentWorkspace` | 只靠对话直接画：SVG 矢量图与像素画，各支持静态/动图；生成过程实时可见，成品可导出 SVG/PNG/GIF；纯前端框架 + 文本模型（经后端代理） |
 | ✂️ UI设计模式 | `SliceWorkspace` | UI 图 → 切图资产 → 网页复刻（仅宽屏可用，详见下节） |
 | 🔍 反推提示词 | `ReversePromptForm` | 上传图片流式反推提示词（支持所有已配置的文字模型） |
 | 🎬 动图生成 | `GifGenerationWorkspace` | GPT Image 2.6 原生 GIF，或多帧生图 + 网格拼合、浏览器端编码 GIF（`gifenc`） |
