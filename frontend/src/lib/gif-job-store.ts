@@ -128,11 +128,18 @@ export function needsOverwriteConfirm(job: ActiveGifJob | null): boolean {
   return job.status !== 'idle';
 }
 
-export function getGifCompatibleModels(): { value: GifModel; label: string }[] {
+export function getGifCompatibleModels(): { value: GifModel; label: string; provider: string }[] {
   const registry = loadRegistry();
   return getCompleteImageModels(registry)
     .filter((model) => supportsNativeImageOutput(model.id) || (isGptImageModel(model.id) && supportsCustomSize(model.id) && model.maxOutputSize === '4K'))
-    .map((model) => ({ value: model.id, label: model.name }));
+    .map((model) => {
+      const provider = registry.providers?.find(item => item.models.some(entry => (entry.imageConfigId || `${item.id}::img::${entry.modelId}`) === model.id));
+      return {
+        value: model.id,
+        label: provider && !model.name.includes(provider.name) ? `${model.name} · ${provider.name}` : model.name,
+        provider: provider?.name || model.protocol,
+      };
+    });
 }
 
 export function getDefaultGifModelId(): GifModel {

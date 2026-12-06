@@ -51,19 +51,21 @@ function DialogContent({
   children,
   showCloseButton = true,
   overlayClassName,
+  forceRenderBackdrop = false,
   keepMounted = false,
   lockScroll = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
   overlayClassName?: string
+  forceRenderBackdrop?: boolean
   keepMounted?: boolean
   lockScroll?: boolean
 }) {
   return (
     <DialogPortal keepMounted={keepMounted}>
       <DialogScrollLock enabled={lockScroll} />
-      <DialogOverlay className={overlayClassName} />
+      <DialogOverlay className={overlayClassName} forceRender={forceRenderBackdrop} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

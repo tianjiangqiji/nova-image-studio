@@ -6,7 +6,7 @@
 
 **自托管的 AI 视频/图像生成工作台 · 自定义模型 · 多模式 · PWA · 实时任务**
 
-[![Version](https://img.shields.io/badge/version-v4.0.0-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v4.0.1-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -28,7 +28,7 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 - **中 / 英双语国际化**：启动未指定语言时自动检测系统语言（中文环境使用简体中文，其他自动英文），无需进入设置即可在顶部栏/侧栏一键切换；宿主译文独立存于 `frontend/src/locales/`
 - **视频生成完全插件化**：本体不内置任何视频上游协议，能力由插件包提供（插件翻译独立存于各自目录 `locales/<locale>.json`）
 
-> 当前版本：**v4.0.0**
+> 当前版本：**v4.0.1**
 
 ## 📚 文档
 

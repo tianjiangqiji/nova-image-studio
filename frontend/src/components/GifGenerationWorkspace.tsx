@@ -13,6 +13,7 @@ import { GifParametersPanel, type GifUploadedRef } from '@/components/gif/GifPar
 import { GifReviewPanel } from '@/components/gif/GifReviewPanel';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
+import { GenerationConfirmDialog, type GenerationConfirmation } from '@/components/workspace/dialogs/GenerationConfirmDialog';
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
 import { GifModeChoiceDialog } from '@/components/GifModeChoiceDialog';
 import { GifFrameTuner } from '@/components/GifFrameTuner';
@@ -42,6 +43,7 @@ import {
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
 import { useGifWorkflow } from '@/hooks/useGifWorkflow';
 import { MODEL_REGISTRY_UPDATED_EVENT } from '@/lib/nova-models';
+import { resolveImageTaskProvider } from '@/lib/ccode-task-client';
 import { DEFAULT_NATIVE_GIF_FRAME_COUNT, DEFAULT_NATIVE_GIF_FRAME_DURATION_MS, getNativeGifParamsError, normalizeNativeGifParams } from '@/lib/native-gif';
 import type { ImageActionPayload } from '@/lib/image-actions';
 import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
@@ -163,7 +165,9 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
   }, [scope, agentStatus, agentResourceId, agentError, workflow.job, workflow.gifBlob]);
 
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
-  const [overwriteOpen, setOverwriteOpen] = useState(false);
+  const [pending, setPending] = useState<{ summary: GenerationConfirmation; input: typeof submitInput; provider: ReturnType<typeof resolveImageTaskProvider> } | null>(null);
+  const pendingRef = useRef(false);
+  const submitLock = useRef(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [missingKeyOpen, setMissingKeyOpen] = useState(false);
@@ -431,13 +435,15 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
     framePadding,
   }), [prompt, loop, closedLoop, model, gptImageAdvancedParams, refFiles, frameDelayMs, loopCount, framePadding, nativeGifActive, gifFrameCount, gifFrameDurationMs]);
 
-  const performSubmit = useCallback(async () => {
-    if (!hasApiKey) {
-      setMissingKeyOpen(true);
-      return;
-    }
+  const performSubmit = useCallback(async (input: typeof submitInput, provider: ReturnType<typeof resolveImageTaskProvider>) => {
     try {
-      await workflow.submitGrid(submitInput);
+      const current = resolveImageTaskProvider(input.model);
+      if (current.modelId !== provider.modelId || current.protocol !== provider.protocol || current.baseUrl !== provider.baseUrl || current.apiKey !== provider.apiKey) {
+        if (showToast) showToast(t('generationConfirm.providerChanged'), 'error');
+        else onError(t('generationConfirm.providerChanged'));
+        return;
+      }
+      await workflow.submitGrid(input);
     } catch (error) {
       const message = error instanceof Error ? error.message : t('gif.errors.submitFailed');
       if (message === t('gif.errors.needGifModel') || message === '请先配置 API 密钥' || message === t('missingApiKey.title')) {
@@ -445,17 +451,52 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
       } else {
         onError(message);
       }
+    } finally {
+      submitLock.current = false;
     }
-  }, [hasApiKey, onError, submitInput, t, workflow]);
+  }, [onError, showToast, t, workflow]);
 
   const handleSubmitClick = useCallback(() => {
-    if (!prompt.trim()) return;
-    if (needsOverwriteConfirm(workflow.job)) {
-      setOverwriteOpen(true);
+    if (pendingRef.current || submitLock.current || !settingsReady || (scope && !agentReady) || generating || uploading || !hasApiKey || !prompt.trim()) return;
+    if (nativeGifActive && getNativeGifParamsError(gifFrameCount, gifFrameDurationMs)) return;
+    const option = gifModelOptions.find(item => item.value === model);
+    if (!option) return;
+    let provider;
+    try {
+      provider = resolveImageTaskProvider(model);
+    } catch {
+      setMissingKeyOpen(true);
       return;
     }
-    void performSubmit();
-  }, [performSubmit, prompt, workflow.job]);
+    if (!provider.apiKey || !provider.baseUrl) {
+      setMissingKeyOpen(true);
+      return;
+    }
+    pendingRef.current = true;
+    setPending({
+      input: submitInput,
+      provider,
+      summary: {
+        title: t('generationConfirm.gifTitle'),
+        provider: option.provider,
+        model: provider.modelId,
+        count: 1,
+        prompt,
+        referenceCount: submitInput.refImages.length,
+        estimatedCost: null,
+        parameters: [
+          { label: t('generationConfirm.mode'), value: t(nativeGifActive ? 'generationConfirm.nativeGif' : 'generationConfirm.gridGif') },
+          ...(nativeGifActive ? [
+            { label: t('gif.frameCountLabel'), value: String(gifFrameCount) },
+            { label: t('gif.frameDurationLabel'), value: `${gifFrameDurationMs} ms` },
+          ] : []),
+          { label: t('gif.closedLoopBtn'), value: t(closedLoop ? 'common.enabled' : 'common.disabled') },
+          { label: t('generationConfirm.quality'), value: gptImageAdvancedParams.quality },
+        ],
+        warning: needsOverwriteConfirm(workflow.job) ? t('gif.overwriteMsg') : undefined,
+      },
+    });
+  }, [agentReady, closedLoop, generating, gifFrameCount, gifFrameDurationMs, gifModelOptions, gptImageAdvancedParams.quality, hasApiKey, model, nativeGifActive, prompt, scope, settingsReady, submitInput, t, uploading, workflow.job]);
 
   const handleResetClick = useCallback(() => {
     if (!workflow.job) return;
@@ -511,7 +552,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
   }, [workflow]);
 
   const nativeParamsValid = !nativeGifActive || !getNativeGifParamsError(gifFrameCount, gifFrameDurationMs);
-  const canSubmit = prompt.trim().length > 0 && !generating && hasApiKey && gifModelOptions.length > 0 && nativeParamsValid;
+  const canSubmit = settingsReady && (!scope || agentReady) && prompt.trim().length > 0 && !generating && !uploading && hasApiKey && gifModelOptions.some(option => option.value === model) && nativeParamsValid;
   const refImageCount = refFiles.length;
   const maxedOut = refImageCount >= GIF_MAX_REF_IMAGES;
 
@@ -635,18 +676,21 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
         document.body,
       )}
 
-      {overwriteOpen && createPortal(
-        <ConfirmDialog
-          title={t('gif.overwriteTitle')}
-          message={t('gif.overwriteMsg')}
-          confirmText={t('gif.overwriteConfirm')}
-          onConfirm={() => {
-            setOverwriteOpen(false);
-            void performSubmit();
+      {pending && (
+        <GenerationConfirmDialog
+          summary={pending.summary}
+          onCancel={() => {
+            pendingRef.current = false;
+            setPending(null);
           }}
-          onCancel={() => setOverwriteOpen(false)}
-        />,
-        document.body,
+          onConfirm={() => {
+            if (!pendingRef.current || submitLock.current) return;
+            pendingRef.current = false;
+            submitLock.current = true;
+            setPending(null);
+            void performSubmit(pending.input, pending.provider);
+          }}
+        />
       )}
 
       {resetOpen && createPortal(

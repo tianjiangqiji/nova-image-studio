@@ -47,8 +47,9 @@ import {
   type PluginJob,
 } from '@/lib/plugin-job-store';
 import { ackPluginTask, getPluginTask, probeMediaUrl } from '@/lib/plugin-task-client';
-import { canRetry, reconcileInterruptedUploads, retryPluginJob } from '@/lib/plugin-upload-runner';
+import { canRetry, getUploadProgress, reconcileInterruptedUploads, retryPluginJob } from '@/lib/plugin-upload-runner';
 import { PluginJobProgressPanel, PluginJobTimings } from '@/components/plugin/PluginJobProgressPanel';
+import { GenerationConfirmDialog } from '@/components/workspace/dialogs/GenerationConfirmDialog';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 interface PluginHistoryListProps {
@@ -88,6 +89,7 @@ export function PluginHistoryList({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [previewJob, setPreviewJob] = useState<PluginJob | null>(null);
   const [expiredJob, setExpiredJob] = useState<PluginJob | null>(null);
+  const [retryJob, setRetryJob] = useState<PluginJob | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
   // 预览状态：当前预览的视频索引、预览模式（单屏/分屏）、分屏时另一个视频的索引
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -412,6 +414,7 @@ export function PluginHistoryList({
                   onPreview={() => void handlePreview(job)}
                   onDownload={() => void handleDownload(job)}
                   onReuseParams={onReuseParams}
+                  onRetry={() => setRetryJob(job)}
                   onRemove={() => removePluginJob(job.id)}
                 />
               ))}
@@ -420,6 +423,26 @@ export function PluginHistoryList({
         </div>
       </section>
 
+      {retryJob && (
+        <GenerationConfirmDialog
+          summary={{
+            title: t('generationConfirm.retryTitle'),
+            provider: retryJob.pluginName,
+            model: retryJob.modelLabel === retryJob.model ? retryJob.model : `${retryJob.modelLabel} (${retryJob.model})`,
+            count: retryJob.parallelCount ?? 1,
+            parameters: retryJob.paramSummary,
+            prompt: retryJob.prompt,
+            referenceCount: getUploadProgress(retryJob.id)?.length,
+            estimatedCost: retryJob.estimatedCost === null ? null : `${retryJob.currency} ${(retryJob.estimatedCost * (retryJob.parallelCount ?? 1)).toFixed(2)}`,
+            warning: t('generationConfirm.retryWarning'),
+          }}
+          onCancel={() => setRetryJob(null)}
+          onConfirm={() => {
+            setRetryJob(null);
+            retryPluginJob(retryJob.id);
+          }}
+        />
+      )}
       {/* 预览播放器：支持左右切换、分屏同时播放 */}
       <Dialog open={Boolean(previewJob)} onOpenChange={open => { if (!open) setPreviewJob(null); }}>
         <DialogContent className="flex h-[100dvh] flex-col gap-3 overflow-hidden rounded-none bg-background p-4 sm:inset-0 sm:left-0 sm:top-0 sm:h-[100dvh] sm:max-h-none sm:w-screen sm:max-w-none sm:translate-x-0 sm:translate-y-0 sm:rounded-none">
@@ -673,6 +696,7 @@ interface JobCardProps {
   onPreview: () => void;
   onDownload: () => void;
   onReuseParams?: (job: PluginJob) => void;
+  onRetry: () => void;
   onRemove: () => void;
 }
 
@@ -692,6 +716,7 @@ function JobCard({
   onPreview,
   onDownload,
   onReuseParams,
+  onRetry,
   onRemove,
 }: JobCardProps) {
   const { t } = useI18n();
@@ -806,7 +831,7 @@ function JobCard({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => retryPluginJob(job.id)}
+              onClick={onRetry}
               className="h-7 shrink-0 rounded-lg px-2 text-[11px]"
             >
               <RotateCw className="mr-1 size-3" />

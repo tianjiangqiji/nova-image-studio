@@ -35,6 +35,26 @@
     "openLink": "Open",
     "homepage": "Homepage"
   },
+  "generationConfirm": {
+    "videoTitle": "Confirm video generation",
+    "gifTitle": "Confirm GIF generation",
+    "retryTitle": "Confirm video retry",
+    "provider": "Provider",
+    "model": "Model",
+    "count": "Quantity",
+    "references": "Reference media",
+    "prompt": "Prompt",
+    "estimatedCost": "Estimated total cost",
+    "unknownCost": "Price unavailable. The provider's actual charges apply.",
+    "description": "Review the following settings before submitting a generation request that may incur charges.",
+    "confirm": "Confirm generation",
+    "retryWarning": "Retrying may submit a new generation request and incur charges.",
+    "providerChanged": "The provider configuration changed. Please review the request again.",
+    "mode": "Generation mode",
+    "quality": "Quality",
+    "nativeGif": "Native GIF",
+    "gridGif": "Grid-based GIF"
+  },
   "language": {
     "label": "Language",
     "switchToEn": "Switch to English",
@@ -392,7 +412,7 @@
       "loadFailedHint": "After fixing the issue, click Settings → Plugins → Reload or restart the backend."
     },
     "picker": {
-      "label": "Plugin",
+      "label": "Video provider",
       "active": "Active",
       "modelCount": "{count} models",
       "missingKey": "No Key"

@@ -5,10 +5,6 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { InstalledPlugin } from '@/lib/plugin-schema';
 
-/**
- * 装了多个视频插件时的切换器。只装了一个时不显示——那种情况下这排按钮
- * 只是白占一行高度。
- */
 export function PluginPicker({
   plugins,
   activeId,
@@ -32,6 +28,7 @@ export function PluginPicker({
         <button
           key={plugin.id}
           type="button"
+          aria-pressed={plugin.id === activeId}
           onClick={() => onSelect(plugin.id)}
           title={`${plugin.name} v${plugin.version}${plugin.description ? ` · ${plugin.description}` : ''}`}
           className={cn(

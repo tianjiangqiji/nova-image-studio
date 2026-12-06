@@ -66,7 +66,7 @@ export function CanvasGenerationPreviewDialog({
   const videoModelInfo = plugin && videoModel ? findModel(plugin, videoModel) : undefined;
   const videoChips = plugin ? summarizeSchemaParams(plugin, video?.facets ?? {}, video?.fields ?? {}) : [];
   const videoCost = plugin && videoModel ? estimateCost(plugin, videoModel, video?.fields ?? {}) : null;
-  const currency = videoModelInfo?.price?.currency === "USD" ? "$" : "¥";
+  const currency = videoModelInfo?.price?.currency || "CNY";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -109,11 +109,9 @@ export function CanvasGenerationPreviewDialog({
                       {chip.label}{locale === "en" ? ": " : "："}{chip.value}
                     </span>
                   ))}
-                  {videoCost !== null && (
-                    <span className="rounded-md border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                      {t("canvas.estimatedCost", { currency, cost: videoCost.toFixed(2) })}
-                    </span>
-                  )}
+                  <span className="rounded-md border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                    {videoCost === null ? t("generationConfirm.unknownCost") : t("canvas.estimatedCost", { currency: `${currency} `, cost: videoCost.toFixed(2) })}
+                  </span>
                 </div>
                 {videoModel && <p className="font-mono text-[10px] text-muted-foreground/80">{videoModel}</p>}
               </div>
@@ -185,6 +183,7 @@ export type CanvasBatchPreviewItem = {
   valid: boolean;
   reason?: string;
   imageCount: number;
+  videoCharge?: { provider: string; model: string; estimatedCost: string | null } | null;
 };
 
 export function CanvasBatchGenerationDialog({
@@ -209,11 +208,18 @@ export function CanvasBatchGenerationDialog({
         </DialogHeader>
         <div className="space-y-3">
           <p className="text-sm">{t("canvas.batchGenSummary", { total: items.length, valid: validItems.length, results: totalImages })}</p>
+          {validItems.some(item => item.videoCharge) && <p className="text-xs text-muted-foreground">{t("generationConfirm.description")}</p>}
           <div className="max-h-64 space-y-1 overflow-auto rounded-md border border-border p-2">
             {items.map((item) => (
-              <div key={item.node.id} className="flex items-center justify-between gap-3 rounded px-2 py-1.5 text-xs transition-colors hover:bg-muted/60">
-                <span className="min-w-0 truncate font-medium">{item.node.title}</span>
-                <span className={item.valid ? "shrink-0 text-muted-foreground" : "shrink-0 text-destructive"}>{item.valid ? t("canvas.batchResultCount", { count: item.imageCount }) : item.reason}</span>
+              <div key={item.node.id} className="space-y-1 rounded px-2 py-2 text-xs transition-colors hover:bg-muted/60">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 break-words font-medium">{item.node.title}</span>
+                  <span className={item.valid ? "shrink-0 text-muted-foreground" : "text-right text-destructive"}>{item.valid ? t("canvas.batchResultCount", { count: item.imageCount }) : item.reason}</span>
+                </div>
+                {item.valid && item.videoCharge && <div className="space-y-1 break-words text-muted-foreground">
+                  <div>{item.videoCharge.provider} · {item.videoCharge.model}</div>
+                  <div className="font-medium text-foreground">{item.videoCharge.estimatedCost ? `${t("generationConfirm.estimatedCost")} ${item.videoCharge.estimatedCost}` : t("generationConfirm.unknownCost")}</div>
+                </div>}
               </div>
             ))}
           </div>

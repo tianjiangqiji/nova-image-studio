@@ -8,6 +8,7 @@ import { nanoid } from "nanoid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { GenerationConfirmDialog, type GenerationConfirmation } from "@/components/workspace/dialogs/GenerationConfirmDialog";
 import { AgentAssetPickerDialog, AgentTextAssetPickerDialog } from "@/components/agent/AgentAssetPickerDialog";
 import { addImageAsset, addTextAsset, getAssetBlob, type ImageAsset, type TextAsset } from "@/lib/asset-store";
 import { InfiniteCanvas } from "./components/infinite-canvas";
@@ -30,7 +31,7 @@ import { CanvasCropDialog, CanvasUpscaleDialog, CanvasSplitDialog, CanvasAngleDi
 import { canvasTheme } from "./lib/canvas-theme";
 import { getNodeSpec } from "./constants";
 import { t, useI18n } from "@/lib/i18n";
-import { localizePlugin } from "@/lib/plugin-schema";
+import { estimateCost, findModel, localizePlugin, resolveModel, summarizeSchemaParams } from "@/lib/plugin-schema";
 import { flushPendingCanvasSave, useCanvasStore } from "./stores/use-canvas-store";
 import { useCanvasConfigStore } from "./stores/use-canvas-config-store";
 import { CanvasApiKeyMissingError, submitNodeGeneration, pollNodeTask, checkExistingTask, type CanvasGeneratedImage } from "./canvas-generation-service";
@@ -60,7 +61,7 @@ import {
   loadPluginRegistry,
   subscribePluginRegistry,
 } from "@/lib/plugin-registry-client";
-import { getVideoPlugins, type FacetValues, type FieldValues, type InstalledPlugin } from "@/lib/plugin-schema";
+import { getVideoPlugins, type FacetValues, type FieldValues, type InstalledPlugin, type VideoInstalledPlugin } from "@/lib/plugin-schema";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, hydrateNodeGenerationContext } from "./components/canvas-node-generation";
 import { buildNodeMentionReferences } from "./utils/canvas-resource-references";
 import { fitNodeSize } from "./utils/canvas-node-size";
@@ -103,6 +104,17 @@ type CanvasEditorProps = {
 
 const MAX_HISTORY = 50;
 const RESULT_CACHE_RETRY_DELAYS = [15_000, 30_000, 60_000] as const;
+
+function describeVideoCharge(plugin: VideoInstalledPlugin, facets: FacetValues, fields: FieldValues) {
+  const model = resolveModel(plugin.uiSchema, facets);
+  if (!model) return null;
+  const cost = estimateCost(plugin, model, fields);
+  return {
+    provider: plugin.name,
+    model,
+    estimatedCost: cost === null ? null : `${findModel(plugin, model)?.price?.currency || "CNY"} ${cost.toFixed(2)}`,
+  };
+}
 
 function waitForResultCacheRetry(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -418,6 +430,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   const [fullscreenImageUrl, setFullscreenImageUrl] = useState<{ src: string; title: string; actionPayload?: ImageActionPayload } | null>(null);
   const [generationPreviewNodeId, setGenerationPreviewNodeId] = useState<string | null>(null);
   const [batchGenerationOpen, setBatchGenerationOpen] = useState(false);
+  const [videoConfirmation, setVideoConfirmation] = useState<{ summary: GenerationConfirmation; submit: () => void } | null>(null);
   const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
   const [nodeZIndexMap, setNodeZIndexMap] = useState<Record<string, number>>({});
   const topZIndexRef = useRef(1);
@@ -1284,7 +1297,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
 
   // 读取节点上的视频参数（含插件选择），缺省/非法时按插件 schema 收敛出安全取值
   const effectiveVideoConfig = useCallback(
-    (configNode: CanvasNodeData): { plugin: InstalledPlugin | null; facets: FacetValues; fields: FieldValues } => {
+    (configNode: CanvasNodeData): { plugin: VideoInstalledPlugin | null; facets: FacetValues; fields: FieldValues } => {
       const pluginId = configNode.metadata?.videoPluginId;
       const plugin = videoPlugins.find((item) => item.id === pluginId) ?? videoPlugins[0] ?? null;
       if (!plugin) return { plugin: null, facets: {}, fields: {} };
@@ -1418,7 +1431,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           : busyNodeIds.includes(node.id)
             ? tr("canvas.generating")
             : validateVideoSubmission(node, context.prompt, context.imageCount) ?? undefined;
-      return { node, valid: !videoReason, reason: videoReason, imageCount: 1 };
+      const { plugin, facets, fields } = effectiveVideoConfig(node);
+      return { node, valid: !videoReason, reason: videoReason, imageCount: 1, videoCharge: plugin ? describeVideoCharge(plugin, facets, fields) : null };
     }
     const limit = getConfigReferenceLimit(node);
     const config = node.metadata?.genConfig ?? defaultConfig;
@@ -1432,7 +1446,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             ? tr("canvas.generating")
             : undefined;
     return { node, valid: !reason, reason, imageCount: Number(config.count) || 1 };
-  }), [busyNodeIds, connections, defaultConfig, getConfigReferenceLimit, nodes, selectedConfigNodes, tr, validateVideoSubmission]);
+  }), [busyNodeIds, connections, defaultConfig, effectiveVideoConfig, getConfigReferenceLimit, nodes, selectedConfigNodes, tr, validateVideoSubmission]);
 
   // 对单个结果视频节点启动独立生成任务（素材上传 + 提交 + 轮询）。
   const startVideoNodeGeneration = useCallback(
@@ -1478,32 +1492,51 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     [onRequireApiKey, setBusy, tr],
   );
 
-  // 视频模式生成入口：校验素材 → 新建结果视频节点 → 上传素材并提交任务
   const runVideoGeneration = useCallback(
-    async (sourceNode: CanvasNodeData) => {
-      const promptText = (sourceNode.metadata?.composerContent ?? sourceNode.metadata?.prompt ?? "").trim();
-      if (!promptText) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
-
+    (sourceNode: CanvasNodeData, confirmed = false, retryNode?: CanvasNodeData) => {
+      if (busyNodeIds.includes(sourceNode.id)) return;
+      const promptText = (sourceNode.metadata?.composerContent ?? sourceNode.metadata?.prompt ?? retryNode?.metadata?.prompt ?? "").trim();
       const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
       if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
+      if (!context.prompt.trim()) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
 
       const { plugin, facets, fields } = effectiveVideoConfig(sourceNode);
       if (!plugin) { showToast(tr("canvas.noVideoPluginToast"), "error"); return; }
 
-      const validationError = validateVideoSubmission(sourceNode, promptText, context.imageCount);
+      const validationError = validateVideoSubmission(sourceNode, context.prompt, context.imageCount);
       if (validationError) { showToast(validationError, "error"); return; }
+      const mediaSlots = collectVideoMediaSlots(sourceNode, context);
+      const charge = describeVideoCharge(plugin, facets, fields);
+      if (!charge) { showToast(tr("canvas.noModelForParams"), "error"); return; }
 
-      pushHistory();
-      // 视频一次只生成一个结果节点，放在编排节点右侧
-      const resultNode = createVideoNode({ x: sourceNode.position.x + sourceNode.width + 80, y: sourceNode.position.y }, { title: tr("canvas.resultTitle", { title: sourceNode.title }) });
-      setNodes((prev) => [...prev, resultNode]);
-      setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: resultNode.id }]);
+      const submit = () => {
+        if (retryNode) {
+          retryCooldownRef.current.set(retryNode.id, Date.now());
+          void startVideoNodeGeneration(retryNode.id, sourceNode.id, context.prompt, plugin, facets, fields, mediaSlots);
+          return;
+        }
+        pushHistory();
+        const resultNode = createVideoNode({ x: sourceNode.position.x + sourceNode.width + 80, y: sourceNode.position.y }, { title: tr("canvas.resultTitle", { title: sourceNode.title }) });
+        setNodes((prev) => [...prev, resultNode]);
+        setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: sourceNode.id, toNodeId: resultNode.id }]);
+        void startVideoNodeGeneration(resultNode.id, sourceNode.id, context.prompt, plugin, facets, fields, mediaSlots);
+      };
 
-      const hydrated = await hydrateNodeGenerationContext(context);
-      const mediaSlots = collectVideoMediaSlots(sourceNode, hydrated);
-      void startVideoNodeGeneration(resultNode.id, sourceNode.id, hydrated.prompt || promptText, plugin, facets, fields, mediaSlots);
+      if (confirmed) { submit(); return; }
+      setVideoConfirmation({
+        summary: {
+          ...charge,
+          title: tr(retryNode ? "generationConfirm.retryTitle" : "generationConfirm.videoTitle"),
+          count: 1,
+          parameters: summarizeSchemaParams(plugin, facets, fields),
+          referenceCount: Object.values(mediaSlots).flat().length,
+          prompt: context.prompt,
+          warning: retryNode ? tr("generationConfirm.retryWarning") : undefined,
+        },
+        submit,
+      });
     },
-    [collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, tr, validateVideoSubmission],
+    [busyNodeIds, collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, tr, validateVideoSubmission],
   );
 
   // 对单个结果图片节点启动独立生成任务（提交 + 轮询）。
@@ -1574,11 +1607,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   }, [patchNode]);
 
   const runGeneration = useCallback(
-    async (sourceNode: CanvasNodeData) => {
+    async (sourceNode: CanvasNodeData, confirmedVideo = false) => {
       // 视频模式分流：走独立的素材上传 + 插件任务链路
       const mode = sourceNode.metadata?.generationMode ?? "image";
       if (mode === "video") {
-        void runVideoGeneration(sourceNode);
+        runVideoGeneration(sourceNode, confirmedVideo);
         return;
       }
       const promptText = (sourceNode.metadata?.composerContent ?? sourceNode.metadata?.prompt ?? "").trim();
@@ -1664,7 +1697,6 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const now = Date.now();
       const lastRetry = retryCooldownRef.current.get(node.id) ?? 0;
       if (now - lastRetry < RETRY_COOLDOWN_MS) return;
-      retryCooldownRef.current.set(node.id, now);
 
       // 找到连接的编排节点，取其 prompt 和 config
       const configConnection = connections.find((c) => c.toNodeId === node.id);
@@ -1674,20 +1706,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       // 视频节点：按当前可得素材重试（内存音视频素材刷新即丢；素材不合法时校验会 toast 拦截）
       if (node.type === CanvasNodeType.Video) {
         if (!sourceNode) { showToast(tr("canvas.cannotGetConfig"), "info"); return; }
-        const { plugin, facets, fields } = effectiveVideoConfig(sourceNode);
-        if (!plugin) { showToast(tr("canvas.noVideoPluginRetryToast"), "error"); return; }
-        const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
-        if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
-        const validationError = validateVideoSubmission(sourceNode, promptText, context.imageCount);
-        if (validationError) { showToast(validationError, "error"); return; }
-        void (async () => {
-          const hydrated = await hydrateNodeGenerationContext(context);
-          const mediaSlots = collectVideoMediaSlots(sourceNode, hydrated);
-          void startVideoNodeGeneration(node.id, sourceNode.id, hydrated.prompt || promptText, plugin, facets, fields, mediaSlots);
-        })();
+        runVideoGeneration(sourceNode, false, node);
         return;
       }
 
+      retryCooldownRef.current.set(node.id, now);
       const genConfig = sourceNode?.metadata?.genConfig ?? defaultConfig;
 
       void (async () => {
@@ -1700,7 +1723,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         void startNodeGeneration(node.id, hydrated.prompt || promptText, hydrated.referenceImages, genConfig, sourceNode?.id ?? "");
       })();
     },
-    [collectVideoMediaSlots, connections, defaultConfig, effectiveVideoConfig, nodes, showToast, startNodeGeneration, startVideoNodeGeneration, tr, validateVideoSubmission],
+    [connections, defaultConfig, nodes, runVideoGeneration, showToast, startNodeGeneration, tr],
   );
 
   const handleRefreshProgress = useCallback(
@@ -2274,10 +2297,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   );
 
   const runSelectedGenerations = useCallback(() => {
+    if (!batchGenerationOpen) return;
     const validNodes = batchPreviewItems.filter((item) => item.valid).map((item) => item.node);
     setBatchGenerationOpen(false);
-    validNodes.forEach((node) => void runGeneration(node));
-  }, [batchPreviewItems, runGeneration]);
+    validNodes.forEach((node) => void runGeneration(node, true));
+  }, [batchGenerationOpen, batchPreviewItems, runGeneration]);
 
   const handleConfigChange = useCallback(
     (nodeId: string, patch: Partial<CanvasGenerationConfig>) => {
@@ -3154,6 +3178,15 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       />
 
       <CanvasBatchGenerationDialog open={batchGenerationOpen} onOpenChange={setBatchGenerationOpen} items={batchPreviewItems} onConfirm={runSelectedGenerations} />
+
+      {videoConfirmation && <GenerationConfirmDialog
+        summary={videoConfirmation.summary}
+        onCancel={() => setVideoConfirmation(null)}
+        onConfirm={() => {
+          setVideoConfirmation(null);
+          videoConfirmation.submit();
+        }}
+      />}
 
       <CanvasNodeSearchDialog open={nodeSearchOpen} onOpenChange={setNodeSearchOpen} nodes={nodes} onSelect={focusNode} />
 

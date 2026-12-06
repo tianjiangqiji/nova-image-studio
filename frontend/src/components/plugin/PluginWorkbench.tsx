@@ -12,6 +12,7 @@ import { SchemaMediaField } from '@/components/plugin/SchemaMediaField';
 import { PluginTotalPrice } from '@/components/plugin/PluginPriceTag';
 import { PluginEmptyState } from '@/components/plugin/PluginEmptyState';
 import { PluginPicker } from '@/components/plugin/PluginPicker';
+import { GenerationConfirmDialog, type GenerationConfirmation } from '@/components/workspace/dialogs/GenerationConfirmDialog';
 import {
   getPluginCredential,
   getCredentialVersion,
@@ -113,6 +114,7 @@ export function PluginWorkbench({
   // 当前插件在渲染期直接推导，不用 effect 同步：用户选过的优先，否则上次用过的，否则第一个。
   // 插件列表是异步到位的，用 effect 回填 state 会多渲染一帧并触发级联更新。
   const plugin = plugins.find(item => item.id === pickedPluginId)
+    ?? plugins.find(item => item.id === agentTask?.task.parameters?.pluginId)
     ?? plugins.find(item => typeof agentTask?.task.parameters?.model === 'string' && facetsFromModel(item.uiSchema, agentTask.task.parameters.model) !== null)
     ?? plugins.find(item => item.id === getLastUsedPluginId())
     ?? plugins[0]
@@ -204,6 +206,8 @@ function PluginForm({
   const [compressingSlot, setCompressingSlot] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
+  const [pending, setPending] = useState<{ summary: GenerationConfirmation; submit: () => void } | null>(null);
+  const pendingRef = useRef(false);
   const previousTaskStatus = useRef(agentTask?.task.status);
   useEffect(() => {
     if (previousTaskStatus.current === 'running' && agentTask?.task.status !== 'running') {
@@ -421,7 +425,7 @@ function PluginForm({
   }, []);
 
   const handleSubmit = useCallback(() => {
-    if (submitLock.current || agentTask?.task.status === 'running') return;
+    if (pendingRef.current || submitLock.current || !draftReady || compressingSlot || agentTask?.task.status === 'running') return;
     if (!model) return;
     if (!credential.apiKey) {
       showToast?.(t('plugins.missingCredentialToast', { label: plugin.credential.label }), 'error');
@@ -471,42 +475,70 @@ function PluginForm({
       createdAt: new Date().toISOString(),
     };
 
-    if (agentTask) {
-      submitLock.current = true;
-      setSubmitting(true);
-    }
-    startPluginJob({
-      job,
-      items,
-      parallelCount,
-      buildPayload: () => ({
-        pluginId: plugin.id,
-        apiKey: credential.apiKey,
-        baseUrl: credential.baseUrl,
-        model,
-        facets,
-        fields: submitFields,
-      }),
-    });
-    agentTask?.onUpdate({ status: 'running', resourceId: job.id, error: undefined });
+    const summary: GenerationConfirmation = {
+      title: t('generationConfirm.videoTitle'),
+      provider: plugin.name,
+      model: job.modelLabel === model ? model : `${job.modelLabel} (${model})`,
+      count: parallelCount,
+      parameters: job.paramSummary,
+      prompt: job.prompt,
+      referenceCount: items.length,
+      estimatedCost: cost === null ? null : `${job.currency} ${(cost * parallelCount).toFixed(2)}`,
+      warning: agentTask?.task.resourceId ? t('generationConfirm.retryWarning') : undefined,
+    };
+    const submit = () => {
+      if (agentTask) {
+        submitLock.current = true;
+        setSubmitting(true);
+      }
+      startPluginJob({
+        job: { ...job, createdAt: new Date().toISOString() },
+        items,
+        parallelCount,
+        buildPayload: () => ({
+          pluginId: plugin.id,
+          apiKey: credential.apiKey,
+          baseUrl: credential.baseUrl,
+          model,
+          facets,
+          fields: submitFields,
+        }),
+      });
+      agentTask?.onUpdate({ status: 'running', resourceId: job.id, error: undefined, result: undefined });
 
-    // 素材已交给 runner（File 在内存里被持有），表单清空以便继续下一单；
-    // 预览地址由这里回收，进度面板展示文件名不依赖它们。
-    for (const item of items) URL.revokeObjectURL(item.previewUrl);
-    setMedia({});
-
-    showToast?.(
-      items.length > 0
-        ? t('plugins.taskCreatedUploading', { count: items.length })
-        : t('plugins.taskSubmittedGenerating'),
-      'success',
-    );
-  }, [agentTask, check, cost, credential, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
+      // 素材已交给 runner，清空表单并回收本地预览地址。
+      for (const item of items) URL.revokeObjectURL(item.previewUrl);
+      setMedia({});
+      showToast?.(
+        items.length > 0
+          ? t('plugins.taskCreatedUploading', { count: items.length })
+          : t('plugins.taskSubmittedGenerating'),
+        'success',
+      );
+    };
+    pendingRef.current = true;
+    setPending({ summary, submit });
+  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
 
   const body = bodyEntries(schema);
 
   return (
     <div className={cn('flex flex-col gap-4', wideMode && 'xl:min-h-full')}>
+      {pending && (
+        <GenerationConfirmDialog
+          summary={pending.summary}
+          onCancel={() => {
+            pendingRef.current = false;
+            setPending(null);
+          }}
+          onConfirm={() => {
+            if (!pendingRef.current) return;
+            pendingRef.current = false;
+            setPending(null);
+            pending.submit();
+          }}
+        />
+      )}
       {draftSaveError && <p role="alert">{t('agent.workbench.saveFailed')}</p>}
       <div
         className={cn(
@@ -515,9 +547,7 @@ function PluginForm({
           wideMode && 'xl:flex xl:min-h-full xl:flex-1 xl:flex-col xl:gap-4 xl:space-y-0',
         )}
       >
-        {plugins.length > 1 && (
-          <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
-        )}
+        <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
 
         <SchemaToolbar
           plugin={plugin}
@@ -625,7 +655,7 @@ function PluginForm({
             ) : (
               <>
                 <Sparkles className="mr-2 size-4" />
-                {t('plugins.startGenerate')}{parallelCount > 1 ? ` x${parallelCount}` : (cost !== null && cost > 0 ? ` (¥${cost.toFixed(2)})` : '')}
+                {t('plugins.startGenerate')}{parallelCount > 1 ? ` ×${parallelCount}` : ''}
               </>
             )}
           </Button>

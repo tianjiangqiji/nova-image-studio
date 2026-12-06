@@ -35,6 +35,26 @@
     "openLink": "打开入口",
     "homepage": "主页"
   },
+  "generationConfirm": {
+    "videoTitle": "确认生成视频",
+    "gifTitle": "确认生成 GIF",
+    "retryTitle": "确认重试视频任务",
+    "provider": "供应商",
+    "model": "模型",
+    "count": "生成数量",
+    "references": "参考素材",
+    "prompt": "提示词",
+    "estimatedCost": "预估总费用",
+    "unknownCost": "价格未知，以供应商实际扣费为准",
+    "description": "确认以下参数后将正式提交生成请求，可能产生费用。",
+    "confirm": "确认生成",
+    "retryWarning": "重试可能会重新提交生成请求并产生费用。",
+    "providerChanged": "供应商配置已变化，请重新确认生成。",
+    "mode": "生成模式",
+    "quality": "质量",
+    "nativeGif": "原生 GIF",
+    "gridGif": "网格合成 GIF"
+  },
   "language": {
     "label": "语言",
     "switchToEn": "切换到 English",
@@ -392,7 +412,7 @@
       "loadFailedHint": "修正后点击「设置 → 插件 → 重新读取」或重启后端即可生效。"
     },
     "picker": {
-      "label": "插件",
+      "label": "视频供应商",
       "active": "当前",
       "modelCount": "{count} 个模型",
       "missingKey": "未配置 Key"

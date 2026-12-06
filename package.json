@@ -1,6 +1,6 @@
 {
   "name": "nova-image",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": true,
   "description": "Nova Studio - AI 视频/图像生成工作台",
   "main": "desktop/main.cjs",

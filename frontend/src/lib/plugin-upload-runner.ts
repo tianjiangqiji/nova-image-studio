@@ -216,6 +216,7 @@ export interface StartJobInput {
 /** 落一条 uploading 记录并立刻开跑。 */
 export function startPluginJob({ job, items, buildPayload, parallelCount = 1 }: StartJobInput): void {
   const now = new Date().toISOString();
+  const count = Math.min(10, Math.max(1, parallelCount));
   const progress: UploadItemProgress[] = items.map(item => ({
     id: item.id,
     name: item.file.name,
@@ -231,10 +232,10 @@ export function startPluginJob({ job, items, buildPayload, parallelCount = 1 }: 
     running: false,
     progress,
     snapshot: progress.map(item => ({ ...item })),
-    parallelCount: Math.min(10, Math.max(1, parallelCount)),
+    parallelCount: count,
   });
 
-  addPluginJob({ ...job, status: 'uploading', uploadStartedAt: now });
+  addPluginJob({ ...job, parallelCount: count, status: 'uploading', uploadStartedAt: now });
   void run(job.id);
 }
 
