@@ -69,6 +69,6 @@ jobs:
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: |
-            release/**/*.dmg
-            release/**/*.zip
-            release/**/*.exe
+            release/*.dmg
+            release/*.zip
+            release/*.exe
