@@ -89,6 +89,7 @@
   },
   "drawAgent": {
     "preview": "Preview",
+    "generating": "Generating",
     "frames": "frames",
     "frame": "Frame",
     "copied": "Copied",

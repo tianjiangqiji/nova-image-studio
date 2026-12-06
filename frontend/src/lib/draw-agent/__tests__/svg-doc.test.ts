@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   applySvgFrameVisibility,
+  closePartialSvg,
   countSvgFrames,
   extractSvg,
+  extractSvgFromPartialJson,
+  liveSvgFromArgs,
   patchSvgText,
   svgPreviewDataUrl,
   svgWithLineNumbers,
@@ -132,5 +135,25 @@ describe('svgPreviewDataUrl', () => {
     const url = svgPreviewDataUrl(GOOD.replace('</svg>', '<script>alert(1)</script></svg>'));
     expect(url.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
     expect(decodeURIComponent(url)).not.toContain('<script');
+  });
+});
+describe('流式预览', () => {
+  it('从未写完的参数 JSON 里抠出 svg 文本', () => {
+    const json = '{"svg":"<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 8 8\\"><circle';
+    expect(extractSvgFromPartialJson(json)).toBe('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle');
+  });
+
+  it('补全未闭合的标签，丢弃半截标签', () => {
+    expect(closePartialSvg('<svg><g><rect /></g>')).toBe('<svg><g><rect /></g></svg>');
+    expect(closePartialSvg('<svg><circle cx="1')).toBe('<svg></svg>');
+  });
+
+  it('组合成可直接渲染的 SVG', () => {
+    const json = '{"svg":"<svg viewBox=\\"0 0 8 8\\"><g><text>当前</text>';
+    const svg = liveSvgFromArgs(json);
+    expect(svg.startsWith('<svg')).toBe(true);
+    expect(svg).toContain('当前');
+    expect(svg.endsWith('</svg>')).toBe(true);
+    expect(liveSvgFromArgs('{"svg":"not svg"}')).toBe('');
   });
 });

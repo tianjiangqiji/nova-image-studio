@@ -68,10 +68,14 @@ function PixelThumb(props: {
 
 interface DrawPreviewPanelProps {
   artifact: DrawArtifact;
+  /** 流式生成中的半成品 SVG；有值时覆盖画布预览 */
+  liveSvg?: string | null;
+  /** 流式生成中的像素画布；有值时覆盖像素预览 */
+  livePixel?: PixelDocument | null;
   className?: string;
 }
 
-export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps) {
+export function DrawPreviewPanel({ artifact, liveSvg, livePixel, className }: DrawPreviewPanelProps) {
   const { t } = useI18n();
   const svgText = artifact.mode === 'svg' ? (artifact.svg ?? '') : '';
   const safeSvg = useMemo(() => (svgText ? sanitizeSvgForPreview(svgText) : ''), [svgText]);
@@ -86,7 +90,12 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
     [activeSvgFrame, safeSvg, svgFrames],
   );
 
+  const liveText = artifact.mode === 'svg' ? (liveSvg ?? '').trim() : '';
+  const liveSafe = useMemo(() => (liveText ? sanitizeSvgForPreview(liveText) : ''), [liveText]);
+
   const pixelDoc = artifact.mode === 'pixel' ? artifact.pixel : undefined;
+  /** 预览优先用流式中的画布，工具执行完再换回正式状态 */
+  const viewDoc = artifact.mode === 'pixel' ? livePixel ?? pixelDoc : undefined;
   const frames = useMemo(() => pixelDoc?.frames ?? [], [pixelDoc]);
   const [pixelFrame, setPixelFrame] = useState(0);
   const [playing, setPlaying] = useState(true);
@@ -105,20 +114,20 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
   const activePixelFrame = frames.length > 0 ? frames[Math.min(pixelFrame, frames.length - 1)] : undefined;
 
   useEffect(() => {
-    if (!pixelDoc) return;
+    if (!viewDoc) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = pixelDoc.width;
-    canvas.height = pixelDoc.height;
+    canvas.width = viewDoc.width;
+    canvas.height = viewDoc.height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const data = renderFrameRgba(pixelDoc, activePixelFrame?.id);
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(data), pixelDoc.width, pixelDoc.height), 0, 0);
-  }, [activePixelFrame?.id, pixelDoc]);
+    const data = renderFrameRgba(viewDoc, activePixelFrame?.id);
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(data), viewDoc.width, viewDoc.height), 0, 0);
+  }, [activePixelFrame?.id, viewDoc]);
 
   const stats = useMemo(
-    () => (pixelDoc ? frameStats(pixelDoc, activePixelFrame?.id) : null),
-    [activePixelFrame?.id, pixelDoc],
+    () => (viewDoc ? frameStats(viewDoc, activePixelFrame?.id) : null),
+    [activePixelFrame?.id, viewDoc],
   );
 
   const handleDownloadSvg = useCallback(() => {
@@ -156,7 +165,9 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
     triggerGifDownload(blob, 'nova-draw-pixel.gif');
   }, [frames, pixelDoc]);
 
-  const hasContent = artifact.mode === 'svg' ? Boolean(svgText) : frames.some((frame) => frame.pixels?.some((value) => value !== 0));
+  const hasContent = artifact.mode === 'svg'
+    ? Boolean(svgText) || Boolean(liveSafe)
+    : frames.some((frame) => frame.pixels?.some((value) => value !== 0));
 
   return (
     <div className={cn('flex min-h-0 flex-col gap-3 rounded-2xl border border-border bg-card p-3', className)}>
@@ -165,7 +176,12 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
         <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
           {artifact.canvas.width} x {artifact.canvas.height}
         </span>
-        {artifact.mode === 'svg' && svgFrames > 1 && (
+        {(liveSafe || livePixel) && (
+          <span className="animate-pulse rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+            {t('drawAgent.generating')}
+          </span>
+        )}
+        {artifact.mode === 'svg' && svgFrames > 1 && !liveSafe && (
           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
             {t('drawAgent.frames')} {svgFrames}
           </span>
@@ -178,11 +194,11 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
         <div className="ml-auto flex items-center gap-1.5">
           {artifact.mode === 'svg' ? (
             <>
-              <Button type="button" variant="outline" size="sm" onClick={handleCopySvg} disabled={!svgText}>
+              <Button type="button" variant="outline" size="sm" onClick={handleCopySvg} disabled={!svgText || Boolean(liveSafe)}>
                 <Copy className="size-3.5" />
                 {copied ? t('drawAgent.copied') : t('drawAgent.copySvg')}
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={handleDownloadSvg} disabled={!svgText}>
+              <Button type="button" variant="outline" size="sm" onClick={handleDownloadSvg} disabled={!svgText || Boolean(liveSafe)}>
                 <Download className="size-3.5" />
                 {t('drawAgent.exportSvg')}
               </Button>
@@ -215,10 +231,10 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
         {artifact.mode === 'svg' && hasContent && (
           <div
             className="w-full max-w-full [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-h-[420px] [&_svg]:w-full"
-            dangerouslySetInnerHTML={{ __html: visibleSvg }}
+            dangerouslySetInnerHTML={{ __html: liveSafe || visibleSvg }}
           />
         )}
-        {artifact.mode === 'pixel' && pixelDoc && (
+        {artifact.mode === 'pixel' && viewDoc && (
           <canvas
             ref={canvasRef}
             className="max-h-[420px] w-auto max-w-full"
@@ -227,7 +243,7 @@ export function DrawPreviewPanel({ artifact, className }: DrawPreviewPanelProps)
         )}
       </div>
 
-      {artifact.mode === 'svg' && svgFrames > 1 && (
+      {artifact.mode === 'svg' && svgFrames > 1 && !liveSafe && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           {t('drawAgent.frame')}
           <input

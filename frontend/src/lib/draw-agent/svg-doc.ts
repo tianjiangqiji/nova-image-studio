@@ -213,3 +213,116 @@ export function svgWithLineNumbers(svg: string, offset = 1, limit = 400): Number
     .join('\n');
   return { text, total, end, truncated: end < total };
 }
+// ── 流式预览 ────────────────────────────────────────────────────────────────
+// emit_svg 的参数是边生成边到达的：JSON 不完整、标签也没闭合。
+// 下面两个函数把「半截参数」变成能安全塞进 DOM 的 SVG，用于绘制过程的实时预览。
+
+const SVG_ARG_START = /"svg"\s*:\s*"/;
+
+/** 从尚未写完的工具参数 JSON 里，尽量抠出 svg 字符串。 */
+export function extractSvgFromPartialJson(json: string): string {
+  if (!json) return '';
+  const start = SVG_ARG_START.exec(json);
+  if (!start) return '';
+  const body = json.slice(start.index + start[0].length);
+  let out = '';
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch !== '\\') {
+      if (ch === '"') break;
+      out += ch;
+      continue;
+    }
+    const next = body[i + 1];
+    if (next === undefined) break;
+    if (next === 'n') { out += '\n'; i += 1; continue; }
+    if (next === 'r') { out += '\r'; i += 1; continue; }
+    if (next === 't') { out += '\t'; i += 1; continue; }
+    if (next === 'b') { out += '\b'; i += 1; continue; }
+    if (next === 'f') { out += '\f'; i += 1; continue; }
+    if (next === 'u') {
+      const hex = body.slice(i + 2, i + 6);
+      if (hex.length === 4 && /^[0-9a-f]{4}$/i.test(hex)) {
+        out += String.fromCharCode(Number.parseInt(hex, 16));
+        i += 5;
+        continue;
+      }
+      break;
+    }
+    out += next;
+    i += 1;
+  }
+  return out.trimStart();
+}
+
+/** 补上流式输出里尚未闭合的标签；半截标签直接丢弃。 */
+export function closePartialSvg(svg: string): string {
+  if (!svg) return '';
+  const stack: string[] = [];
+  let i = 0;
+  let safeEnd = 0;
+  const closeAll = (end: number) =>
+    svg.slice(0, end) + [...stack].reverse().map((name) => '</' + name + '>').join('');
+
+  while (i < svg.length) {
+    const lt = svg.indexOf('<', i);
+    if (lt < 0) break;
+    if (svg.startsWith('<!--', lt)) {
+      const end = svg.indexOf('-->', lt + 4);
+      if (end < 0) return closeAll(lt);
+      i = end + 3;
+      safeEnd = i;
+      continue;
+    }
+    if (svg.startsWith('<![CDATA[', lt)) {
+      const end = svg.indexOf(']]>', lt + 9);
+      if (end < 0) return closeAll(lt);
+      i = end + 3;
+      safeEnd = i;
+      continue;
+    }
+    if (svg.startsWith('<?', lt)) {
+      const end = svg.indexOf('?>', lt + 2);
+      if (end < 0) return closeAll(lt);
+      i = end + 2;
+      safeEnd = i;
+      continue;
+    }
+    let j = lt + 1;
+    let quote: string | null = null;
+    while (j < svg.length) {
+      const ch = svg[j];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        break;
+      }
+      j += 1;
+    }
+    if (j >= svg.length) return closeAll(lt);
+    const raw = svg.slice(lt + 1, j);
+    safeEnd = j + 1;
+    if (raw.startsWith('/')) {
+      const name = /^\/\s*([a-zA-Z][\w:.-]*)/.exec(raw)?.[1];
+      if (name) {
+        const index = stack.lastIndexOf(name);
+        if (index >= 0) stack.length = index;
+      }
+    } else if (!raw.startsWith('!') && !raw.trimEnd().endsWith('/')) {
+      const name = /^\s*([a-zA-Z][\w:.-]*)/.exec(raw)?.[1];
+      if (name) stack.push(name);
+    }
+    i = j + 1;
+  }
+  return closeAll(safeEnd);
+}
+
+/** 流式参数 → 可预览的 SVG（未闭合标签自动补全，没有 <svg> 时返回空串）。 */
+export function liveSvgFromArgs(argsJson: string): string {
+  const raw = extractSvgFromPartialJson(argsJson);
+  if (!raw || !/<svg\b/i.test(raw)) return '';
+  const closed = closePartialSvg(raw);
+  return closed.includes('</svg>') ? closed : closed + '</svg>';
+}

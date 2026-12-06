@@ -804,3 +804,49 @@ export function deserializePixelDocument(raw: SerializedPixelDocument): PixelDoc
     fps: Math.min(MAX_PIXEL_FPS, Math.max(MIN_PIXEL_FPS, Math.round(raw.fps || DEFAULT_PIXEL_FPS))),
   };
 }
+/**
+ * 从流式到达的 pixel_draw 参数里取出已经完整闭合的 op 对象。
+ * 参数 JSON 还没写完时，只有前面若干个 op 可用——正好拿来做实时预览。
+ */
+export function extractCompletePixelOps(argsJson: string): PixelOp[] {
+  const start = /"ops"\s*:\s*\[/.exec(argsJson);
+  if (!start) return [];
+  const body = argsJson.slice(start.index + start[0].length);
+  const ops: PixelOp[] = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let opStart = -1;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{') {
+      if (depth === 0) opStart = i;
+      depth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      depth -= 1;
+      if (depth === 0 && opStart >= 0) {
+        try {
+          const parsed: unknown = JSON.parse(body.slice(opStart, i + 1));
+          if (parsed && typeof parsed === 'object' && typeof (parsed as { op?: unknown }).op === 'string') {
+            ops.push(parsed as PixelOp);
+          }
+        } catch {
+          // 单个 op 残缺就丢弃，等下一次 delta
+        }
+        opStart = -1;
+      }
+      continue;
+    }
+    if (ch === ']' && depth === 0) break;
+  }
+  return ops;
+}

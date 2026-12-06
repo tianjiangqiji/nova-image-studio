@@ -6,6 +6,7 @@ import {
   deserializePixelDocument,
   encodeRuns,
   expandBlitRow,
+  extractCompletePixelOps,
   frameStats,
   normalizeHexColor,
   overviewMatrix,
@@ -198,5 +199,18 @@ describe('序列化', () => {
     expect(restored.width).toBe(16);
     expect(restored.palette).toEqual(drawn.palette);
     expect(Array.from(restored.frames[0].pixels)).toEqual(Array.from(drawn.frames[0].pixels));
+  });
+});
+describe('extractCompletePixelOps', () => {
+  it('只取已经闭合的 op，遇到半截对象就停住', () => {
+    const partial = '{"ops":[{"op":"clear","color":"#000000"},{"op":"pixel","x":1,"y":2,"color":"#ff004d"},{"op":"rect","x":0';
+    const ops = extractCompletePixelOps(partial);
+    expect(ops).toHaveLength(2);
+    expect(ops[1]).toMatchObject({ op: 'pixel', x: 1, y: 2, color: '#ff004d' });
+  });
+
+  it('字符串里的括号不会打乱层级', () => {
+    const json = '{"ops":[{"op":"pixel","x":0,"y":0,"color":"#fff","note":"a}b{c"}]}';
+    expect(extractCompletePixelOps(json)).toHaveLength(1);
   });
 });

@@ -22,7 +22,7 @@ export function DrawAgentWorkspace({ wideMode = false, onOpenSettings }: DrawAge
   const { t } = useI18n();
   const agent = useDrawAgent();
   const {
-    settings, artifact, messages, running, live, ask, finishMessage, stopReason,
+    settings, artifact, messages, running, live, liveSvg, livePixel, ask, finishMessage, stopReason,
     compactedCount, contextTokens, contextRatio, error, models, model, modelId,
     send, stop, reset, updateSettings, selectModel,
   } = agent;
@@ -147,7 +147,7 @@ export function DrawAgentWorkspace({ wideMode = false, onOpenSettings }: DrawAge
           onQuickStart={handleQuickStart}
           className="min-h-[440px] lg:min-h-0"
         />
-        <DrawPreviewPanel artifact={artifact} className="min-h-[360px] lg:min-h-0" />
+        <DrawPreviewPanel artifact={artifact} liveSvg={liveSvg} livePixel={livePixel} className="min-h-[360px] lg:min-h-0" />
       </div>
 
       {settings.motion === 'animated' && settings.mode === 'svg' && (

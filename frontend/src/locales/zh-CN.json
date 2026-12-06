@@ -89,6 +89,7 @@
   },
   "drawAgent": {
     "preview": "预览",
+    "generating": "生成中",
     "frames": "帧",
     "frame": "帧",
     "copied": "已复制",

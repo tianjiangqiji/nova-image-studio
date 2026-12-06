@@ -3,8 +3,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { NovaAgentUsage } from '@/lib/nova-agent-protocol';
 import { createDrawMessage, runDrawAgentTurn, type DrawAgentEvent } from '@/lib/draw-agent/agent-loop';
+import { liveSvgFromArgs } from '@/lib/draw-agent/svg-doc';
 import { createEmptyArtifact } from '@/lib/draw-agent/blank';
-import { PIXEL_MIN_SIZE } from '@/lib/draw-agent/pixel-canvas';
+import { applyPixelOps, extractCompletePixelOps, PIXEL_MIN_SIZE } from '@/lib/draw-agent/pixel-canvas';
 import {
   DEFAULT_PIXEL_SIZE,
   DEFAULT_SVG_CANVAS,
@@ -13,6 +14,7 @@ import {
   type DrawMode,
   type DrawMotion,
   type DrawStopReason,
+  type PixelDocument,
 } from '@/lib/draw-agent/types';
 import {
   getCompleteTextModels,
@@ -85,6 +87,10 @@ export function useDrawAgent() {
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const [live, setLive] = useState<DrawLiveState | null>(null);
+  /** emit_svg 参数流式到达时的半成品 SVG，用来实时预览绘制过程 */
+  const [liveSvg, setLiveSvg] = useState<string | null>(null);
+  /** pixel_draw 参数里已经完整的 op 先画到预览上 */
+  const [livePixel, setLivePixel] = useState<PixelDocument | null>(null);
   const [usage, setUsage] = useState<NovaAgentUsage | null>(null);
   const [usageTotals, setUsageTotals] = useState({ input: 0, output: 0 });
   const [ask, setAsk] = useState<DrawAskState | null>(null);
@@ -123,7 +129,26 @@ export function useDrawAgent() {
       case 'artifact':
         artifactRef.current = event.artifact;
         setArtifact(event.artifact);
+        setLiveSvg(null);
+        setLivePixel(null);
         break;
+      case 'tool-args': {
+        if (event.name === 'emit_svg' || event.name === 'edit_svg') {
+          const preview = liveSvgFromArgs(event.argumentsJson);
+          if (preview) setLiveSvg(preview);
+          break;
+        }
+        if (event.name === 'pixel_draw') {
+          const ops = extractCompletePixelOps(event.argumentsJson);
+          if (!ops.length) break;
+          try {
+            setLivePixel(applyPixelOps(artifactRef.current.pixel, undefined, ops).doc);
+          } catch {
+            // op 参数还在半截状态，等下一次 delta 再说
+          }
+        }
+        break;
+      }
       case 'usage':
         setUsage(event.usage);
         setUsageTotals((prev) => ({
@@ -219,6 +244,8 @@ export function useDrawAgent() {
     setAsk(null);
     setFinishMessage(null);
     setStopReason(null);
+    setLiveSvg(null);
+    setLivePixel(null);
     setLive({ phase: 'created', text: '', reasoning: '' });
     const controller = new AbortController();
     abortRef.current = controller;
@@ -244,6 +271,8 @@ export function useDrawAgent() {
       abortRef.current = null;
       setRunning(false);
       setLive(null);
+      setLiveSvg(null);
+      setLivePixel(null);
     }
     return true;
   }, [handleEvent, model]);
@@ -262,6 +291,8 @@ export function useDrawAgent() {
     setUsage(null);
     setUsageTotals({ input: 0, output: 0 });
     setLive(null);
+    setLiveSvg(null);
+    setLivePixel(null);
     setAsk(null);
     setFinishMessage(null);
     setStopReason(null);
@@ -277,6 +308,8 @@ export function useDrawAgent() {
     messages,
     running,
     live,
+    liveSvg,
+    livePixel,
     usage,
     usageTotals,
     contextTokens,

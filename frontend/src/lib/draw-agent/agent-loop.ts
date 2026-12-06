@@ -43,6 +43,8 @@ export type DrawAgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'message'; message: DrawChatMessage }
   | { type: 'tool-start'; callId: string; name: string }
+  /** 工具参数还在流式到达，UI 用半截参数做实时预览 */
+  | { type: 'tool-args'; callId: string; name: string; argumentsJson: string }
   | { type: 'tool-result'; result: DrawToolResult }
   | { type: 'artifact'; artifact: DrawArtifact }
   | { type: 'usage'; usage: NovaAgentUsage }
@@ -176,6 +178,12 @@ async function requestOnce(options: RequestOptions): Promise<ModelReply> {
     onPhase: (phase) => onEvent?.({ type: 'phase', phase }),
     onReasoningDelta: (delta) => onEvent?.({ type: 'reasoning', delta }),
     onText: (delta) => onEvent?.({ type: 'text', delta }),
+    onToolArgsDelta: (call) => onEvent?.({
+      type: 'tool-args',
+      callId: call.callId,
+      name: call.name,
+      argumentsJson: call.argumentsJson,
+    }),
   });
   return {
     text: streamed.text,
