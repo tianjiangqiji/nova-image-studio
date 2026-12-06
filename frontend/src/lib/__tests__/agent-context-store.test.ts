@@ -384,6 +384,47 @@ describe('agent-context-store session databases', () => {
     expect(await store.getAgentImageBytes('img_1', 'clear-race')).toBeNull();
   });
 
+  it('updates the originating workbench message without recreating a deleted message', async () => {
+    const listener = vi.fn();
+    const unsubscribe = store.subscribeAgentWorkbenchMessages(listener);
+    const taskMessage = {
+      ...message('task', 1),
+      role: 'assistant' as const,
+      workbench: { id: 'task-id', intent: 'gif' as const, prompt: 'Cat', imageIds: [], status: 'pending' as const },
+    };
+    await store.putMessage(taskMessage, 'first');
+    await store.putMessage(taskMessage, 'second');
+    await store.updateAgentWorkbenchMessage('first', taskMessage.id, { status: 'running', resourceId: 'job-1' });
+    store.setAgentSession('second');
+    await store.updateAgentWorkbenchMessage('first', taskMessage.id, { status: 'completed', result: 'GIF' });
+    expect((await store.loadAgentSession('first')).messages[0].workbench).toMatchObject({ status: 'completed', resourceId: 'job-1', result: 'GIF' });
+    expect((await store.loadAgentSession('second')).messages[0].workbench?.status).toBe('pending');
+    expect(listener).toHaveBeenCalledTimes(2);
+    await store.deleteMessages([taskMessage.id], 'first');
+    await store.updateAgentWorkbenchMessage('first', taskMessage.id, { status: 'failed' });
+    expect((await store.loadAgentSession('first')).messages).toEqual([]);
+    await store.clearAgentSession('second');
+    await store.updateAgentWorkbenchMessage('second', taskMessage.id, { status: 'completed' });
+    expect((await store.loadAgentSession('second')).messages).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(2);
+    await store.deleteAgentSessionDatabase('first');
+    await store.updateAgentWorkbenchMessage('first', taskMessage.id, { status: 'completed' });
+    expect(fakeIndexedDB.states.has('nova-agent-db-first')).toBe(false);
+    unsubscribe();
+  });
+
+  it('does not reopen cancelled workbench tasks with delayed updates', async () => {
+    const taskMessage = {
+      ...message('cancelled-task', 1), role: 'assistant' as const,
+      workbench: { id: 'cancelled', intent: 'assets' as const, prompt: 'Cat', imageIds: [], status: 'review' as const },
+    };
+    await store.putMessage(taskMessage, 'cancel-task-session');
+    await store.updateAgentWorkbenchMessage('cancel-task-session', taskMessage.id, { status: 'cancelled' });
+    await store.updateAgentWorkbenchMessage('cancel-task-session', taskMessage.id, { status: 'completed', result: 'late result' });
+    expect((await store.loadAgentSession('cancel-task-session')).messages[0].workbench).toMatchObject({ status: 'cancelled' });
+    expect((await store.loadAgentSession('cancel-task-session')).messages[0].workbench?.result).toBeUndefined();
+  });
+
   it('clear 在删除图片字节前先清空会话记录', async () => {
     await store.putImageRecord(imageRecord('img_1', 1), 'clear-order');
     await store.storeAgentImageBytes('img_1', new Blob(['bytes']), 'clear-order');

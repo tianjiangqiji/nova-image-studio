@@ -97,6 +97,8 @@ type CanvasEditorProps = {
   onRequireApiKey: () => void;
   showToast: (message: string, type: "success" | "error" | "info") => void;
   showPromptGallery?: boolean;
+  agentTask?: import("@/lib/agent-workbench").AgentWorkbenchBinding;
+  importedTaskIds?: Set<string>;
 };
 
 const MAX_HISTORY = 50;
@@ -361,12 +363,13 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
   return failed || !content ? { content: original, optimized: false } : { content, optimized: true };
 }
 
-export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true }: CanvasEditorProps) {
+export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true, agentTask, importedTaskIds }: CanvasEditorProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { locale, t: tr } = useI18n();
   const theme = canvasTheme;
   const openProject = useCanvasStore((state) => state.openProject);
   const updateProject = useCanvasStore((state) => state.updateProject);
+  const appendAgentNode = useCanvasStore((state) => state.appendAgentNode);
   const saveStatus = useCanvasStore((state) => state.saveStatus);
   const renameProject = useCanvasStore((state) => state.renameProject);
   const projectTitle = useCanvasStore((state) => state.projects.find((item) => item.id === projectId)?.title) ?? tr("canvas.canvasFallbackTitle");
@@ -376,6 +379,11 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   const project = useMemo(() => openProject(projectId), [openProject, projectId]);
 
   const [nodes, setNodes] = useState<CanvasNodeData[]>(() => project?.nodes ?? []);
+  useEffect(() => useCanvasStore.subscribe((state, previous) => {
+    const imported = state.lastAgentImport;
+    if (!imported || imported === previous.lastAgentImport || imported.projectId !== projectId) return;
+    setNodes((current) => current.some((node) => node.id === imported.node.id) ? current : [...current, imported.node]);
+  }), [projectId]);
   const [connections, setConnections] = useState<CanvasConnection[]>(() => project?.connections ?? []);
   const [viewport, setViewport] = useState<ViewportTransform>(() => project?.viewport ?? { x: 0, y: 0, k: 1 });
   const [backgroundMode, setBackgroundMode] = useState(project?.backgroundMode ?? "lines");
@@ -854,22 +862,25 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   );
 
   const ingestFiles = useCallback(
-    async (files: FileList | File[], position?: Position) => {
+    async (files: FileList | File[], position?: Position, onAgentNode?: (node: CanvasNodeData) => void) => {
       const all = Array.from(files);
       const images = all.filter((file) => file.type.startsWith("image/") || isAcceptedFile("images", file));
       const videos = all.filter((file) => !images.includes(file) && isAcceptedFile("videos", file));
       const audios = all.filter((file) => !images.includes(file) && !videos.includes(file) && isAcceptedFile("audios", file));
-      if (!images.length && !videos.length && !audios.length) return;
+      if (!images.length && !videos.length && !audios.length) return 0;
       pushHistory();
       const base = position ?? viewportCenterWorld();
       let offset = 0;
+      let importedImages = 0;
       for (const file of images) {
         try {
           const dataUrl = await readFileAsDataUrl(file);
           const stored = await uploadImage(dataUrl);
           const size = fitNodeSize(stored.width, stored.height, 320, 320);
           const node = createImageNode({ x: base.x + offset, y: base.y + offset }, { metadata: storedToMetadata(stored), width: size.width, height: size.height });
-          setNodes((prev) => [...prev, node]);
+          if (onAgentNode) onAgentNode(node);
+          else setNodes((prev) => [...prev, node]);
+          importedImages++;
           offset += 28;
         } catch {
           showToast(tr("canvas.imgReadFailed"), "error");
@@ -897,9 +908,36 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           offset += 28;
         }
       }
+      return importedImages;
     },
     [createImageNode, createMediaNode, prepareMediaFile, pushHistory, showToast, tr, viewportCenterWorld],
   );
+
+  useEffect(() => {
+    if (!agentTask || !importedTaskIds || !["import", "create"].includes(agentTask.task.action || "") || !agentTask.task.imageIds.length || importedTaskIds.has(agentTask.task.id) || ["completed", "failed", "cancelled"].includes(agentTask.task.status)) return;
+    const selected = agentTask.images.filter((image) => agentTask.task.imageIds.includes(image.id));
+    if (selected.length !== agentTask.task.imageIds.length) return;
+    importedTaskIds.add(agentTask.task.id);
+    const { onUpdate } = agentTask;
+    onUpdate({ status: "running", resourceId: projectId });
+    void (async () => {
+      try {
+        const files = await Promise.all(selected.map(async (image) => {
+          const response = await fetch(image.dataUrl);
+          if (!response.ok) throw new Error(tr("canvas.imgReadFailed"));
+          return new File([await response.blob()], image.name, { type: image.mimeType });
+        }));
+        const imported = await ingestFiles(files, undefined, (node) => {
+          if (!appendAgentNode(projectId, node)) throw new Error(tr("canvas.imgReadFailed"));
+        });
+        if (imported !== files.length) throw new Error(tr("canvas.imgReadFailed"));
+        if (!await flushPendingCanvasSave()) throw new Error(tr("canvas.imgReadFailed"));
+        onUpdate({ status: "completed", resourceId: projectId });
+      } catch (error) {
+        onUpdate({ status: "failed", resourceId: projectId, error: error instanceof Error ? error.message : tr("canvas.imgReadFailed") });
+      }
+    })();
+  }, [agentTask, importedTaskIds, ingestFiles, projectId, tr, appendAgentNode]);
 
   const handleNodeUpload = useCallback((nodeId: string) => {
     uploadTargetRef.current = nodeId;

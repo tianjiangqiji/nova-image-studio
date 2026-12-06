@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { cn } from '@/lib/utils';
+import { useBodyScrollLock } from '@/lib/scroll-lock';
 import { t, useI18n } from '@/lib/i18n';
 import type { GridCell } from '@/lib/gif-encoder';
 
@@ -136,15 +137,13 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
     setMobileHintOpen(false);
   }, [hideMobileHintNextTime]);
 
-  // 全屏微调期间锁定主页面滚动，避免背景滚动条误导用户
+  useBodyScrollLock();
   useEffect(() => {
     const scrollY = window.scrollY;
-    document.body.style.overflow = 'hidden';
     document.body.style.position = 'fixed';
     document.body.style.top = `-${scrollY}px`;
     document.body.style.width = '100%';
     return () => {
-      document.body.style.removeProperty('overflow');
       document.body.style.removeProperty('position');
       document.body.style.removeProperty('top');
       document.body.style.removeProperty('width');
@@ -423,7 +422,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
   return (
     <div className="fixed inset-0 z-[9999] flex select-none flex-col bg-background/95 backdrop-blur-sm">
       {/* 顶部工具栏 */}
-      <div className="scrollbar-hide flex h-12 shrink-0 touch-pan-x select-none items-center gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border bg-background/95 px-3 sm:px-4">
+      <div className="flex shrink-0 select-none flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border bg-background/95 px-3 py-2 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
         <div className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
           <Layers className="h-4 w-4 text-primary" />
           <span>{tr('gif.tunerTitle')}</span>
@@ -431,7 +430,7 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
             {tr('gif.tunerFrameCounter', { current: activeIndex + 1, total: cells.length })}
           </span>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="scrollbar-hide order-last flex w-full min-w-0 touch-pan-x items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain sm:order-none sm:ml-auto sm:w-auto sm:flex-1 sm:justify-end">
           {/* 背景色 */}
           <div className="mr-1 flex items-center gap-1">
             {BG_PRESETS.map(c => (
@@ -480,6 +479,8 @@ export function GifFrameTuner({ cells, cellWidth, cellHeight, onGenerate, onClos
             <RotateCcw className="h-4 w-4" />
             <span className="hidden sm:inline">{tr('gif.tunerResetAllBtn')}</span>
           </Button>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:ml-0">
           <Button onClick={handleGenerate} disabled={loading} className="gap-1">
             <Film className="h-4 w-4" />
             {tr('gif.tunerGenerateBtn')}

@@ -60,9 +60,9 @@ export type SliceStore = {
   /** 从 slice-db 加载 workspaces 列表，设 hydrated=true */
   hydrate: () => Promise<void>;
   /** 用 putBlob 存源图，创建新 workspace，保存并设为 active，返回 id */
-  createWorkspace: (sourceImageBlob: Blob, screen: SliceScreen) => Promise<string>;
+  createWorkspace: (sourceImageBlob: Blob, screen: SliceScreen, onlyIfIdle?: boolean, canActivate?: () => boolean) => Promise<string>;
   /** 读取工作区并设为 active（清空历史栈） */
-  openWorkspace: (id: string) => Promise<void>;
+  openWorkspace: (id: string, onlyIfIdle?: boolean) => Promise<void>;
   /** 清空 active（清空历史栈，并回收孤儿 Blob） */
   closeWorkspace: () => void;
   /** 更新工作区备注 */
@@ -221,7 +221,7 @@ export const useSliceStore = create<SliceStore>()((set, get) => ({
     set({ workspaces, hydrated: true });
   },
 
-  createWorkspace: async (sourceImageBlob, screen) => {
+  createWorkspace: async (sourceImageBlob, screen, onlyIfIdle = false, canActivate) => {
     const sourceImageBlobKey = await putBlob(sourceImageBlob, sourceImageBlob.type || 'image/png');
     const now = new Date().toISOString();
     const id = nanoid();
@@ -237,15 +237,19 @@ export const useSliceStore = create<SliceStore>()((set, get) => ({
     };
     await saveWorkspace(draft);
     const workspaces = await listWorkspaces();
-    set({ workspaces, activeWorkspaceId: id, activeWorkspace: draft, past: [], future: [] });
+    set((state) => (onlyIfIdle && state.activeWorkspaceId) || (canActivate && !canActivate())
+      ? { workspaces }
+      : { workspaces, activeWorkspaceId: id, activeWorkspace: draft, past: [], future: [] });
     return id;
   },
 
-  openWorkspace: async (id) => {
+  openWorkspace: async (id, onlyIfIdle = false) => {
     const draft = await getWorkspace(id);
     if (!draft) return;
     // 切换工作区清空历史：跨工作区撤销没有意义，也会让 blob 回收无法判定
-    set({ activeWorkspaceId: id, activeWorkspace: draft, past: [], future: [] });
+    set((state) => onlyIfIdle && state.activeWorkspaceId && state.activeWorkspaceId !== id
+      ? state
+      : { activeWorkspaceId: id, activeWorkspace: draft, past: [], future: [] });
   },
 
   closeWorkspace: () => {

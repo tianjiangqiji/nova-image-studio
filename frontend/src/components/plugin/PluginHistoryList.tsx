@@ -49,12 +49,14 @@ import {
 import { ackPluginTask, getPluginTask, probeMediaUrl } from '@/lib/plugin-task-client';
 import { canRetry, reconcileInterruptedUploads, retryPluginJob } from '@/lib/plugin-upload-runner';
 import { PluginJobProgressPanel, PluginJobTimings } from '@/components/plugin/PluginJobProgressPanel';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 interface PluginHistoryListProps {
   wideMode?: boolean;
   active?: boolean;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onReuseParams?: (job: PluginJob) => void;
+  agentTask?: AgentWorkbenchBinding;
 }
 
 const CURRENCY_SYMBOL: Record<string, string> = { CNY: '¥', USD: '$', EUR: '€' };
@@ -70,6 +72,7 @@ export function PluginHistoryList({
   active = true,
   showToast,
   onReuseParams,
+  agentTask,
 }: PluginHistoryListProps) {
   const { locale, t } = useI18n();
   const jobs = useSyncExternalStore(
@@ -93,8 +96,8 @@ export function PluginHistoryList({
 
   // 页面刷新会丢掉内存里待上传的 File，把停在 uploading 的任务标失败，避免永远转圈
   useEffect(() => {
-    reconcileInterruptedUploads();
-  }, []);
+    if (!agentTask) reconcileInterruptedUploads();
+  }, [agentTask]);
 
   const pollingRef = useRef(false);
   const pollActiveJobs = useCallback(async () => {
@@ -238,14 +241,14 @@ export function PluginHistoryList({
   const handlePreview = useCallback(async (job: PluginJob) => {
     if (await ensureUsable(job)) {
       // 找到该 job 在已完成列表中的索引
-      const completedJobs = jobs.filter(j => j.status === 'completed' && primaryAsset(j)?.url);
+      const completedJobs = jobs.filter(j => j.status === 'completed' && primaryAsset(j)?.url && (!agentTask || j.id === agentTask.task.resourceId));
       const idx = completedJobs.findIndex(j => j.id === job.id);
       setPreviewIndex(idx >= 0 ? idx : 0);
       setSplitIndex(null);
       setPreviewMode('single');
       setPreviewJob(job);
     }
-  }, [ensureUsable, jobs]);
+  }, [agentTask, ensureUsable, jobs]);
 
   const handleDownload = useCallback(async (job: PluginJob) => {
     const asset = primaryAsset(job);
@@ -285,6 +288,7 @@ export function PluginHistoryList({
   }, [ensureUsable, showToast, t]);
 
   const filteredJobs = useMemo(() => jobs.filter(job => {
+    if (agentTask && job.id !== agentTask.task.resourceId) return false;
     if (filter === 'processing' && !isActivePluginJob(job)) return false;
     if (filter === 'completed' && job.status !== 'completed') return false;
     if (searchQuery.trim()) {
@@ -294,7 +298,7 @@ export function PluginHistoryList({
         || job.pluginName.toLowerCase().includes(query);
     }
     return true;
-  }), [jobs, filter, searchQuery]);
+  }), [jobs, filter, searchQuery, agentTask]);
 
   const activeCount = jobs.filter(isActivePluginJob).length;
 
@@ -307,7 +311,7 @@ export function PluginHistoryList({
           wideMode && 'h-full min-h-0',
         )}
       >
-        <div className="flex flex-col items-start justify-between gap-3 border-b border-border/60 p-4 sm:flex-row sm:items-center">
+        {!agentTask && <div className="flex flex-col items-start justify-between gap-3 border-b border-border/60 p-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-2">
             <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Film className="size-5" />
@@ -375,7 +379,7 @@ export function PluginHistoryList({
               </Button>
             )}
           </div>
-        </div>
+        </div>}
 
         <div className={cn('flex flex-col gap-3 p-4', wideMode && 'min-h-0 flex-1 overflow-y-auto')}>
           {filteredJobs.length === 0 ? (
@@ -428,9 +432,9 @@ export function PluginHistoryList({
           </DialogHeader>
           {previewJob && primaryAsset(previewJob)?.url && (() => {
             // 所有已完成的可预览视频
-            const previewableJobs = jobs.filter(j => j.status === 'completed' && primaryAsset(j)?.url);
+            const previewableJobs = jobs.filter(j => j.status === 'completed' && primaryAsset(j)?.url && (!agentTask || j.id === agentTask.task.resourceId));
             const currentJob = previewableJobs[previewIndex] ?? previewJob;
-            const leftVideo = primaryAsset(currentJob)?.url!;
+            const leftVideo = primaryAsset(currentJob)?.url ?? '';
             const rightVideo = previewMode === 'split' && splitIndex !== null
               ? primaryAsset(previewableJobs[splitIndex] ?? previewJob)?.url
               : null;
@@ -530,6 +534,7 @@ export function PluginHistoryList({
                     <button
                       type="button"
                       onClick={() => setPreviewMode('split')}
+                      disabled={previewableJobs.length < 2}
                       className={cn(
                         'rounded-md px-2.5 py-1 font-medium transition-colors',
                         previewMode === 'split' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
@@ -831,7 +836,7 @@ function JobCard({
             {/* 下载 / 复制链接 / 跳转合并为菜单 */}
             <DropdownMenu>
               <DropdownMenuTrigger
-                disabled={probingId === job.id}
+                disabled={probingId === job.id || downloadingId === job.id}
                 className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-input bg-background px-3 text-xs font-medium ring-offset-background transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
               >
                 <MoreHorizontal className="size-3.5" />

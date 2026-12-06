@@ -13,6 +13,7 @@ import { CanvasThumbnail } from "./components/canvas-thumbnail";
 import { useCanvasStore } from "./stores/use-canvas-store";
 import { exportCanvasProjects, importCanvasProjectsFromZip } from "./utils/canvas-export";
 import { getIntlLocale, useI18n } from "@/lib/i18n";
+import type { AgentWorkbenchBinding } from "@/lib/agent-workbench";
 
 type CanvasWorkspaceProps = {
   wideMode?: boolean;
@@ -20,11 +21,12 @@ type CanvasWorkspaceProps = {
   onEnableWideMode: () => void;
   showToast: (message: string, type: "success" | "error" | "info") => void;
   showPromptGallery?: boolean;
+  agentTask?: AgentWorkbenchBinding;
 };
 
 type SortMode = "updated" | "created" | "name";
 
-export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast, showPromptGallery }: CanvasWorkspaceProps) {
+export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast, showPromptGallery, agentTask }: CanvasWorkspaceProps) {
   const { locale, t } = useI18n();
   const intlLocale = getIntlLocale(locale);
   const sortOptions: { value: SortMode; label: string }[] = [
@@ -46,6 +48,51 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
   const [sortMode, setSortMode] = useState<SortMode>("updated");
   const [mounted, setMounted] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const appliedTaskIds = useRef(new Set<string>());
+  const previousTaskId = useRef<string | null>(null);
+  const [taskProjects, setTaskProjects] = useState<Record<string, string>>({});
+  const [importedTaskIds] = useState(() => new Set<string>());
+
+  useEffect(() => {
+    if (!agentTask) {
+      previousTaskId.current = null;
+      return;
+    }
+    if (!hydrated || !wideMode) return;
+    const entering = previousTaskId.current !== agentTask.task.id;
+    previousTaskId.current = agentTask.task.id;
+    if (appliedTaskIds.current.has(agentTask.task.id)) {
+      const id = agentTask.task.resourceId || taskProjects[agentTask.task.id];
+      if (entering && !activeProjectId && id && projects.some((project) => project.id === id)) queueMicrotask(() => setActiveProjectId((current) => current || id));
+      return;
+    }
+    appliedTaskIds.current.add(agentTask.task.id);
+    if (!activeProjectId && agentTask.task.action === "create" && !agentTask.task.resourceId && agentTask.task.status === "pending") {
+      const id = createProject(agentTask.task.target);
+      queueMicrotask(() => setTaskProjects((current) => ({ ...current, [agentTask.task.id]: id })));
+      queueMicrotask(() => setActiveProjectId((current) => current || id));
+      agentTask.onUpdate({ status: agentTask.task.imageIds.length ? "review" : "completed", resourceId: id });
+      return;
+    }
+    const target = agentTask.task.resourceId || agentTask.task.target;
+    const matches = target ? projects.filter((project) => project.id === target || project.title === target) : [];
+    if (matches.length === 1 && (!activeProjectId || activeProjectId === matches[0].id)) {
+      const id = matches[0].id;
+      queueMicrotask(() => setTaskProjects((current) => ({ ...current, [agentTask.task.id]: id })));
+      if (!activeProjectId) queueMicrotask(() => setActiveProjectId((current) => current || id));
+      if (agentTask.task.status === "pending") agentTask.onUpdate({ status: agentTask.task.action === "open" ? "completed" : "review", resourceId: id });
+      return;
+    }
+    if (agentTask.task.status === "pending") agentTask.onUpdate({ status: "review" });
+  }, [agentTask, hydrated, wideMode, projects, activeProjectId, createProject, taskProjects]);
+
+  const openProject = (id: string) => {
+    setActiveProjectId(id);
+    if (agentTask) setTaskProjects((current) => ({ ...current, [agentTask.task.id]: id }));
+    agentTask?.onUpdate({ status: agentTask.task.action === "open" || (agentTask.task.action === "create" && !agentTask.task.imageIds.length) ? "completed" : "review", resourceId: id });
+  };
+
+  const startProject = () => openProject(createProject());
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setMounted(true));
@@ -80,7 +127,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
   if (activeProjectId) {
     return (
       <div className="relative h-full min-h-[70vh] w-full overflow-hidden rounded-2xl border border-border bg-card">
-        <CanvasEditor projectId={activeProjectId} onBack={() => setActiveProjectId(null)} onRequireApiKey={onConfigureApiKey} showToast={showToast} showPromptGallery={showPromptGallery} />
+        <CanvasEditor projectId={activeProjectId} onBack={() => setActiveProjectId(null)} onRequireApiKey={onConfigureApiKey} showToast={showToast} showPromptGallery={showPromptGallery} agentTask={agentTask && taskProjects[agentTask.task.id] === activeProjectId ? agentTask : undefined} importedTaskIds={importedTaskIds} />
       </div>
     );
   }
@@ -111,7 +158,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
             <Upload className="size-4" />
             {t("canvas.import")}
           </Button>
-          <Button size="sm" onClick={() => setActiveProjectId(createProject())}>
+          <Button size="sm" onClick={startProject}>
             <Plus className="size-4" />
             {t("canvas.newCanvas")}
           </Button>
@@ -123,7 +170,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
       ) : projects.length === 0 ? (
         <button
           type="button"
-          onClick={() => setActiveProjectId(createProject())}
+          onClick={startProject}
           className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
         >
           <Layers className="size-8" />
@@ -133,7 +180,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sortedProjects.map((project) => (
             <div key={project.id} className={cn("group flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm transition-colors hover:border-primary/40")}>
-              <button type="button" className="block w-full" aria-label={t("canvas.openCanvasAria")} onClick={() => setActiveProjectId(project.id)}>
+              <button type="button" className="block w-full" aria-label={t("canvas.openCanvasAria")} onClick={() => openProject(project.id)}>
                 <CanvasThumbnail nodes={project.nodes} />
               </button>
 
@@ -160,7 +207,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
                 })}
               </p>
               <div className="flex items-center gap-1">
-                <Button variant="secondary" size="sm" className="flex-1" onClick={() => setActiveProjectId(project.id)}>
+                <Button variant="secondary" size="sm" className="flex-1" onClick={() => openProject(project.id)}>
                   <FolderOpen className="size-4" />
                   {t("canvas.open")}
                 </Button>

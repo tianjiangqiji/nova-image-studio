@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '@/lib/i18n';
+import { clearScopedGifSubscription, isDiscardedWorkbenchScope, setScopedGifSubscription, trackWorkbenchWrite } from '@/lib/agent-workbench-lifecycle';
 import { createNovaTask, getNovaTask, ackNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
 import { novaTaskSocket } from '@/lib/ccode-task-socket';
 import { resolveImagePayloadToBlob } from '@/lib/image-actions';
@@ -13,6 +14,8 @@ import {
   revokeBlobUrls,
   makeStoredBlobRef,
   deleteStoredBlobs,
+  storeImageBlob,
+  getStoredBlob,
 } from '@/lib/image-downloader';
 import type { RefImageData } from '@/lib/job-store';
 import {
@@ -89,7 +92,11 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-export function useGifWorkflow(): UseGifWorkflowResult {
+const pendingGifSubmissions = new Map<string, Promise<string>>();
+const pendingGifEncodes = new Set<string>();
+const finalizingGifTasks = new Set<string>();
+
+export function useGifWorkflow(scope?: string): UseGifWorkflowResult {
   const [job, setJobState] = useState<ActiveGifJob | null>(null);
   const [gridImageUrl, setGridImageUrl] = useState<string | null>(null);
   const [gifBlob, setGifBlob] = useState<Blob | null>(null);
@@ -100,27 +107,34 @@ export function useGifWorkflow(): UseGifWorkflowResult {
   const jobRef = useRef<ActiveGifJob | null>(null);
   const subscriptionRef = useRef<(() => void) | null>(null);
   const resolvedBlobUrlsRef = useRef<string[]>([]);
-  const finalizingRef = useRef(new Set<string>());
+  const mountedRef = useRef(false);
+  const [restoreVersion, setRestoreVersion] = useState(0);
 
   const persistJob = useCallback((next: ActiveGifJob | null) => {
+    if (isDiscardedWorkbenchScope(scope)) return;
     jobRef.current = next;
-    setJobState(next);
-    saveActiveGifJob(next);
-  }, []);
+    if (mountedRef.current) setJobState(next);
+    saveActiveGifJob(next, scope);
+    if (!mountedRef.current && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('nova-gif-job-updated', { detail: scope }));
+  }, [scope]);
 
   const updateJob = useCallback((updater: (prev: ActiveGifJob) => ActiveGifJob) => {
     const current = jobRef.current;
     if (!current) return;
+    if (loadActiveGifJob(scope)?.id !== current.id) return;
     const next = updater(current);
     persistJob(next);
-  }, [persistJob]);
+  }, [persistJob, scope]);
 
   const clearSubscription = useCallback(() => {
+    if (scope) {
+      clearScopedGifSubscription(scope);
+    }
     if (subscriptionRef.current) {
       try { subscriptionRef.current(); } catch { /* ignore */ }
       subscriptionRef.current = null;
     }
-  }, []);
+  }, [scope]);
 
   const revokeResolvedUrls = useCallback(() => {
     if (resolvedBlobUrlsRef.current.length > 0) {
@@ -156,8 +170,9 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     images: string[],
     serverTaskId: string,
   ): Promise<void> => {
-    if (finalizingRef.current.has(serverTaskId) || jobRef.current?.id !== target.id) return;
-    finalizingRef.current.add(serverTaskId);
+    if (finalizingGifTasks.has(target.id) || jobRef.current?.id !== target.id || loadActiveGifJob(scope)?.id !== target.id) return;
+    finalizingGifTasks.add(target.id);
+    const finishWrite = trackWorkbenchWrite(scope);
     try {
       const first = images[0];
       if (!first) {
@@ -175,6 +190,11 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       if (first.startsWith('URL:')) {
         try {
           const result = await downloadAndStoreImages(target.id, [first]);
+          if (isDiscardedWorkbenchScope(scope)) {
+            revokeBlobUrls(result.blobUrls);
+            await deleteStoredBlobs(target.id, 2);
+            return;
+          }
           // 优先使用 downloadAndStoreImages 返回的 blobUrl，避免 IndexedDB 时序竞争
           if (result.successCount > 0 && result.blobUrls[0]) {
             immediateBlobUrl = result.blobUrls[0];
@@ -192,7 +212,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         error: undefined,
         updatedAt: nowIso(),
       };
-      if (jobRef.current?.id !== target.id) {
+      if (jobRef.current?.id !== target.id || loadActiveGifJob(scope)?.id !== target.id) {
         if (immediateBlobUrl) URL.revokeObjectURL(immediateBlobUrl);
         return;
       }
@@ -203,7 +223,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         try { await ackNovaTask(serverTaskId); } catch { /* ignore */ }
       }
 
-      if (jobRef.current?.id !== target.id) {
+      if (jobRef.current?.id !== target.id || loadActiveGifJob(scope)?.id !== target.id) {
         if (immediateBlobUrl) URL.revokeObjectURL(immediateBlobUrl);
         return;
       }
@@ -221,15 +241,17 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     } catch (error) {
       if (jobRef.current?.id === target.id) updateJob(prev => ({ ...prev, status: 'failed', error: t('gif.errors.readResultFailed', { msg: error instanceof Error ? error.message : String(error) }), updatedAt: nowIso() }));
     } finally {
-      finalizingRef.current.delete(serverTaskId);
+      if (isDiscardedWorkbenchScope(scope)) await deleteStoredBlobs(target.id, 2);
+      finalizingGifTasks.delete(target.id);
+      finishWrite();
     }
-  }, [persistJob, revokeResolvedUrls, loadGridImageUrl, restoreNativeResult, updateJob]);
+  }, [persistJob, revokeResolvedUrls, loadGridImageUrl, restoreNativeResult, updateJob, scope]);
 
   const subscribeServerTask = useCallback((taskId: string) => {
     clearSubscription();
     const unsubscribe = novaTaskSocket.subscribeTask(taskId, task => {
       const current = jobRef.current;
-      if (!current || current.serverTaskId !== taskId) return;
+      if (!current || current.serverTaskId !== taskId || loadActiveGifJob(scope)?.id !== current.id) return;
       if (task.status === 'completed') {
         const images = task.result?.images || [];
         void finalizeGrid(current, images, taskId);
@@ -253,72 +275,109 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       }
     });
     subscriptionRef.current = unsubscribe;
-  }, [clearSubscription, finalizeGrid, persistJob]);
+    if (scope) setScopedGifSubscription(scope, unsubscribe);
+  }, [clearSubscription, finalizeGrid, persistJob, scope]);
 
   useEffect(() => {
+    let cancelled = false;
+    mountedRef.current = true;
     queueMicrotask(() => {
-      const initial = loadActiveGifJob();
+      if (cancelled) return;
+      const initial = loadActiveGifJob(scope);
+      if (scope) clearSubscription();
       if (!initial) {
         setIsApiKeyMissing(false);
         return;
       }
       jobRef.current = initial;
       setJobState(initial);
+      if (initial.status === 'generating_grid' && !initial.serverTaskId) {
+        const pending = pendingGifSubmissions.get(initial.id);
+        if (!pending) {
+          persistJob({ ...initial, status: 'failed', error: t('gif.errors.submissionInterrupted'), updatedAt: nowIso() });
+        }
+      }
+      if (initial.status === 'generating_gif' && !pendingGifEncodes.has(initial.id)) {
+        void getStoredBlob(initial.id, 1).then(blob => {
+          if (cancelled || jobRef.current?.id !== initial.id) return;
+          if (blob) setGifBlob(blob);
+          updateJob(prev => ({ ...prev, status: blob ? 'done' : 'review_grid', updatedAt: nowIso() }));
+        });
+      }
+      if (!initial.nativeGif && initial.status === 'done') {
+        void getStoredBlob(initial.id, 1).then(blob => {
+          if (cancelled || jobRef.current?.id !== initial.id) return;
+          if (blob) setGifBlob(blob);
+          else updateJob(prev => ({ ...prev, status: 'review_grid', updatedAt: nowIso() }));
+        });
+      }
 
-    if (initial.gridImageRef) {
-      void loadGridImageUrl(initial).then(async url => {
-        if (jobRef.current?.id !== initial.id) return;
-        setGridImageUrl(url);
-        if (initial.nativeGif && url) await restoreNativeResult(initial, url);
-      }).catch(() => {
-        if (jobRef.current?.id === initial.id) updateJob(prev => ({ ...prev, warning: t('gif.errors.localLoadWarning') }));
-      });
-    }
+      if (initial.gridImageRef) {
+        void loadGridImageUrl(initial).then(async url => {
+          if (jobRef.current?.id !== initial.id) return;
+          setGridImageUrl(url);
+          if (initial.nativeGif && url) await restoreNativeResult(initial, url);
+        }).catch(() => {
+          if (jobRef.current?.id === initial.id) updateJob(prev => ({ ...prev, warning: t('gif.errors.localLoadWarning') }));
+        });
+      }
 
-    if (initial.status === 'generating_grid' && initial.serverTaskId) {
-      setStartedAt(Date.parse(initial.createdAt) || Date.now());
-      getNovaTask(initial.serverTaskId)
-        .then(task => {
-          const current = jobRef.current;
-          if (!current || current.serverTaskId !== initial.serverTaskId) return;
-          if (task.status === 'completed') {
-            void finalizeGrid(current, task.result?.images || [], initial.serverTaskId!);
-          } else if (task.status === 'failed' || task.status === 'expired') {
-            persistJob({
-              ...current,
-              status: 'failed',
-              error: task.error || (task.status === 'expired' ? t('gif.errors.taskExpired') : t('gif.errors.backendFailed')),
-              updatedAt: nowIso(),
-            });
-          } else {
-            subscribeServerTask(initial.serverTaskId!);
-          }
-        })
-        .catch(() => subscribeServerTask(initial.serverTaskId!));
-    }
+      if (initial.status === 'generating_grid' && initial.serverTaskId) {
+        const serverTaskId = initial.serverTaskId;
+        setStartedAt(Date.parse(initial.createdAt) || Date.now());
+        getNovaTask(serverTaskId)
+          .then(task => {
+            if (cancelled) return;
+            const current = jobRef.current;
+            if (!current || current.serverTaskId !== serverTaskId) return;
+            if (task.status === 'completed') {
+              void finalizeGrid(current, task.result?.images || [], serverTaskId);
+            } else if (task.status === 'failed' || task.status === 'expired') {
+              persistJob({
+                ...current,
+                status: 'failed',
+                error: task.error || (task.status === 'expired' ? t('gif.errors.taskExpired') : t('gif.errors.backendFailed')),
+                updatedAt: nowIso(),
+              });
+            } else {
+              subscribeServerTask(serverTaskId);
+            }
+          })
+          .catch(() => { if (!cancelled && loadActiveGifJob(scope)?.id === initial.id) subscribeServerTask(serverTaskId); });
+      }
 
       setIsApiKeyMissing(false);
     });
+    return () => { cancelled = true; mountedRef.current = false; if (!scope) clearSubscription(); revokeResolvedUrls(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [scope, restoreVersion]);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<string | undefined>).detail === scope) setRestoreVersion(value => value + 1);
+    };
+    window.addEventListener('nova-gif-job-updated', refresh);
+    return () => window.removeEventListener('nova-gif-job-updated', refresh);
+  }, [scope]);
 
   useEffect(() => {
     return () => {
-      clearSubscription();
+      if (!scope) clearSubscription();
       revokeResolvedUrls();
     };
-  }, [clearSubscription, revokeResolvedUrls]);
+  }, [clearSubscription, revokeResolvedUrls, scope]);
 
   const cleanupJobAssets = useCallback(async (target: ActiveGifJob | null) => {
     if (!target) return;
     try {
-      await deleteStoredBlobs(target.id, 1);
+      await deleteStoredBlobs(target.id, 2);
     } catch {
       // ignore cleanup error
     }
   }, []);
 
   const submitGrid = useCallback(async (input: SubmitInput) => {
+    if (isDiscardedWorkbenchScope(scope)) return;
     let provider;
     try {
       provider = resolveImageTaskProvider(input.model);
@@ -347,7 +406,6 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     setGridImageUrl(null);
     setGifBlob(null);
 
-    const template = nativeGif ? null : await loadGifTemplate();
     const refsForSubmit = nativeGif ? [] : input.refImages.slice(0, 6);
     const advancedParams = getGptImageAdvancedParamsForModel(input.model, {
       quality: input.gptImageQuality,
@@ -386,30 +444,40 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     void cleanupJobAssets(previousJob);
 
     try {
-      const serverTaskId = await createNovaTask({
-        apiKey: provider.apiKey,
-        baseUrl: provider.baseUrl,
-        protocol: provider.protocol,
-        mode: nativeGif ? 'text-to-image' : 'image-to-image',
-        prompt: finalPrompt,
-        outputSize: nativeGif ? 'auto' : GIF_GRID_OUTPUT_SIZE,
-        customSize: nativeGif ? undefined : GIF_GRID_CUSTOM_SIZE,
-        aspectRatio: nativeGif ? 'auto' : GIF_GRID_ASPECT_RATIO,
-        gptImageOutputFormat: nativeGif ? 'gif' : 'png',
-        ...nativeParams,
-        temperature: 1,
-        model: provider.modelId,
-        gptImageQuality: advancedParams.quality,
-        gptImageStyle: advancedParams.style,
-        gptImageBackground: advancedParams.background,
-        parallelCount: 1,
-        images: template ? buildImageReferences(template, refsForSubmit) : [],
-      });
+      const submission = (async () => {
+        const template = nativeGif ? null : await loadGifTemplate();
+        if (isDiscardedWorkbenchScope(scope)) throw new Error('GIF task discarded');
+        return createNovaTask({
+          apiKey: provider.apiKey,
+          baseUrl: provider.baseUrl,
+          protocol: provider.protocol,
+          mode: nativeGif ? 'text-to-image' : 'image-to-image',
+          prompt: finalPrompt,
+          outputSize: nativeGif ? 'auto' : GIF_GRID_OUTPUT_SIZE,
+          customSize: nativeGif ? undefined : GIF_GRID_CUSTOM_SIZE,
+          aspectRatio: nativeGif ? 'auto' : GIF_GRID_ASPECT_RATIO,
+          gptImageOutputFormat: nativeGif ? 'gif' : 'png',
+          ...nativeParams,
+          temperature: 1,
+          model: provider.modelId,
+          gptImageQuality: advancedParams.quality,
+          gptImageStyle: advancedParams.style,
+          gptImageBackground: advancedParams.background,
+          parallelCount: 1,
+          images: template ? buildImageReferences(template, refsForSubmit) : [],
+        });
+      })();
+      pendingGifSubmissions.set(next.id, submission);
+      const serverTaskId = await submission;
+      pendingGifSubmissions.delete(next.id);
+      if (loadActiveGifJob(scope)?.id !== next.id) return;
 
       const withTaskId: ActiveGifJob = { ...next, serverTaskId, updatedAt: nowIso() };
       persistJob(withTaskId);
-      subscribeServerTask(serverTaskId);
+      if (mountedRef.current || scope) subscribeServerTask(serverTaskId);
     } catch (error) {
+      pendingGifSubmissions.delete(next.id);
+      if (loadActiveGifJob(scope)?.id !== next.id) return;
       const message = error instanceof Error ? error.message : String(error);
       persistJob({
         ...next,
@@ -419,7 +487,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       });
       throw error;
     }
-  }, [cleanupJobAssets, clearSubscription, persistJob, revokeResolvedUrls, subscribeServerTask]);
+  }, [cleanupJobAssets, clearSubscription, persistJob, revokeResolvedUrls, subscribeServerTask, scope]);
 
   const encodeGif = useCallback(async (params: GifEncodeParams) => {
     const current = jobRef.current;
@@ -430,10 +498,14 @@ export function useGifWorkflow(): UseGifWorkflowResult {
       if (imageUrl) setGridImageUrl(imageUrl);
     }
     if (!imageUrl) {
+      if (loadActiveGifJob(scope)?.id !== current.id) return;
       updateJob(prev => ({ ...prev, status: 'failed', error: t('gif.errors.cannotReadGrid'), updatedAt: nowIso() }));
       return;
     }
+    if (loadActiveGifJob(scope)?.id !== current.id) return;
 
+    pendingGifEncodes.add(current.id);
+    const finishWrite = trackWorkbenchWrite(scope);
     // 更新 job 中的 GIF 参数
     updateJob(prev => ({
       ...prev,
@@ -453,14 +525,22 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         repeat,
         framePaddingPercent: params.framePadding,
       });
+      await storeImageBlob(current.id, 1, blob);
+      if (isDiscardedWorkbenchScope(scope)) { await deleteStoredBlobs(current.id, 2); return; }
+      if (loadActiveGifJob(scope)?.id !== current.id) return;
       setGifBlob(blob);
       triggerGifDownload(blob, `gif-${current.id}.gif`);
       updateJob(prev => ({ ...prev, status: 'done', updatedAt: nowIso() }));
     } catch (error) {
+      if (loadActiveGifJob(scope)?.id !== current.id) return;
       const message = error instanceof Error ? error.message : String(error);
       updateJob(prev => ({ ...prev, status: 'failed', error: message, updatedAt: nowIso() }));
+    } finally {
+      if (isDiscardedWorkbenchScope(scope)) await deleteStoredBlobs(current.id, 2);
+      pendingGifEncodes.delete(current.id);
+      finishWrite();
     }
-  }, [gridImageUrl, loadGridImageUrl, updateJob]);
+  }, [gridImageUrl, loadGridImageUrl, updateJob, scope]);
 
   const encodeTunedGif = useCallback((frames: ImageData[], params: GifEncodeParams) => {
     const current = jobRef.current;
@@ -481,14 +561,28 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         frameDelayMs: params.frameDelayMs,
         repeat,
       });
-      setGifBlob(blob);
-      triggerGifDownload(blob, `gif-${current.id}.gif`);
-      updateJob(prev => ({ ...prev, status: 'done', updatedAt: nowIso() }));
+      pendingGifEncodes.add(current.id);
+      const finishWrite = trackWorkbenchWrite(scope);
+      void storeImageBlob(current.id, 1, blob).then(async () => {
+        if (isDiscardedWorkbenchScope(scope)) { await deleteStoredBlobs(current.id, 2); return; }
+        if (loadActiveGifJob(scope)?.id !== current.id) return;
+        setGifBlob(blob);
+        triggerGifDownload(blob, `gif-${current.id}.gif`);
+        updateJob(prev => ({ ...prev, status: 'done', updatedAt: nowIso() }));
+      }).catch(error => {
+        if (loadActiveGifJob(scope)?.id !== current.id) return;
+        const message = error instanceof Error ? error.message : String(error);
+        updateJob(prev => ({ ...prev, status: 'failed', error: message, updatedAt: nowIso() }));
+      }).finally(async () => {
+        if (isDiscardedWorkbenchScope(scope)) await deleteStoredBlobs(current.id, 2);
+        pendingGifEncodes.delete(current.id);
+        finishWrite();
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       updateJob(prev => ({ ...prev, status: 'failed', error: message, updatedAt: nowIso() }));
     }
-  }, [updateJob]);
+  }, [updateJob, scope]);
 
   const downloadGif = useCallback(() => {
     const current = jobRef.current;
@@ -518,6 +612,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     onStatus?.(t('gif.errors.pollQuerying'));
     try {
       const task = await getNovaTask(current.serverTaskId);
+      if (loadActiveGifJob(scope)?.id !== current.id) return;
       if (task.status === 'completed') {
         onStatus?.(t('gif.errors.pollDownloading'));
         await finalizeGrid(current, task.result?.images || [], current.serverTaskId);
@@ -538,6 +633,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
         onStatus?.(t('gif.errors.pollQueued'));
       }
     } catch (error) {
+      if (loadActiveGifJob(scope)?.id !== current.id) return;
       const message = error instanceof Error ? error.message : String(error);
       persistJob({
         ...current,
@@ -549,7 +645,7 @@ export function useGifWorkflow(): UseGifWorkflowResult {
     } finally {
       setIsSyncing(false);
     }
-  }, [finalizeGrid, isSyncing, persistJob]);
+  }, [finalizeGrid, isSyncing, persistJob, scope]);
 
   const gifReady: boolean = !!job && job.status === 'done';
 

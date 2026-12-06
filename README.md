@@ -6,7 +6,7 @@
 
 **Self-hosted AI video/image generation workbench · bring your own models · multi-mode · PWA · live task updates**
 
-[![Version](https://img.shields.io/badge/version-v3.5.0-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v4.0.0-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -29,7 +29,7 @@ Nova Studio is an AI video/image generation workbench for individuals and small 
 - **Bilingual UI (English / 简体中文)**: automatically detects system language on first startup (`zh*` → Simplified Chinese, all others → English), with a 1-click switcher directly in the workspace header/sidebar (no Settings menu required) and dedicated dictionaries under `frontend/src/locales/`
 - **Video generation is fully plugin-based**: the host ships no upstream video protocol at all — capability comes from plugin packs (with optional per-plugin `locales/<locale>.json` packs)
 
-> Current version: **v3.5.0**
+> Current version: **v4.0.0**
 
 ## 📚 Documentation
 
@@ -108,14 +108,13 @@ Starting from one UI mockup: AI auto-slices it → you adjust in the slice edito
 
 ## ✨ Features
 
-### Eight working modes
+### Seven working modes
 
 | Mode | Entry point | Summary |
 | --- | --- | --- |
 | 🎨 Text to image | `TextToImageForm` | Generate from a text prompt, multiple images in parallel |
 | 🖼️ Image to image | `ImageToImageForm` | Upload references to edit / convert / restyle |
-| 🤖 Agent | `AgentChatWorkspace` | Conversational generation: chat → plan → images, with vision descriptions, web search, reasoning, and local browser CDP (open/read pages; Taobao product pages can extract title/SKU/main images) |
-| 🖌️ Drawing agent | `DrawAgentWorkspace` | Draw purely by conversation: SVG vector art and pixel art, each static or animated; the drawing process streams into view and results export as SVG/PNG/GIF; front-end only framework on top of any configured text model (via the backend proxy) |
+| 🤖 Agent | `AgentChatWorkspace` | Conversational entry for image proposals, SVG and pixel art (static or animated), GIFs, reverse prompts, prompt gallery, video and assets. Drawing has live previews and export, other workflows reuse the original workbenches and confirmation dialogs, and canvas/slicing open their full editors with a return to the conversation. Choose a configured text model and its supported reasoning levels, with context compaction |
 | ✂️ UI design mode | `SliceWorkspace` | UI mockup → slice assets → web reproduction (wide screens only, see below) |
 | 🔍 Reverse prompt | `ReversePromptForm` | Upload an image and stream back a prompt (any configured text model) |
 | 🎬 GIF generation | `GifGenerationWorkspace` | Multi-frame generation + grid assembly, GIF encoded in-browser (`gifenc`) |

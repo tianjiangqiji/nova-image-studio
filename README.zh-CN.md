@@ -6,7 +6,7 @@
 
 **自托管的 AI 视频/图像生成工作台 · 自定义模型 · 多模式 · PWA · 实时任务**
 
-[![Version](https://img.shields.io/badge/version-v3.5.0-blue.svg)](https://github.com)
+[![Version](https://img.shields.io/badge/version-v4.0.0-blue.svg)](https://github.com)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
@@ -28,7 +28,7 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 - **中 / 英双语国际化**：启动未指定语言时自动检测系统语言（中文环境使用简体中文，其他自动英文），无需进入设置即可在顶部栏/侧栏一键切换；宿主译文独立存于 `frontend/src/locales/`
 - **视频生成完全插件化**：本体不内置任何视频上游协议，能力由插件包提供（插件翻译独立存于各自目录 `locales/<locale>.json`）
 
-> 当前版本：**v3.5.0**
+> 当前版本：**v4.0.0**
 
 ## 📚 文档
 
@@ -108,14 +108,13 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 
 ## ✨ 功能特性
 
-### 八大工作模式
+### 七大工作模式
 
 | 模式 | 入口 | 简介 |
 | --- | --- | --- |
 | 🎨 文本生图 | `TextToImageForm` | 纯文字提示词生成图像，支持多图并行 |
 | 🖼️ 图生图 | `ImageToImageForm` | 上传参考图，编辑/转换/风格化 |
-| 🤖 Agent 智能体 | `AgentChatWorkspace` | 多轮对话式生成：聊天 → 方案 → 出图，支持 vision 描述、联网搜索、reasoning |
-| 🖌️ 绘图 Agent | `DrawAgentWorkspace` | 只靠对话直接画：SVG 矢量图与像素画，各支持静态/动图；生成过程实时可见，成品可导出 SVG/PNG/GIF；纯前端框架 + 文本模型（经后端代理） |
+| 🤖 Agent 智能体 | `AgentChatWorkspace` | 通过对话识别意图，支持生图提案、SVG 与像素画（静态/动图）、GIF、反推提示词、提示词广场、视频和素材。绘图在对话中实时预览与导出，其他任务复用原有工作台及确认弹窗，画布和切图进入完整编辑器并可返回会话。可选择已配置的文本模型及其支持的思考程度，带上下文压缩 |
 | ✂️ UI设计模式 | `SliceWorkspace` | UI 图 → 切图资产 → 网页复刻（仅宽屏可用，详见下节） |
 | 🔍 反推提示词 | `ReversePromptForm` | 上传图片流式反推提示词（支持所有已配置的文字模型） |
 | 🎬 动图生成 | `GifGenerationWorkspace` | GPT Image 2.6 原生 GIF，或多帧生图 + 网格拼合、浏览器端编码 GIF（`gifenc`） |

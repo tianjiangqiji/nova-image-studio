@@ -9,6 +9,7 @@ import {
   applySvgFrameVisibility,
   countSvgFrames,
   sanitizeSvgForPreview,
+  svgPreviewDataUrl,
   validateSvg,
 } from '@/lib/draw-agent/svg-doc';
 import { frameStats, renderFrameRgba } from '@/lib/draw-agent/pixel-canvas';
@@ -131,9 +132,9 @@ export function DrawPreviewPanel({ artifact, liveSvg, livePixel, className }: Dr
   );
 
   const handleDownloadSvg = useCallback(() => {
-    if (!svgText) return;
+    if (!svgText || !svgReport?.ok) return;
     downloadBlob(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }), 'nova-draw.svg');
-  }, [svgText]);
+  }, [svgReport, svgText]);
 
   const handleCopySvg = useCallback(() => {
     if (!svgText) return;
@@ -229,10 +230,7 @@ export function DrawPreviewPanel({ artifact, liveSvg, livePixel, className }: Dr
           </div>
         )}
         {artifact.mode === 'svg' && hasContent && (
-          <div
-            className="w-full max-w-full [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-h-[420px] [&_svg]:w-full"
-            dangerouslySetInnerHTML={{ __html: liveSafe || visibleSvg }}
-          />
+          <img className="mx-auto h-auto max-h-[420px] w-full max-w-full" src={svgPreviewDataUrl(liveSafe || visibleSvg)} alt={t('drawAgent.preview')} />
         )}
         {artifact.mode === 'pixel' && viewDoc && (
           <canvas

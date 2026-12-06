@@ -20,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { AttachmentChips } from '@/components/AttachmentChips';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { cn } from '@/lib/utils';
+import { isDiscardedWorkbenchScope } from '@/lib/agent-workbench-lifecycle';
 import { t, useI18n } from '@/lib/i18n';
 import { prepareUploadImage } from '@/lib/upload-image-cache';
 import { streamReversePrompt, type StreamReverseHandle } from '@/lib/reverse-prompt-client';
@@ -45,6 +46,7 @@ import {
 
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 const REVERSE_SETTINGS_KEY = 'nova-reverse-prompt-settings';
 
@@ -81,9 +83,11 @@ interface ReversePromptFormProps {
   wideMode?: boolean;
   disabled?: boolean;
   onConfigureApiKey?: () => void;
+  agentTask?: AgentWorkbenchBinding;
 }
 
-export function ReversePromptForm({ wideMode = false, disabled = false, onConfigureApiKey }: ReversePromptFormProps) {
+export function ReversePromptForm({ wideMode = false, disabled = false, onConfigureApiKey, agentTask }: ReversePromptFormProps) {
+  const scope = agentTask ? JSON.stringify([agentTask.sessionId, agentTask.task.id]) : undefined;
   const { t: tr } = useI18n();
   const [model, setModel] = useState<ReversePromptModelId>(getDefaultReversePromptModelId());
   const [mode, setMode] = useState<ReversePromptMode>(DEFAULT_REVERSE_MODE);
@@ -106,7 +110,14 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
   const [modePopoverOpen, setModePopoverOpen] = useState(false);
 
   const streamHandleRef = useRef<StreamReverseHandle | null>(null);
+  const streamGenerationRef = useRef(0);
+  const [initialAgentTask] = useState(agentTask);
+  const [autoReady, setAutoReady] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
+  const latestResultRef = useRef<ReverseResult | null>(null);
+  useEffect(() => { latestResultRef.current = currentResult; }, [currentResult]);
+  const agentUpdateRef = useRef(agentTask?.onUpdate);
+  useEffect(() => { agentUpdateRef.current = agentTask?.onUpdate; }, [agentTask?.onUpdate]);
 
   // 挂载后恢复缓存设置 + 从 IndexedDB 恢复反推结果
   useEffect(() => {
@@ -115,7 +126,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
     queueMicrotask(() => {
       if (cancelled) return;
 
-      const saved = loadJsonFromStorage<ReverseSettings>(REVERSE_SETTINGS_KEY);
+      const saved = loadJsonFromStorage<ReverseSettings>(scope ? `${REVERSE_SETTINGS_KEY}:${scope}` : REVERSE_SETTINGS_KEY);
       const fallbackModel = getDefaultReversePromptModelId();
       if (saved.model && isReversePromptModel(saved.model) && getConfiguredTextModel(saved.model)) {
         setModel(saved.model);
@@ -125,52 +136,74 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       if (saved.mode && isReversePromptMode(saved.mode)) {
         setMode(saved.mode);
       }
-      setSettingsReady(true);
 
-    // 恢复反推结果
-    void loadReverseResults().then((stored) => {
-      if (stored.current) {
-        setCurrentResult({
-          text: stored.current.text,
-          model: stored.current.model as ReversePromptModelId,
-          mode: stored.current.mode as ReversePromptMode,
-          finished: true,
-          aborted: stored.current.aborted,
-        });
-      }
-      if (stored.previous) {
-        setPreviousResult({
-          text: stored.previous.text,
-          model: stored.previous.model as ReversePromptModelId,
-          mode: stored.previous.mode as ReversePromptMode,
-          finished: true,
-          aborted: stored.previous.aborted,
-        });
-      }
-      if (stored.draft?.file) {
-        setPendingFile(stored.draft.file);
-      }
-    });
+      // 恢复反推结果
+      void loadReverseResults(scope).then((stored) => {
+        if (cancelled) return;
+        if (stored.current) {
+          setCurrentResult({
+            text: stored.current.text,
+            model: stored.current.model as ReversePromptModelId,
+            mode: stored.current.mode as ReversePromptMode,
+            finished: true,
+            aborted: stored.current.aborted,
+          });
+        }
+        if (stored.previous) {
+          setPreviousResult({
+            text: stored.previous.text,
+            model: stored.previous.model as ReversePromptModelId,
+            mode: stored.previous.mode as ReversePromptMode,
+            finished: true,
+            aborted: stored.previous.aborted,
+          });
+        }
+        if (stored.draft?.file) {
+          setPendingFile(stored.draft.file);
+        } else if (!stored.draft && initialAgentTask?.task.imageIds.length === 1 && initialAgentTask.images.length === 1) {
+          const image = initialAgentTask.images[0];
+          setPendingFile({ ...image, preview: image.dataUrl });
+        }
+        const params = initialAgentTask?.task.parameters;
+        if (!saved.model && typeof params?.model === 'string' && isReversePromptModel(params.model) && getConfiguredTextModel(params.model)) setModel(params.model);
+        if (!saved.mode && typeof params?.mode === 'string' && isReversePromptMode(params.mode)) setMode(params.mode);
+        if (!stored.current && !stored.draft && initialAgentTask?.task.status === 'pending' && initialAgentTask.task.imageIds.length === 1 && initialAgentTask.images.length === 1) setAutoReady(true);
+        if (initialAgentTask?.task.status === 'running') {
+          agentUpdateRef.current?.({
+            status: stored.current?.text ? stored.current.aborted ? 'review' : 'completed' : 'pending',
+            result: stored.current?.text,
+          });
+        }
+        setSettingsReady(true);
+      });
     });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [scope, initialAgentTask]);
 
   // 设置变化时持久化
   useEffect(() => {
-    if (!settingsReady) return;
-    saveJsonToStorage(REVERSE_SETTINGS_KEY, { model, mode });
-  }, [model, mode, settingsReady]);
+    if (!settingsReady || isDiscardedWorkbenchScope(scope)) return;
+    saveJsonToStorage(scope ? `${REVERSE_SETTINGS_KEY}:${scope}` : REVERSE_SETTINGS_KEY, { model, mode });
+  }, [model, mode, settingsReady, scope]);
 
   // 卸载时取消正在进行的流
   useEffect(() => {
     return () => {
+      streamGenerationRef.current += 1;
+      if (streamHandleRef.current && latestResultRef.current?.text) {
+        const result = latestResultRef.current;
+        void saveReverseResult({ slot: 'current', text: result.text, model: result.model, mode: result.mode, aborted: true, timestamp: Date.now() }, scope);
+        agentUpdateRef.current?.({ status: 'review', result: result.text });
+      } else if (streamHandleRef.current) {
+        agentUpdateRef.current?.({ status: 'pending' });
+      }
       streamHandleRef.current?.abort();
       streamHandleRef.current = null;
     };
-  }, []);
+  }, [scope]);
 
   const processFiles = useCallback(async (files: FileList | File[]) => {
     const arr = Array.from(files).filter(f => f.type.startsWith('image/'));
@@ -198,13 +231,13 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
         badge: getOptimizationBadge(optimized.originalSize, optimized.processedSize, optimized.cacheHit),
       };
       setPendingFile(nextFile);
-      void saveReverseDraft(nextFile);
+      void saveReverseDraft(nextFile, scope);
     } catch {
       setUploadError(tr('reversePrompt.errors.fileReadFailed'));
     } finally {
       setUploading(false);
     }
-  }, [tr]);
+  }, [tr, scope]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -230,8 +263,9 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
 
   const handleRemoveFile = useCallback(() => {
     setPendingFile(null);
-    void clearReverseDraft();
-  }, []);
+    if (scope) void saveReverseDraft(null, scope);
+    else void clearReverseDraft();
+  }, [scope]);
 
   // 粘贴图片支持
   useEffect(() => {
@@ -265,6 +299,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       setMissingApiKeyDialogOpen(true);
       return;
     }
+    if (scope && !isDiscardedWorkbenchScope(scope)) localStorage.setItem(`nova-reverse-auto:${scope}`, '1');
 
     // 把上一次结果挪到「上次结果」槽
     if (currentResult && currentResult.text.length > 0) {
@@ -278,14 +313,17 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
         mode: currentResult.mode,
         aborted: currentResult.aborted,
         timestamp: Date.now(),
-      });
+      }, scope);
     }
     setCurrentResult({ text: '', model, mode, finished: false });
+    latestResultRef.current = { text: '', model, mode, finished: false };
     setError(null);
     setStreaming(true);
+    agentUpdateRef.current?.({ status: 'running', error: undefined });
 
     // 中断正在进行的旧请求（如果有）
     streamHandleRef.current?.abort();
+    const generation = ++streamGenerationRef.current;
 
     const handle = streamReversePrompt(
       {
@@ -297,29 +335,36 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
       },
       {
         onDelta: (token) => {
+          if (streamGenerationRef.current !== generation) return;
+          if (latestResultRef.current) latestResultRef.current = { ...latestResultRef.current, text: latestResultRef.current.text + token };
+          if (scope && latestResultRef.current?.text) void saveReverseResult({ slot: 'current', text: latestResultRef.current.text, model, mode, aborted: true, timestamp: Date.now() }, scope);
           setCurrentResult(prev => prev ? { ...prev, text: prev.text + token } : prev);
         },
         onDone: (fullText) => {
+          if (streamGenerationRef.current !== generation) return;
+          const resultText = fullText.length > (latestResultRef.current?.text.length ?? 0) ? fullText : latestResultRef.current?.text ?? '';
           setCurrentResult(prev => prev ? {
             ...prev,
-            text: fullText.length > prev.text.length ? fullText : prev.text,
+            text: resultText,
             finished: true,
           } : prev);
           setStreaming(false);
           streamHandleRef.current = null;
           // 持久化当前结果
-          if (fullText.length > 0) {
+          if (resultText.length > 0) {
             void saveReverseResult({
               slot: 'current',
-              text: fullText,
+              text: resultText,
               model,
               mode,
               aborted: false,
               timestamp: Date.now(),
-            });
+            }, scope);
           }
+          agentUpdateRef.current?.({ status: 'completed', result: resultText, error: undefined });
         },
         onError: (err) => {
+          if (streamGenerationRef.current !== generation) return;
           setError(err.message || tr('reversePrompt.errors.reverseFailed'));
           setCurrentResult(prev => {
             if (prev && prev.text.length > 0) {
@@ -331,11 +376,12 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                 mode,
                 aborted: false,
                 timestamp: Date.now(),
-              });
+              }, scope);
             }
             return prev ? { ...prev, finished: true } : prev;
           });
           setStreaming(false);
+          agentUpdateRef.current?.({ status: 'failed', error: err.message });
           streamHandleRef.current = null;
         },
       },
@@ -345,6 +391,7 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
   };
 
   const handleAbort = () => {
+    streamGenerationRef.current += 1;
     streamHandleRef.current?.abort();
     streamHandleRef.current = null;
     setStreaming(false);
@@ -358,11 +405,26 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
           mode: prev.mode,
           aborted: true,
           timestamp: Date.now(),
-        });
+        }, scope);
       }
       return prev ? { ...prev, finished: true, aborted: true } : prev;
     });
+    agentUpdateRef.current?.({ status: 'review', result: latestResultRef.current?.text });
   };
+
+  useEffect(() => {
+    if (!autoReady || !settingsReady || !scope || !pendingFile || disabled || streaming) return;
+    const configured = getConfiguredTextModel(model);
+    if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) return;
+    const key = `nova-reverse-auto:${scope}`;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+      handleSubmit();
+    });
+    return () => { cancelled = true; };
+  });
 
   const handleCopy = async (text: string, slot: 'current' | 'previous') => {
     if (!text) return;
@@ -378,7 +440,8 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
   const handleClearDraft = () => {
     setPendingFile(null);
     setUploadError(null);
-    void clearReverseDraft();
+    if (scope) void saveReverseDraft(null, scope);
+    else void clearReverseDraft();
   };
 
   const canSubmit = !!pendingFile && !disabled && !uploading && !streaming;

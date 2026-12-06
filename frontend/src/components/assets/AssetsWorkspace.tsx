@@ -55,10 +55,12 @@ import { svgBlobToPngDataUrl } from '@/lib/svg-raster';
 import { prepareUploadImage } from '@/lib/upload-image-cache';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 interface AssetsWorkspaceProps {
   wideMode?: boolean;
   active?: boolean;
+  agentTask?: AgentWorkbenchBinding;
 }
 
 const SETTINGS_KEY = 'nova-assets-settings';
@@ -270,11 +272,12 @@ function AssetThumbnail({
   );
 }
 
-export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorkspaceProps) {
+export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: AssetsWorkspaceProps) {
   const { t: tr, locale } = useI18n();
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+  const appliedTaskIds = useRef(new Set<string>());
   const debouncedQuery = useDebouncedValue(query, 180);
   const [selectedTag, setSelectedTag] = useState('');
   const [selectedSource, setSelectedSource] = useState('');
@@ -316,6 +319,17 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
   }, []);
 
   /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (!agentTask || appliedTaskIds.current.has(agentTask.task.id)) return;
+    appliedTaskIds.current.add(agentTask.task.id);
+    setQuery(agentTask.task.query || '');
+    const content = agentTask.task.parameters?.content;
+    if (agentTask.task.action === 'save' && typeof content === 'string' && agentTask.task.status !== 'completed') {
+      setTextContent(content);
+      setTextDialogOpen(true);
+    }
+    if (agentTask.task.status === 'pending') agentTask.onUpdate({ status: 'review' });
+  }, [agentTask]);
   useEffect(() => {
     if (active) void reload();
   }, [active, reload]);
@@ -408,49 +422,60 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
     setPreviewImages([]);
   }, [revokeFullObjectUrls]);
 
-  const handleImportFiles = useCallback(async (files: FileList | File[]) => {
-    const images = Array.from(files).filter(file => file.type.startsWith('image/'));
-    if (images.length === 0) {
+  const handleImportFiles = useCallback(async (files?: FileList | File[]) => {
+    const localImages = files ? Array.from(files).filter(file => file.type.startsWith('image/')) : undefined;
+    const sessionImages = files ? [] : agentTask?.images || [];
+    if (!localImages?.length && !sessionImages.length) {
       dispatchImageActionToast(tr('assets.toastSelectImage'), 'error');
       return;
     }
     setImporting(true);
+    agentTask?.onUpdate({ status: 'running', error: undefined });
     try {
-      let imported = 0;
+      const images = localImages ?? await Promise.all(sessionImages.map(async image => {
+        const response = await fetch(image.dataUrl);
+        if (!response.ok) throw new Error(tr('assets.errors.cannotReadBlob'));
+        return new File([await response.blob()], image.name, { type: image.mimeType });
+      }));
+      const importedIds: string[] = [];
       for (const file of images) {
-        await addImageAsset({
+        const asset = await addImageAsset({
           blob: file,
           name: file.name,
-          sourceKind: 'manual',
-          sourceLabel: tr('assets.manualImportLabel'),
-          sourceRef: file.name,
+          sourceKind: files ? 'manual' : 'agent',
+          sourceLabel: files ? tr('assets.manualImportLabel') : 'Agent',
+          sourceRef: files ? file.name : `${agentTask?.sessionId}:${file.name}`,
         });
-        imported++;
+        importedIds.push(asset.id);
       }
+      agentTask?.onUpdate({ status: 'completed', ...(importedIds.length === 1 ? { resourceId: importedIds[0] } : { result: JSON.stringify(importedIds) }) });
       await reload();
-      dispatchImageActionToast(tr('assets.toastImportedImages', { count: imported }), 'success');
+      dispatchImageActionToast(tr('assets.toastImportedImages', { count: importedIds.length }), 'success');
     } catch (error) {
+      agentTask?.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('assets.toastImportFailed') });
       dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastImportFailed'), 'error');
     } finally {
       setImporting(false);
     }
-  }, [reload, tr]);
+  }, [agentTask, reload, tr]);
 
   const saveTextAsset = useCallback(async () => {
     try {
-      await addTextAsset({
+      const asset = await addTextAsset({
         content: textContent,
-        sourceKind: 'manual',
-        sourceLabel: tr('assets.manualImportLabel'),
+        sourceKind: agentTask ? 'agent' : 'manual',
+        sourceLabel: agentTask ? 'Agent' : tr('assets.manualImportLabel'),
       });
+      agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.content });
       setTextContent('');
       setTextDialogOpen(false);
       await reload();
       dispatchImageActionToast(tr('assets.toastPromptSaved'), 'success');
     } catch (error) {
+      agentTask?.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('assets.toastPromptSaveFailed') });
       dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastPromptSaveFailed'), 'error');
     }
-  }, [reload, textContent, tr]);
+  }, [agentTask, reload, textContent, tr]);
 
   const openEdit = useCallback((asset: ImageAsset) => {
     setEditingAsset(asset);
@@ -630,7 +655,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
             <StorageEstimate totalBytes={totalBytes} />
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -672,6 +697,18 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
           </Button>
         </div>
       </div>
+
+      {agentTask?.task.action === 'save' && agentTask.images.length > 0 && agentTask.task.status !== 'completed' && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/30 p-3">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            {agentTask.images.map(image => <img key={image.id} src={image.dataUrl} alt={image.name} className="size-12 rounded-md border border-border object-cover" />)}
+          </div>
+          <Button size="sm" onClick={() => void handleImportFiles()} disabled={importing || agentTask.task.status === 'running'}>
+            {importing ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
+            {tr('agent.workbench.saveAttachments', { count: agentTask.images.length })}
+          </Button>
+        </div>
+      )}
 
       <div className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-border bg-card p-3">
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -870,7 +907,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                     <input
                       type="checkbox"
                       checked={selected}
-                      onChange={() => toggleAssetSelection(asset.id)}
+                      onChange={() => { toggleAssetSelection(asset.id); if (!selected && agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.content }); }}
                       className="h-3.5 w-3.5 cursor-pointer accent-primary"
                       title={tr('assets.selectAssetTitle')}
                     />
@@ -924,7 +961,7 @@ export function AssetsWorkspace({ wideMode = false, active = true }: AssetsWorks
                   <input
                     type="checkbox"
                     checked={selected}
-                    onChange={() => toggleAssetSelection(asset.id)}
+                    onChange={() => { toggleAssetSelection(asset.id); if (!selected && agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.name }); }}
                     className="h-3.5 w-3.5 cursor-pointer accent-primary"
                     title={tr('assets.selectAssetTitle')}
                   />

@@ -9,40 +9,46 @@ export function usePromptGalleryAccess(
   onError: (message: string) => void,
   onUnlocked?: () => void,
 ) {
-  const [showPromptGallery, setShowPromptGallery] = useState(mode === '1');
+  const [access, setAccess] = useState({ mode, passwordEnabled, unlocked: false });
+  if (access.mode !== mode || access.passwordEnabled !== passwordEnabled) {
+    setAccess({ mode, passwordEnabled, unlocked: false });
+  }
+  const showPromptGallery = mode === '1' || (mode === '2' && access.unlocked);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
-  const [, setClickCount] = useState(0);
+  const clickCountRef = useRef(0);
   const clickTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    if (mode === '2') return;
-
-    setShowPromptGallery(mode === '1');
-  }, [mode]);
+  const navigateAfterUnlockRef = useRef(true);
 
   const handlePromptGalleryEntry = useCallback(() => {
     if (mode === '3') return;
     if (mode === '1' || (mode === '2' && !passwordEnabled)) {
-      setShowPromptGallery(true);
+      setAccess({ mode, passwordEnabled, unlocked: true });
       onUnlocked?.();
       return;
     }
     if (showPromptGallery) return;
 
-    setClickCount((prev) => {
-      const next = prev + 1;
-      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
-      if (next >= 7) {
-        setPasswordDialogOpen(true);
-        return 0;
-      }
-      clickTimerRef.current = setTimeout(() => {
-        setClickCount(0);
-      }, 2000);
-      return next;
-    });
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    clickCountRef.current += 1;
+    if (clickCountRef.current >= 7) {
+      clickCountRef.current = 0;
+      navigateAfterUnlockRef.current = true;
+      setPasswordDialogOpen(true);
+      return;
+    }
+    clickTimerRef.current = setTimeout(() => { clickCountRef.current = 0; }, 2000);
   }, [mode, onUnlocked, passwordEnabled, showPromptGallery]);
+
+  const requestPromptGalleryAccess = useCallback(() => {
+    if (mode === '3' || showPromptGallery) return;
+    if (!passwordEnabled) {
+      setAccess({ mode, passwordEnabled, unlocked: true });
+      return;
+    }
+    navigateAfterUnlockRef.current = false;
+    setPasswordDialogOpen(true);
+  }, [mode, passwordEnabled, showPromptGallery]);
 
   const handlePasswordSubmit = useCallback(async () => {
     try {
@@ -53,10 +59,10 @@ export function usePromptGalleryAccess(
       });
       const data = await response.json().catch(() => ({ ok: false }));
       if (data.ok) {
-        setShowPromptGallery(true);
+        setAccess({ mode, passwordEnabled, unlocked: true });
         setPasswordDialogOpen(false);
         setPasswordInput('');
-        onUnlocked?.();
+        if (navigateAfterUnlockRef.current) onUnlocked?.();
       } else {
         onError(t('promptGalleryAccess.errorWrong'));
         setPasswordInput('');
@@ -64,7 +70,7 @@ export function usePromptGalleryAccess(
     } catch {
       onError(t('promptGalleryAccess.errorVerifyFailed'));
     }
-  }, [onError, onUnlocked, passwordInput]);
+  }, [mode, onError, onUnlocked, passwordEnabled, passwordInput]);
 
   useEffect(() => {
     return () => {
@@ -79,6 +85,7 @@ export function usePromptGalleryAccess(
     setPasswordDialogOpen,
     setPasswordInput,
     handlePromptGalleryEntry,
+    requestPromptGalleryAccess,
     handlePasswordSubmit,
   };
 }

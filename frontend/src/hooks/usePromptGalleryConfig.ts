@@ -9,6 +9,7 @@ export function usePromptGalleryConfig() {
   const [mode, setMode] = useState<PromptGalleryMode>('2'); // 默认私密
   const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [providersLocked, setProvidersLocked] = useState(false);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -21,13 +22,17 @@ export function usePromptGalleryConfig() {
         setMode(raw === '1' || raw === '3' ? raw : '2');
         setPasswordEnabled(Boolean(data.promptGalleryPasswordEnabled));
         setProvidersLocked(Boolean(data.providersLocked));
+        setReady(true);
       })
       .catch(() => {
-        // 网络失败时保持默认值 '2'
+        if (!cancelled) {
+          setMode('3');
+          setReady(true);
+        }
       });
 
     return () => { cancelled = true; };
   }, []);
 
-  return { mode, passwordEnabled, providersLocked };
+  return { mode, passwordEnabled, providersLocked, ready };
 }

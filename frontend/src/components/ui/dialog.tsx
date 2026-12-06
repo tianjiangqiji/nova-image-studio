@@ -41,20 +41,28 @@ function DialogOverlay({
   )
 }
 
+function DialogScrollLock({ enabled }: { enabled: boolean }) {
+  useBodyScrollLock(enabled);
+  return null;
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
   overlayClassName,
+  keepMounted = false,
+  lockScroll = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
   overlayClassName?: string
+  keepMounted?: boolean
+  lockScroll?: boolean
 }) {
-  useBodyScrollLock();
-
   return (
-    <DialogPortal>
+    <DialogPortal keepMounted={keepMounted}>
+      <DialogScrollLock enabled={lockScroll} />
       <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"

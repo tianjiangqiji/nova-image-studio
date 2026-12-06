@@ -41,9 +41,12 @@ import {
 
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
 import { useGifWorkflow } from '@/hooks/useGifWorkflow';
+import { MODEL_REGISTRY_UPDATED_EVENT } from '@/lib/nova-models';
 import { DEFAULT_NATIVE_GIF_FRAME_COUNT, DEFAULT_NATIVE_GIF_FRAME_DURATION_MS, getNativeGifParamsError, normalizeNativeGifParams } from '@/lib/native-gif';
 import type { ImageActionPayload } from '@/lib/image-actions';
 import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
+import { loadWorkbenchDraft, saveWorkbenchDraft } from '@/lib/workbench-task-draft-store';
 
 interface GifGenerationWorkspaceProps {
   wideMode?: boolean;
@@ -51,6 +54,7 @@ interface GifGenerationWorkspaceProps {
   onConfigureApiKey: () => void;
   onError: (message: string) => void;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
+  agentTask?: AgentWorkbenchBinding;
 }
 
 const SETTINGS_KEY = 'nova-gif-settings';
@@ -70,13 +74,19 @@ interface PersistedSettings {
   gptImageBackground: GptImageBackground;
 }
 
-export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigureApiKey, onError, showToast }: GifGenerationWorkspaceProps) {
+export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigureApiKey, onError, showToast, agentTask }: GifGenerationWorkspaceProps) {
   const { t } = useI18n();
-  const workflow = useGifWorkflow();
-  const gifModelOptions = useMemo(() => getGifCompatibleModels(), []);
+  const scope = agentTask ? JSON.stringify([agentTask.sessionId, agentTask.task.id]) : undefined;
+  const workflow = useGifWorkflow(scope);
+  const [gifModelOptions, setGifModelOptions] = useState(getGifCompatibleModels);
+  useEffect(() => {
+    const refreshModels = () => setGifModelOptions(getGifCompatibleModels());
+    window.addEventListener(MODEL_REGISTRY_UPDATED_EVENT, refreshModels);
+    return () => window.removeEventListener(MODEL_REGISTRY_UPDATED_EVENT, refreshModels);
+  }, []);
 
   const [prompt, setPrompt] = useState('');
-  const [model, setModel] = useState<GifModel>(getDefaultGifModelId());
+  const [model, setModel] = useState<GifModel>(getDefaultGifModelId);
   const [nativeGif, setNativeGif] = useState(true);
   const [gifFrameCount, setGifFrameCount] = useState(DEFAULT_NATIVE_GIF_FRAME_COUNT);
   const [gifFrameDurationMs, setGifFrameDurationMs] = useState(DEFAULT_NATIVE_GIF_FRAME_DURATION_MS);
@@ -92,6 +102,65 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
+  const agentUpdateRef = useRef(agentTask?.onUpdate);
+  useEffect(() => { agentUpdateRef.current = agentTask?.onUpdate; }, [agentTask?.onUpdate]);
+  const initializedAgentRef = useRef(false);
+  const [initialAgentTask] = useState(agentTask);
+  const [agentReady, setAgentReady] = useState(false);
+  const [draftSaveError, setDraftSaveError] = useState(false);
+  const agentStatus = agentTask?.task.status;
+  const agentResourceId = agentTask?.task.resourceId;
+  const agentError = agentTask?.task.error;
+
+  useEffect(() => {
+    if (!initialAgentTask || initializedAgentRef.current || !settingsReady) return;
+    initializedAgentRef.current = true;
+    let cancelled = false;
+    void loadWorkbenchDraft<PersistedSettings & { prompt?: string; refs?: GifUploadedRef[] }>(`${SETTINGS_KEY}:${scope}`).then(saved => {
+      if (cancelled) return;
+      const draft = saved ?? loadJsonFromStorage<PersistedSettings & { prompt?: string; refs?: GifUploadedRef[] }>(`${SETTINGS_KEY}:${scope}`);
+      const params = initialAgentTask.task.parameters;
+      const options = getGifCompatibleModels();
+      const requestedModel = draft.model ?? params?.model;
+      setPrompt(draft.prompt ?? initialAgentTask.task.prompt);
+      setRefFiles(draft.refs ?? initialAgentTask.images.map(image => ({ ...image, preview: image.dataUrl })));
+      if (typeof requestedModel === 'string' && options.some(option => option.value === requestedModel)) setModel(requestedModel);
+      if (typeof (draft.nativeGif ?? params?.nativeGif) === 'boolean') setNativeGif((draft.nativeGif ?? params?.nativeGif) as boolean);
+      else if (initialAgentTask.images.length) setNativeGif(false);
+      if (typeof (draft.loop ?? params?.loop) === 'boolean') setLoop((draft.loop ?? params?.loop) as boolean);
+      if (typeof (draft.closedLoop ?? params?.closedLoop) === 'boolean') setClosedLoop((draft.closedLoop ?? params?.closedLoop) as boolean);
+      if (typeof (draft.frameDelayMs ?? params?.frameDelayMs) === 'number') setFrameDelayMs((draft.frameDelayMs ?? params?.frameDelayMs) as number);
+      if (typeof (draft.loopCount ?? params?.loopCount) === 'number') setLoopCount((draft.loopCount ?? params?.loopCount) as number);
+      if (typeof (draft.framePadding ?? params?.framePadding) === 'number') setFramePadding((draft.framePadding ?? params?.framePadding) as number);
+      const nativeParams = normalizeNativeGifParams(draft.gifFrameCount ?? params?.gifFrameCount as number, draft.gifFrameDurationMs ?? params?.gifFrameDurationMs as number);
+      if (draft.gifFrameCount !== undefined || params?.gifFrameCount !== undefined) setGifFrameCount(nativeParams.gifFrameCount);
+      if (draft.gifFrameDurationMs !== undefined || params?.gifFrameDurationMs !== undefined) setGifFrameDurationMs(nativeParams.gifFrameDurationMs);
+      const selectedModel = typeof requestedModel === 'string' && options.some(option => option.value === requestedModel) ? requestedModel : getDefaultGifModelId();
+      setGptImageAdvancedParams(getGptImageAdvancedParamsForModel(selectedModel, {
+        quality: (draft.gptImageQuality ?? params?.gptImageQuality) as GptImageQuality,
+        style: (draft.gptImageStyle ?? params?.gptImageStyle) as GptImageStyle,
+        background: (draft.gptImageBackground ?? params?.gptImageBackground) as GptImageBackground,
+      }));
+      setAgentReady(true);
+    });
+    return () => { cancelled = true; initializedAgentRef.current = false; };
+  }, [initialAgentTask, scope, settingsReady]);
+
+  useEffect(() => {
+    if (!scope || !agentReady) return;
+    let cancelled = false;
+    void saveWorkbenchDraft(`${SETTINGS_KEY}:${scope}`, { prompt, refs: refFiles, model, nativeGif, loop, closedLoop, frameDelayMs, loopCount, framePadding, gifFrameCount, gifFrameDurationMs, gptImageQuality: gptImageAdvancedParams.quality, gptImageStyle: gptImageAdvancedParams.style, gptImageBackground: gptImageAdvancedParams.background }).then(() => { if (!cancelled) setDraftSaveError(false); }, () => { if (!cancelled) setDraftSaveError(true); });
+    return () => { cancelled = true; };
+  }, [scope, agentReady, prompt, refFiles, model, nativeGif, loop, closedLoop, frameDelayMs, loopCount, framePadding, gifFrameCount, gifFrameDurationMs, gptImageAdvancedParams]);
+
+  useEffect(() => {
+    if (!scope || !workflow.job) return;
+    const job = workflow.job;
+    const status = job.status === 'done' ? workflow.gifBlob ? 'completed' : job.warning ? 'review' : 'running' : job.status === 'failed' ? 'failed' : job.status === 'review_grid' ? 'review' : 'running';
+    if (agentStatus !== status || agentResourceId !== job.id || agentError !== job.error) {
+      agentUpdateRef.current?.({ status, resourceId: job.id, error: job.error });
+    }
+  }, [scope, agentStatus, agentResourceId, agentError, workflow.job, workflow.gifBlob]);
 
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
   const [overwriteOpen, setOverwriteOpen] = useState(false);
@@ -161,7 +230,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
 
       const saved = loadJsonFromStorage<PersistedSettings>(SETTINGS_KEY);
       const defaultModel = getDefaultGifModelId();
-      const savedModel = saved.model && gifModelOptions.some((option) => option.value === saved.model)
+      const savedModel = saved.model && getGifCompatibleModels().some((option) => option.value === saved.model)
         ? saved.model
         : defaultModel;
       setModel(savedModel);
@@ -195,10 +264,20 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
     return () => {
       cancelled = true;
     };
-  }, [gifModelOptions]);
+  }, []);
 
   useEffect(() => {
-    if (!settingsReady) return;
+    if (!settingsReady || (scope && !agentReady) || gifModelOptions.some(option => option.value === model)) return;
+    const fallbackModel = getDefaultGifModelId();
+    if (fallbackModel === model) return;
+    queueMicrotask(() => {
+      setModel(fallbackModel);
+      setGptImageAdvancedParams(previous => getGptImageAdvancedParamsForModel(fallbackModel, previous));
+    });
+  }, [agentReady, gifModelOptions, model, scope, settingsReady]);
+
+  useEffect(() => {
+    if (!settingsReady || scope) return;
     saveJsonToStorage(SETTINGS_KEY, {
       nativeGif,
       gifFrameCount,
@@ -213,7 +292,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
       gptImageStyle: gptImageAdvancedParams.style,
       gptImageBackground: gptImageAdvancedParams.background,
     });
-  }, [model, loop, closedLoop, frameDelayMs, loopCount, framePadding, gptImageAdvancedParams, settingsReady, nativeGif, gifFrameCount, gifFrameDurationMs]);
+  }, [model, loop, closedLoop, frameDelayMs, loopCount, framePadding, gptImageAdvancedParams, settingsReady, nativeGif, gifFrameCount, gifFrameDurationMs, scope]);
 
   useEffect(() => {
     if (!workflow.startedAt || (workflow.job?.status !== 'generating_grid' && workflow.job?.status !== 'generating_gif')) {
@@ -460,6 +539,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
 
   return (
     <div ref={dropRef} className="space-y-4">
+      {draftSaveError && <p role="alert">{t('agent.workbench.saveFailed')}</p>}
       <div className={cn(
         'grid grid-cols-1 gap-4 md:grid-cols-2 md:auto-rows-fr',
         wideMode && 'xl:mx-auto xl:max-w-[1500px] xl:grid-cols-[minmax(420px,0.85fr)_minmax(0,1.15fr)]'
@@ -577,6 +657,7 @@ export function GifGenerationWorkspace({ wideMode = false, hasApiKey, onConfigur
           onConfirm={() => {
             setResetOpen(false);
             void workflow.resetJob();
+            if (scope) agentUpdateRef.current?.({ status: 'pending', resourceId: undefined, result: undefined, error: undefined });
           }}
           onCancel={() => setResetOpen(false)}
         />,

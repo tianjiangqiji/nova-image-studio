@@ -4,6 +4,8 @@
 
 import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 import { t, type Locale } from '@/lib/i18n';
+import type { DrawArtifact, DrawTurnRequest } from '@/lib/draw-agent/types';
+import type { AgentWorkbenchTask } from '@/lib/agent-workbench';
 
 // 默认值仅用于初始化，实际使用时从注册表读取
 export const AGENT_TEXT_MODEL_FALLBACK = 'gpt-5.4-mini';
@@ -17,6 +19,10 @@ export interface AgentMessage {
   id: string;
   role: AgentMessageRole;
   text: string;
+  drawRequest?: DrawTurnRequest;
+  drawArtifact?: DrawArtifact | null;
+  drawAsk?: { question: string; options: string[] };
+  workbench?: AgentWorkbenchTask;
   /** 助手消息的思考摘要（reasoning summary，仅展示用，不回传给模型） */
   reasoning?: string;
   /** 该消息关联的图片登记 id（用户上传或生成结果） */

@@ -16,6 +16,7 @@ import { normalizeProductKey } from '@/lib/agent-chat-config';
 import { t } from '@/lib/i18n';
 import { listAgentSessions } from '@/lib/agent-sessions';
 import type { AgentMessage, AgentImageRecord, AgentProposal } from '@/lib/agent-chat-config';
+import { discardAgentWorkbenchTask, type AgentWorkbenchUpdate } from '@/lib/agent-workbench';
 import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 
 const DB_NAME = 'nova-agent-db';
@@ -85,7 +86,10 @@ export async function deleteAgentSessionDatabase(id: string): Promise<void> {
   if (!db) db = await openAgentDB(id) ?? undefined;
   if (!db) throw new Error(t('agent.errors.openDbFailed', { id }));
 
-  const images = await getAllStrict<AgentImageRecord>(db, IMAGES_STORE);
+  const [images, messages] = await Promise.all([
+    getAllStrict<AgentImageRecord>(db, IMAGES_STORE),
+    getAllStrict<AgentMessage>(db, MESSAGES_STORE),
+  ]);
   if (dbCache.get(dbName) === db) dbCache.delete(dbName);
   dbOpenPromises.delete(dbName);
   try { db.close(); } catch { /* ignore */ }
@@ -99,6 +103,13 @@ export async function deleteAgentSessionDatabase(id: string): Promise<void> {
 
   // 只有数据库删除成功后才清理共享 blob，失败时保留会话数据可重试。
   await Promise.all(images.map(image => deleteAgentImageBytes(image.imgId, id)));
+  await discardMessageWorkbenchTasks(messages, id);
+}
+
+async function discardMessageWorkbenchTasks(messages: AgentMessage[], sessionId: string): Promise<void> {
+  await Promise.allSettled(messages.flatMap(message =>
+    message.workbench ? [discardAgentWorkbenchTask(message.workbench, sessionId)] : [],
+  ));
 }
 
 function openAgentDB(sessionId: string): Promise<IDBDatabase | null> {
@@ -265,6 +276,43 @@ export async function putMessage(
   });
 }
 
+const workbenchListeners = new Set<(sessionId: string, message: AgentMessage) => void>();
+
+export function subscribeAgentWorkbenchMessages(listener: (sessionId: string, message: AgentMessage) => void): () => void {
+  workbenchListeners.add(listener);
+  return () => { workbenchListeners.delete(listener); };
+}
+
+export async function updateAgentWorkbenchMessage(
+  sessionId: string,
+  messageId: string,
+  patch: AgentWorkbenchUpdate,
+): Promise<void> {
+  const dbName = getSessionDbName(sessionId);
+  const db = dbCache.get(dbName) ?? await dbOpenPromises.get(dbName);
+  if (!db) return;
+  const updated = await new Promise<AgentMessage | undefined>((resolve, reject) => {
+    const tx = db.transaction(MESSAGES_STORE, 'readwrite');
+    const store = tx.objectStore(MESSAGES_STORE);
+    let next: AgentMessage | undefined;
+    const request = store.get(messageId);
+    request.onsuccess = () => {
+      const message = request.result as AgentMessage | undefined;
+      if (!message?.workbench || message.workbench.status === 'cancelled') return;
+      const changes = patch.status && patch.status !== 'failed' ? { error: undefined, ...patch } : patch;
+      if (Object.entries(changes).every(([key, value]) => message.workbench?.[key as keyof AgentWorkbenchUpdate] === value)) return;
+      next = { ...message, workbench: { ...message.workbench, ...changes } };
+      store.put(next);
+    };
+    tx.oncomplete = () => resolve(next);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  if (!updated) return;
+  for (const listener of workbenchListeners) listener(sessionId, updated);
+  if (updated.workbench?.status === 'cancelled') await discardMessageWorkbenchTasks([updated], sessionId);
+}
+
 // ===== 图片登记表读写 =====
 
 export async function putImageRecord(
@@ -315,13 +363,21 @@ export async function deleteMessages(ids: string[], sessionId?: string): Promise
   const db = await openAgentDB(session);
   if (!db) return;
 
-  return new Promise((resolve) => {
+  const removed = await new Promise<AgentMessage[]>((resolve) => {
     const tx = db.transaction(MESSAGES_STORE, 'readwrite');
     const store = tx.objectStore(MESSAGES_STORE);
-    for (const id of ids) store.delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
+    const messages: AgentMessage[] = [];
+    for (const id of ids) {
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result) messages.push(request.result as AgentMessage);
+        store.delete(id);
+      };
+    }
+    tx.oncomplete = () => resolve(messages);
+    tx.onerror = () => resolve([]);
   });
+  await discardMessageWorkbenchTasks(removed, session);
 }
 
 /** 从当前 Agent 会话数据库中删除图片登记记录 */
@@ -437,23 +493,23 @@ export async function clearAgentSession(
   const db = await openAgentDB(session);
   if (!db || !isAgentSessionGenerationCurrent(generation, session)) return;
 
-  const images = await new Promise<AgentImageRecord[]>((resolve) => {
+  const { images, messages } = await new Promise<{ images: AgentImageRecord[]; messages: AgentMessage[] }>((resolve) => {
     const tx = db.transaction([MESSAGES_STORE, IMAGES_STORE, META_STORE], 'readwrite');
     const imageStore = tx.objectStore(IMAGES_STORE);
+    const messageStore = tx.objectStore(MESSAGES_STORE);
+    const messageRequest = messageStore.getAll();
     const request = imageStore.getAll();
-    let records: AgentImageRecord[] = [];
     request.onsuccess = () => {
-      records = (request.result as AgentImageRecord[]) || [];
-      tx.objectStore(MESSAGES_STORE).clear();
+      messageStore.clear();
       imageStore.clear();
       tx.objectStore(META_STORE).clear();
     };
-    request.onerror = () => resolve([]);
-    tx.oncomplete = () => resolve(records);
-    tx.onerror = () => resolve([]);
+    tx.oncomplete = () => resolve({ images: request.result as AgentImageRecord[], messages: messageRequest.result as AgentMessage[] });
+    tx.onerror = () => resolve({ images: [], messages: [] });
   });
 
   await Promise.all(images.map(image => deleteAgentImageBytes(image.imgId, session)));
+  await discardMessageWorkbenchTasks(messages, session);
 }
 
 // ===== Pending Proposal 持久化（刷新恢复「等待你确认」状态）=====

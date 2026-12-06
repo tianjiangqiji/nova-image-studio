@@ -56,10 +56,10 @@ export const GIF_GRID_COLS = 4;
 export const GIF_GRID_ROWS = 3;
 export const GIF_FRAME_COUNT = GIF_GRID_COLS * GIF_GRID_ROWS;
 
-export function loadActiveGifJob(): ActiveGifJob | null {
+export function loadActiveGifJob(scope?: string): ActiveGifJob | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(scope ? `${STORAGE_KEY}:${scope}` : STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveGifJob;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.status) return null;
@@ -69,14 +69,14 @@ export function loadActiveGifJob(): ActiveGifJob | null {
   }
 }
 
-export function saveActiveGifJob(job: ActiveGifJob | null): void {
+export function saveActiveGifJob(job: ActiveGifJob | null, scope?: string): void {
   if (typeof window === 'undefined') return;
   try {
     if (!job) {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(scope ? `${STORAGE_KEY}:${scope}` : STORAGE_KEY);
       return;
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(job));
+    localStorage.setItem(scope ? `${STORAGE_KEY}:${scope}` : STORAGE_KEY, JSON.stringify(scope ? { ...job, refImages: [] } : job));
   } catch {
     // storage quota / privacy mode — keep working with in-memory state only
   }

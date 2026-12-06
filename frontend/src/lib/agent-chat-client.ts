@@ -26,7 +26,10 @@ import {
   extractTextOutput,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import type { NovaAgentToolDef } from '@/lib/nova-agent-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
+import { AGENT_CONTEXT_HARD_TOKENS, AGENT_CONTEXT_TARGET_TOKENS, estimateAgentTokens, fitAgentHistoryToBudget } from '@/lib/agent-context-budget';
+import { agentReasoningRequestFields, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 
 const AGENT_GPT_REQUEST_MAX_ATTEMPTS = 3;
 const AGENT_CHAT_ATTEMPT_TIMEOUT_MS = 45_000;
@@ -47,6 +50,8 @@ export interface AgentCatalogEntry {
   productName?: string;
 }
 
+export type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+
 export interface StreamAgentInput {
   apiKey: string;
   model: string;
@@ -59,6 +64,18 @@ export interface StreamAgentInput {
   cdp?: boolean;
   /** CDP 工具执行器（一般由 useAgentChat 注入，负责把抓到的图片登记进图片目录） */
   cdpExecutor?: (name: string, args: Record<string, unknown>, onProgress?: (text: string) => void) => Promise<string>;
+  /** 额外工具定义（绘图等能力），与内置工具合并声明给模型 */
+  extraTools?: NovaAgentToolDef[];
+  /** 额外工具执行器；返回给模型看的结果文本 */
+  executeTool?: (call: { id: string; name: string; arguments: Record<string, unknown> }) => Promise<string | { output: string; stop: boolean; text?: string }> | string | { output: string; stop: boolean; text?: string };
+  /** 额外系统提示（如绘图规则），追加在内置指令之后 */
+  instructionsAppend?: string;
+  /** 隐藏内置生图提案工具（绘图等独占能力轮次） */
+  disableProposalTool?: boolean;
+  /** 思考程度；各协议映射到自己的推理参数 */
+  reasoningEffort?: AgentReasoningEffort;
+  /** 工具循环上限；默认沿用 CDP 的 12 轮 */
+  maxToolRounds?: number;
 }
 
 export interface StreamAgentCallbacks {
@@ -71,6 +88,8 @@ export interface StreamAgentCallbacks {
   onError(err: Error): void;
   /** 工具循环中每次执行浏览器工具时回调，用于在思考流中展示 */
   onToolActivity?(text: string): void;
+  /** 工具参数流式增量，用于边生成边预览 */
+  onToolArgsDelta?(call: { id: string; name: string; arguments: string }): void;
 }
 
 export interface StreamAgentHandle {
@@ -484,6 +503,21 @@ async function executeCdpCall(
   }
 }
 
+async function executeExtraTool(
+  executor: NonNullable<StreamAgentInput['executeTool']>,
+  call: CapturedToolCall,
+): Promise<string | { output: string; stop: boolean; text?: string }> {
+  const args = safeParseJsonObject(call.arguments);
+  try {
+    return await executor({ id: call.id, name: call.name, arguments: args });
+  } catch (err) {
+    return t('agent.errors.toolExecFailed', {
+      name: call.name,
+      msg: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 async function runAgentStream(
   baseUrl: string,
   input: StreamAgentInput,
@@ -491,8 +525,12 @@ async function runAgentStream(
   signal: AbortSignal,
 ): Promise<void> {
   const cdpEnabled = Boolean(input.cdp && input.cdpExecutor);
-  const instructions = buildInstructions(input.catalog, input.modelCatalog, cdpEnabled);
-  const conversation = initConversationState(input.protocol, input.history, instructions);
+  const instructions = buildInstructions(input.catalog, input.modelCatalog, cdpEnabled)
+    + (input.disableProposalTool
+      ? '\n\n本轮是绘图任务：忽略上面的生图/提案流程，不要调用 propose_image_action。直接使用当前提供的绘图工具完成画布，交付后调用 finish。'
+      : '')
+    + (input.instructionsAppend ? `\n\n${input.instructionsAppend}` : '');
+  const toolRounds: Array<{ exchanges: Array<{ call: CapturedToolCall; result: string }>; text: string }> = [];
   const model = input.model || AGENT_TEXT_MODEL_FALLBACK;
   const enableNativeWebSearch = Boolean(input.webSearch);
 
@@ -501,6 +539,7 @@ async function runAgentStream(
   // 若只在收尾轮解析提案，早轮提案会被工具循环吃掉。
   const pendingProposals: AgentProposal[] = [];
   const pushProposals = (calls: CapturedToolCall[]) => {
+    if (input.disableProposalTool) return;
     for (const item of calls
       .filter(call => call.name === PROPOSE_IMAGE_ACTION_TOOL.name)
       .map(call => parseProposalArguments(call.arguments))
@@ -749,9 +788,29 @@ async function runAgentStream(
   if (cdpEnabled) {
     callbacks.onToolActivity?.(t('agent.chatLog.connectModelTools'));
   }
+  const extraToolNames = new Set((input.extraTools || []).map(tool => tool.name));
+  const maxToolRounds = Math.max(AGENT_CDP_MAX_TOOL_ROUNDS, input.maxToolRounds ?? 0);
   for (let round = 0; ; round++) {
     if (signal.aborted) return;
-    const body = buildAgentRequestBody(input.protocol, model, conversation, instructions, enableNativeWebSearch, cdpEnabled);
+    while (toolRounds.length > 1 && estimateAgentTokens(JSON.stringify(toolRounds)) > AGENT_CONTEXT_TARGET_TOKENS / 2) toolRounds.shift();
+    const reserved = estimateAgentTokens(instructions) + estimateAgentTokens(JSON.stringify(input.extraTools || [])) + estimateAgentTokens(JSON.stringify(toolRounds));
+    const history = fitAgentHistoryToBudget(input.history, Math.max(0, AGENT_CONTEXT_TARGET_TOKENS - reserved)).history;
+    const conversation = initConversationState(input.protocol, history, instructions);
+    for (const toolRound of toolRounds) appendToolExchange(conversation, toolRound.exchanges, toolRound.text);
+    const body = buildAgentRequestBody(
+      input.protocol,
+      model,
+      conversation,
+      instructions,
+      enableNativeWebSearch,
+      cdpEnabled,
+      input.extraTools || [],
+      input.reasoningEffort || 'medium',
+      Boolean(input.disableProposalTool),
+    );
+    if (estimateAgentTokens(JSON.stringify(body)) > AGENT_CONTEXT_HARD_TOKENS) {
+      throw new Error(t('agent.errors.contextTooLong'));
+    }
     // 超时/网络错误只重试当前模型流，不重跑已经执行过的浏览器工具。
     const roundResult = await runAgentRequestWithRetry(
       (attemptSignal, resetIdle) => streamAgentRound(baseUrl, input, body, callbacks, attemptSignal, resetIdle),
@@ -763,6 +822,7 @@ async function runAgentStream(
         onResetAttempt: callbacks.onResetAttempt,
       },
     );
+    if (signal.aborted) return;
 
     // 跨轮文本拼接：中间轮的过渡语（如「我先打开这个链接看看」）与最终答复都展示
     if (round > 0 && accumulated.length > 0 && roundResult.text.length > 0) {
@@ -771,15 +831,29 @@ async function runAgentStream(
     }
     accumulated += roundResult.text;
 
-    const cdpCalls = cdpEnabled ? roundResult.toolCalls.filter(call => isAgentCdpTool(call.name)) : [];
+    const executableCalls = roundResult.toolCalls.filter(call =>
+      (cdpEnabled && isAgentCdpTool(call.name)) || extraToolNames.has(call.name));
+    const canContinue = round < maxToolRounds - 1;
 
     // 同一轮里既读页面又提案时，必须先执行浏览器工具；否则提案是空的，页面也没打开。
     // 提案本身不丢：先累积，待工具循环收尾后统一交给调用方排队。
     pushProposals(roundResult.toolCalls);
-    if (cdpCalls.length > 0 && round < AGENT_CDP_MAX_TOOL_ROUNDS - 1) {
+    if (executableCalls.length > 0) {
       const exchanges: Array<{ call: CapturedToolCall; result: string }> = [];
-      for (const call of cdpCalls) {
+      for (const call of executableCalls) {
         if (signal.aborted) return;
+        if (!(cdpEnabled && isAgentCdpTool(call.name))) {
+          if (!input.executeTool) continue;
+          const customResult = await executeExtraTool(input.executeTool, call);
+          if (signal.aborted) return;
+          exchanges.push({ call, result: typeof customResult === 'string' ? customResult : customResult.output });
+          if (typeof customResult !== 'string' && customResult.stop) {
+            callbacks.onDone(customResult.text || accumulated, null);
+            return;
+          }
+          continue;
+        }
+        if (!canContinue) continue;
         callbacks.onToolActivity?.(t('agent.chatLog.callBrowserTool', { name: normalizeCdpToolName(call.name) }));
         const result = await executeCdpCall(input.cdpExecutor!, call, callbacks.onToolActivity);
         exchanges.push({ call, result });
@@ -788,8 +862,15 @@ async function runAgentStream(
           callbacks.onDelta(`\n\n${result.trim()}`);
         }
       }
-      appendToolExchange(conversation, exchanges, roundResult.text);
-      continue;
+      if (canContinue) {
+        toolRounds.push({ exchanges, text: roundResult.text });
+        continue;
+      }
+      if (exchanges.length > 0 && input.disableProposalTool) {
+        const notice = `${accumulated ? '\n\n' : ''}${t('agent.errors.drawToolLimit')}`;
+        accumulated += notice;
+        callbacks.onDelta(notice);
+      }
     }
 
     if (pendingProposals.length > 0) {
@@ -801,7 +882,7 @@ async function runAgentStream(
     const fallbackArgs = roundResult.toolCalls.length > 0
       ? roundResult.toolCalls[roundResult.toolCalls.length - 1].arguments
       : '';
-    callbacks.onDone(accumulated, parseProposalArguments(fallbackArgs));
+    callbacks.onDone(accumulated, input.disableProposalTool ? null : parseProposalArguments(fallbackArgs));
     return;
   }
 }
@@ -898,8 +979,10 @@ async function requestImageDescription(
       { type: 'text', text: getAgentImageDescribePrompt(getLocale()) },
       { type: 'image', imageDataUrl },
     ],
-    { reasoningEffort: 'low' }
   );
+  const reasoning = agentReasoningRequestFields(protocol, model, 'low', false);
+  if (protocol === 'google-gemini') Object.assign(body, { generationConfig: reasoning });
+  else if (protocol !== 'anthropic-messages') Object.assign(body, reasoning);
 
   const response = await fetch('/api/nova/proxy/text', {
     method: 'POST',
@@ -931,23 +1014,28 @@ function buildAgentRequestBody(
   instructions: string,
   enableNativeWebSearch: boolean,
   enableCdpTools: boolean,
+  extraTools: NovaAgentToolDef[] = [],
+  reasoningEffort: AgentReasoningEffort = 'medium',
+  disableProposalTool = false,
 ) {
-  const cdpTools = enableCdpTools ? AGENT_CDP_TOOLS : [];
+  const cdpTools = [...(enableCdpTools ? AGENT_CDP_TOOLS : []), ...extraTools];
+  const reasoningFields = agentReasoningRequestFields(protocol, model, reasoningEffort);
 
   if (protocol === 'openai-chat-completions') {
     return {
       model,
       stream: true,
       messages: conversation.kind === 'chat' ? conversation.messages : [],
+      ...reasoningFields,
       tools: [
-        {
+        ...(disableProposalTool ? [] : [{
           type: 'function' as const,
           function: {
             name: PROPOSE_IMAGE_ACTION_TOOL.name,
             description: PROPOSE_IMAGE_ACTION_TOOL.description,
             parameters: PROPOSE_IMAGE_ACTION_TOOL.parameters,
           },
-        },
+        }]),
         ...cdpTools.map(tool => ({
           type: 'function' as const,
           function: { name: tool.name, description: tool.description, parameters: tool.parameters },
@@ -963,20 +1051,14 @@ function buildAgentRequestBody(
       stream: true,
       max_tokens: 4096,
       system: instructions,
-      thinking: {
-        type: 'adaptive' as const,
-        display: 'summarized' as const,
-      },
-      output_config: {
-        effort: 'high' as const,
-      },
+      ...reasoningFields,
       messages: conversation.kind === 'anthropic' ? conversation.messages : [],
       tools: [
-        {
+        ...(disableProposalTool ? [] : [{
           name: PROPOSE_IMAGE_ACTION_TOOL.name,
           description: PROPOSE_IMAGE_ACTION_TOOL.description,
           input_schema: PROPOSE_IMAGE_ACTION_TOOL.parameters,
-        },
+        }]),
         ...cdpTools.map(tool => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })),
         ...(enableNativeWebSearch ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }] : []),
       ],
@@ -989,32 +1071,27 @@ function buildAgentRequestBody(
       tools: [
         {
           function_declarations: [
-            {
+            ...(disableProposalTool ? [] : [{
               name: PROPOSE_IMAGE_ACTION_TOOL.name,
               description: PROPOSE_IMAGE_ACTION_TOOL.description,
               parameters: PROPOSE_IMAGE_ACTION_TOOL.parameters,
-            },
+            }]),
             ...cdpTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters })),
           ],
         },
         ...(enableNativeWebSearch ? [{ google_search: {} }] : []),
       ],
-      generationConfig: {
-        thinkingConfig: {
-          thinkingBudget: -1,
-          includeThoughts: true,
-        },
-      },
+      generationConfig: reasoningFields,
     };
   }
 
   return {
     model,
     stream: true,
-    reasoning: { effort: 'medium' as const, summary: 'detailed' as const },
+    ...reasoningFields,
     instructions,
     tools: [
-      PROPOSE_IMAGE_ACTION_TOOL,
+      ...(disableProposalTool ? [] : [PROPOSE_IMAGE_ACTION_TOOL]),
       ...cdpTools.map(tool => ({
         type: 'function' as const,
         name: tool.name,
@@ -1076,6 +1153,7 @@ function handleAgentStreamEvent(
       if (typeof toolCall.id === 'string' && toolCall.id.length > 0) draft.id = toolCall.id;
       if (typeof toolCall.function?.name === 'string' && toolCall.function.name.length > 0) draft.name = toolCall.function.name;
       if (typeof toolCall.function?.arguments === 'string') draft.arguments += toolCall.function.arguments;
+      callbacks.onToolArgsDelta?.({ id: draft.id, name: draft.name, arguments: draft.arguments });
       state.toolCalls.set(key, draft);
     }
 
@@ -1139,6 +1217,7 @@ function handleAgentStreamEvent(
         const key = String(typeof chunk.index === 'number' ? chunk.index : 0);
         const draft = state.toolCalls.get(key) || { id: '', name: '', arguments: '' };
         draft.arguments += chunk.delta.partial_json;
+        callbacks.onToolArgsDelta?.({ id: draft.id, name: draft.name, arguments: draft.arguments });
         state.toolCalls.set(key, draft);
       }
       return;
@@ -1247,6 +1326,7 @@ function handleAgentStreamEvent(
       const key = responsesToolKey();
       const draft = state.toolCalls.get(key) || { id: '', name: '', arguments: '' };
       draft.arguments += chunk.delta;
+      callbacks.onToolArgsDelta?.({ id: draft.id, name: draft.name, arguments: draft.arguments });
       state.toolCalls.set(key, draft);
     }
     return;

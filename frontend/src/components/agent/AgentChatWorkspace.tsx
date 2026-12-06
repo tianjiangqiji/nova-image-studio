@@ -31,7 +31,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Slider } from '@/components/ui/slider';
 import { AttachmentChips } from '@/components/AttachmentChips';
 import { GptImageAdvancedParamsControl } from '@/components/GptImageAdvancedParamsControl';
-import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { AgentProposalCard } from '@/components/agent/AgentProposalCard';
@@ -74,6 +73,11 @@ import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
 import { AgentImageGallery } from '@/components/agent/AgentImageGallery';
 import { AgentGenerationProgress } from '@/components/agent/AgentGenerationResult';
 import { CustomSizeDialog } from '@/components/CustomSizeDialog';
+import { DrawPreviewPanel } from '@/components/draw-agent/DrawPreviewPanel';
+import { AgentWorkbenchCard, AgentWorkbenchDialog } from '@/components/agent/AgentWorkbenchTask';
+import { AgentTextModelControls } from '@/components/agent/AgentTextModelControls';
+import type { AgentWorkbenchBinding, AgentWorkbenchUpdate } from '@/lib/agent-workbench';
+import { updateAgentWorkbenchMessage } from '@/lib/agent-context-store';
 
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
@@ -99,12 +103,17 @@ interface AgentChatWorkspaceProps {
   disabled?: boolean;
   onConfigureApiKey?: () => void;
   onToggleSidebar?: () => void;
+  galleryAccess?: 'loading' | 'allowed' | 'locked' | 'disabled';
+  onUnlockGallery?: () => void;
+  onConfigurePlugin?: () => void;
+  onOpenEditor?: (binding: AgentWorkbenchBinding) => void;
 }
 
 function phaseLabel(phase: AgentPhase): string | null {
   switch (phase) {
     case 'loading': return t('agent.statusLoading');
     case 'describing': return t('agent.statusDescribing');
+    case 'routing': return t('agent.workbench.routing');
     case 'streaming': return t('agent.statusStreaming');
     case 'generating': return t('agent.statusGenerating');
     default: return null;
@@ -117,6 +126,10 @@ export function AgentChatWorkspace({
   disabled = false,
   onConfigureApiKey,
   onToggleSidebar,
+  galleryAccess = 'disabled',
+  onUnlockGallery,
+  onConfigurePlugin,
+  onOpenEditor,
 }: AgentChatWorkspaceProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t: tr, locale } = useI18n();
@@ -129,10 +142,10 @@ export function AgentChatWorkspace({
   const [isDragOver, setIsDragOver] = useState(false);
   const [hasEditorContent, setHasEditorContent] = useState(false);
   const editorRef = useRef<AgentInputEditorHandle>(null);
-  const [missingApiKeyDialogOpen, setMissingApiKeyDialogOpen] = useState(false);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastData[]>([]);
   const toastIdRef = useRef(0);
@@ -143,6 +156,12 @@ export function AgentChatWorkspace({
   const dismissToast = useCallback((id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
+
+  const updateTask = useCallback((messageId: string, update: AgentWorkbenchUpdate) => {
+    void updateAgentWorkbenchMessage(activeSessionId, messageId, update).catch(() => {
+      showToast(tr('agent.workbench.saveFailed'), 'error');
+    });
+  }, [activeSessionId, showToast, tr]);
 
   // 确认弹窗状态：删除单条 / 撤回以下所有
   const [deleteConfirmMsgId, setDeleteConfirmMsgId] = useState<string | null>(null);
@@ -298,10 +317,6 @@ export function AgentChatWorkspace({
   }, [agent, onCooldown, showToast, tr]);
 
   const handleImportAssets = useCallback(async (selectedAssets: ImageAsset[]) => {
-    if (!agent.hasApiKey) {
-      setMissingApiKeyDialogOpen(true);
-      return;
-    }
     if (disabled || !agent.ready) return;
     if (selectedAssets.length === 0) return;
     setUploading(true);
@@ -316,7 +331,7 @@ export function AgentChatWorkspace({
     } finally {
       setUploading(false);
     }
-  }, [addPreparedUpload, agent.hasApiKey, agent.ready, disabled]);
+  }, [addPreparedUpload, agent.ready, disabled]);
 
   const applyTextAsset = useCallback((asset: TextAsset) => {
     const editor = editorRef.current;
@@ -353,10 +368,6 @@ export function AgentChatWorkspace({
 
   const handleFiles = useCallback(async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    if (!agent.hasApiKey) {
-      setMissingApiKeyDialogOpen(true);
-      return;
-    }
     if (disabled || !agent.ready) return;
     setUploading(true);
     try {
@@ -379,15 +390,11 @@ export function AgentChatWorkspace({
     } finally {
       setUploading(false);
     }
-  }, [agent.hasApiKey, agent.ready, disabled]);
+  }, [agent.ready, disabled]);
 
   /** 接受 File[]（来自粘贴事件），复用 handleFiles 的逻辑 */
   const handleFileArray = useCallback(async (files: File[]) => {
     if (files.length === 0) return;
-    if (!agent.hasApiKey) {
-      setMissingApiKeyDialogOpen(true);
-      return;
-    }
     if (disabled || !agent.ready) return;
     setUploading(true);
     try {
@@ -410,7 +417,7 @@ export function AgentChatWorkspace({
     } finally {
       setUploading(false);
     }
-  }, [agent.hasApiKey, agent.ready, disabled]);
+  }, [agent.ready, disabled]);
 
   // Ctrl+V 粘贴图片
   useEffect(() => {
@@ -436,11 +443,13 @@ export function AgentChatWorkspace({
     return () => document.removeEventListener('paste', handlePaste);
   }, [agent.ready, busy, uploading, handleFileArray, disabled]);
 
+  const dispatchSend = useCallback((text: string, currentUploads: PendingUpload[], imageRefs: string[]) => {
+    void agent.sendMessage(text, currentUploads, imageRefs).then(messageId => {
+      if (messageId) setOpenTaskId(messageId);
+    });
+  }, [agent]);
+
   const handleSend = useCallback(() => {
-    if (!agent.hasApiKey) {
-      setMissingApiKeyDialogOpen(true);
-      return;
-    }
     if (interactionDisabled || !canSend) return;
     const editor = editorRef.current;
     if (!editor) return;
@@ -450,24 +459,20 @@ export function AgentChatWorkspace({
     editor.clear();
     setHasEditorContent(false);
     setUploads([]);
-    void agent.sendMessage(text, currentUploads, imageRefs);
-  }, [agent, canSend, interactionDisabled, uploads]);
+    dispatchSend(text, currentUploads, imageRefs);
+  }, [canSend, dispatchSend, interactionDisabled, uploads]);
 
   // 编辑器通过内部 onSubmit 回调触发发送
   const handleEditorSubmit = useCallback((text: string, imageRefs: string[]) => {
-    if (!agent.hasApiKey) {
-      setMissingApiKeyDialogOpen(true);
-      return;
-    }
-    if (!agent.ready || busy || uploading) return;
+    if (interactionDisabled || busy || uploading) return;
     if (uploads.length === 0 && text.trim().length === 0) return;
     const currentUploads = uploads;
     const editor = editorRef.current;
     if (editor) editor.clear();
     setHasEditorContent(false);
     setUploads([]);
-    void agent.sendMessage(text, currentUploads, imageRefs);
-  }, [agent, busy, uploading, uploads]);
+    dispatchSend(text, currentUploads, imageRefs);
+  }, [interactionDisabled, busy, dispatchSend, uploading, uploads]);
 
   // 提示词优化
   const [optimizeOpen, setOptimizeOpen] = useState(false);
@@ -578,9 +583,11 @@ export function AgentChatWorkspace({
     : 0;
 
   const lastMessageRole = agent.messages[agent.messages.length - 1]?.role;
+  const latestMessage = agent.messages.at(-1);
+  const latestDrawing = agent.messages.findLast(message => message.drawArtifact);
   const hasContextToClear = agent.messages.some(m => m.role !== 'context-divider')
     && lastMessageRole !== 'context-divider';
-  const canClearContext = !busy && hasContextToClear;
+  const canClearContext = !agent.messageActionsDisabled && hasContextToClear;
 
   return (
     <div
@@ -613,7 +620,17 @@ export function AgentChatWorkspace({
           <Bot className="h-4 w-4 text-primary" />
           Agent
         </div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 max-sm:w-full">
+        <AgentTextModelControls
+          models={agent.textModels}
+          modelId={agent.textModelId}
+          effectiveModel={agent.effectiveTextModel}
+          onModelChange={agent.setTextModelId}
+          effort={agent.reasoningEffort}
+          onEffortChange={agent.setReasoningEffort}
+          disabled={busy || interactionDisabled}
+          onConfigure={onConfigureApiKey}
+        />
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Button
             variant="ghost"
             size="xs"
@@ -648,16 +665,26 @@ export function AgentChatWorkspace({
         className="min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4"
       >
         {agent.messages.length === 0 && !agent.streamingText && (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-            <Sparkles className="h-8 w-8 opacity-40" />
-            <p className="text-sm">{tr('agent.emptyGreeting1')}</p>
-            <p className="text-xs opacity-70">{tr('agent.emptyGreeting2')}</p>
+          <div className="mx-auto flex min-h-full max-w-lg flex-col items-center justify-center gap-4 py-6 text-center">
+            <div className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary"><Sparkles className="size-6" /></div>
+            <div className="space-y-1.5">
+              <p className="text-lg font-semibold tracking-tight">{tr('agent.emptyGreeting1')}</p>
+              <p className="text-sm text-muted-foreground">{tr('agent.emptyGreeting2')}</p>
+            </div>
+            <div className="grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2">
+              {(['draw', 'gif', 'reverse', 'search'] as const).map(example => (
+                <button key={example} type="button" disabled={busy || interactionDisabled} onClick={() => { editorRef.current?.setText(tr(`agent.examples.${example}`)); setHasEditorContent(true); editorRef.current?.focus(); }} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 hover:text-foreground disabled:opacity-50">
+                  {tr(`agent.examples.${example}`)}
+                </button>
+              ))}
+            </div>
+            {!agent.hasApiKey && onConfigureApiKey && <Button variant="outline" size="sm" onClick={onConfigureApiKey}>{tr('agent.workbench.configureModels')}</Button>}
           </div>
         )}
 
         {agent.messages.map(message => (
+          <div key={message.id} className="space-y-2">
           <MemoizedAgentMessageBubble
-            key={message.id}
             message={message}
             imageMap={imageMap}
             sessionId={activeSessionId}
@@ -678,7 +705,35 @@ export function AgentChatWorkspace({
             }
             onRedescribe={agent.redescribeImage}
           />
+          {message.drawArtifact && (
+            <div className="ml-9 max-w-2xl overflow-hidden rounded-xl border border-border bg-card sm:ml-10">
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-primary" />{tr('agent.drawCardTitle')}</span>
+                {!busy && message.drawArtifact === agent.drawArtifact && <Button variant="ghost" size="icon-sm" onClick={agent.clearDrawArtifact} aria-label={tr('agent.drawCardClear')} title={tr('agent.drawCardClear')}><X className="size-3.5" /></Button>}
+              </div>
+              <DrawPreviewPanel artifact={message.drawArtifact} liveSvg={agent.drawActive && message.id === latestDrawing?.id ? agent.liveSvg : undefined} livePixel={agent.drawActive && message.id === latestDrawing?.id ? agent.livePixel : undefined} className="rounded-none border-0" />
+            </div>
+          )}
+          {message.drawAsk && message.id === latestMessage?.id && (
+            <div className="ml-9 max-w-2xl space-y-2 rounded-xl border border-border bg-muted/30 p-3 sm:ml-10">
+              {message.drawAsk.question !== message.text && <p className="text-sm font-medium">{message.drawAsk.question}</p>}
+              {!!message.drawAsk.options.length && <div className="flex flex-wrap gap-2">{message.drawAsk.options.map(option => (
+                <Button variant="outline" size="sm" key={option} disabled={busy} onClick={() => {
+                  const artifact = agent.drawArtifact;
+                  if (artifact) void agent.sendMessage(option, [], [], { draw: { mode: artifact.mode, motion: artifact.motion } });
+                  else dispatchSend(option, [], []);
+                }}>{option}</Button>
+              ))}</div>}
+              <p className="text-xs text-muted-foreground">{tr('agent.workbench.replyHint')}</p>
+            </div>
+          )}
+          {message.workbench && <AgentWorkbenchCard task={message.workbench} onOpen={() => setOpenTaskId(message.id)} onCancel={() => updateTask(message.id, { status: 'cancelled' })} />}
+          </div>
         ))}
+
+        {agent.drawActive && agent.drawArtifact && latestDrawing?.drawArtifact !== agent.drawArtifact && (
+          <DrawPreviewPanel artifact={agent.drawArtifact} liveSvg={agent.liveSvg} livePixel={agent.livePixel} className="ml-9 max-w-2xl sm:ml-10" />
+        )}
 
         {(agent.phase === 'streaming' || agent.streamingText || agent.streamingReasoning) && (
           <div className="flex gap-2.5">
@@ -849,7 +904,7 @@ export function AgentChatWorkspace({
             onSubmit={handleEditorSubmit}
             onInputChange={(hasContent) => setHasEditorContent(hasContent)}
           />
-          {agent.phase === 'streaming' || agent.phase === 'generating' ? (
+          {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' ? (
             <Button
               variant="outline"
               size="icon-sm"
@@ -912,13 +967,7 @@ export function AgentChatWorkspace({
             variant="ghost"
             size="sm"
             className="shrink-0 gap-1.5 text-muted-foreground"
-            onClick={() => {
-              if (!agent.hasApiKey) {
-                setMissingApiKeyDialogOpen(true);
-                return;
-              }
-              setAssetPickerOpen(true);
-            }}
+            onClick={() => setAssetPickerOpen(true)}
             disabled={busy || uploading || interactionDisabled}
             title={tr('agent.importImageAsset')}
           >
@@ -995,6 +1044,7 @@ export function AgentChatWorkspace({
                 : 'border-destructive/30 bg-destructive/5 text-destructive'
             )}
             onClick={() => agent.toggleIntentRecognition()}
+            disabled={busy || interactionDisabled}
             title={intentRecognition ? tr('agent.intentOnTitle') : tr('agent.intentOffTitle')}
           >
             <Brain className="h-3 w-3" />
@@ -1191,11 +1241,25 @@ export function AgentChatWorkspace({
         </div>
       </div>
 
-      <MissingApiKeyDialog
-        open={missingApiKeyDialogOpen}
-        onOpenChange={setMissingApiKeyDialogOpen}
-        onConfigure={() => onConfigureApiKey?.()}
-      />
+      {agent.messages.map(message => {
+        const task = message.workbench;
+        const open = message.id === openTaskId;
+        if (!task || (!open && (task.intent !== 'gif' || !['pending', 'running', 'review'].includes(task.status)))) return null;
+        return <AgentWorkbenchDialog
+          key={message.id}
+          open={open}
+          task={task}
+          sessionId={activeSessionId}
+          onClose={() => setOpenTaskId(null)}
+          onUpdate={patch => updateTask(message.id, patch)}
+          onConfigureModel={onConfigureApiKey}
+          onConfigurePlugin={onConfigurePlugin}
+          galleryAccess={galleryAccess}
+          onUnlockGallery={onUnlockGallery}
+          onOpenEditor={onOpenEditor}
+          showToast={showToast}
+        />;
+      })}
 
       <AgentAssetPickerDialog
         open={assetPickerOpen}
@@ -1285,7 +1349,7 @@ export function AgentChatWorkspace({
           message={tr('agent.retryMsgConfirm')}
           confirmText={tr('agent.retryBtn')}
           onConfirm={() => {
-            agent.retryMessage(retryConfirmMsgId);
+            void agent.retryMessage(retryConfirmMsgId).then(messageId => { if (messageId) setOpenTaskId(messageId); });
             setRetryConfirmMsgId(null);
           }}
           onCancel={() => setRetryConfirmMsgId(null)}

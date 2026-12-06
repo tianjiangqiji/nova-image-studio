@@ -6,6 +6,7 @@ import {
   type StreamAgentInput,
 } from '@/lib/agent-chat-client';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
+import { getDrawToolDefs } from '@/lib/draw-agent/tools';
 
 // ===== SSE 构造辅助 =====
 
@@ -986,6 +987,42 @@ describe('CDP 工具循环', () => {
     const oneToOne = collected.done?.proposals?.find(item => item.requestedAspectRatio === '1:1');
     expect(oneToOne).toBeTruthy();
     expect(oneToOne!.parallelCount).toBe(2);
+  });
+
+  it.each(['finish', 'ask_user'])('绘图终止工具 %s 直接返回结果', async (name) => {
+    const mock = vi.fn(async () => sseResponse(toolCallFrames('openai-chat-completions', name, {}, 'draw-end')));
+    vi.stubGlobal('fetch', mock);
+    const { callbacks, collected } = makeCallbacks();
+    await streamAgentChat(baseInput('openai-chat-completions', {
+      extraTools: getDrawToolDefs('svg'),
+      disableProposalTool: true,
+      executeTool: () => ({ output: 'ok', stop: true, text: '完成' }),
+    }), callbacks).promise;
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(collected.done?.text).toBe('完成');
+    expect(collected.done?.proposal).toBeNull();
+  });
+
+  it.each(['finish', 'emit_svg'])('executes the final allowed drawing tool round (%s)', async (name) => {
+    let rounds = 0;
+    const mock = vi.fn(async () => {
+      rounds += 1;
+      return sseResponse(toolCallFrames('openai-chat-completions', rounds === 12 ? name : 'read_canvas', {}, `draw-${rounds}`));
+    });
+    vi.stubGlobal('fetch', mock);
+    const executor = vi.fn((call: { name: string }) => call.name === 'finish'
+      ? { output: 'ok', stop: true, text: '完成' }
+      : { output: 'ok', stop: false });
+    const { callbacks, collected } = makeCallbacks();
+    await streamAgentChat(baseInput('openai-chat-completions', {
+      extraTools: getDrawToolDefs('svg'),
+      disableProposalTool: true,
+      executeTool: executor,
+    }), callbacks).promise;
+    expect(mock).toHaveBeenCalledTimes(12);
+    expect(executor).toHaveBeenCalledTimes(12);
+    expect(executor.mock.lastCall?.[0].name).toBe(name);
+    expect(collected.done?.text).toContain(name === 'finish' ? '完成' : '绘图工具调用上限');
   });
 
   it('模型连续调用工具超过最大轮数时强制收尾', async () => {

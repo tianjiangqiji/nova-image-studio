@@ -248,10 +248,14 @@ export const PromptCard = memo(function PromptCard({
 
 export function PromptDetailModal({ 
   prompt, 
-  onClose 
+  onClose,
+  onSaved,
+  onSaveError,
 }: { 
   prompt: PromptGalleryItem & { uniqueKey: string };
   onClose: () => void;
+  onSaved?: (resourceId: string) => void;
+  onSaveError?: (error: string) => void;
 }) {
   const { t: tr } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -277,16 +281,18 @@ export function PromptDetailModal({
 
   const handleSaveToAssets = async () => {
     try {
-      await addTextAsset({
+      const asset = await addTextAsset({
         content: prompt.content,
         sourceKind: 'prompt-gallery',
         sourceLabel: tr('promptGallery.sourceLabel'),
         sourceRef: prompt.uniqueKey,
       });
+      onSaved?.(asset.id);
       setSaved(true);
       dispatchImageActionToast(tr('promptGallery.saveAssetToast'), 'success');
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
+      onSaveError?.(error instanceof Error ? error.message : tr('promptGallery.saveAssetFailedToast'));
       dispatchImageActionToast(error instanceof Error ? error.message : tr('promptGallery.saveAssetFailedToast'), 'error');
     }
   };

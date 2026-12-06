@@ -9,7 +9,6 @@ import { PluginHistoryList } from '@/components/plugin/PluginHistoryList';
 import { ReversePromptForm } from '@/components/ReversePromptForm';
 import { GifGenerationWorkspace } from '@/components/GifGenerationWorkspace';
 import { AgentChatWorkspace } from '@/components/agent/AgentChatWorkspace';
-import { DrawAgentWorkspace } from '@/components/draw-agent/DrawAgentWorkspace';
 import { SessionSwitcher } from '@/components/agent/SessionSwitcher';
 import { AssetsWorkspace } from '@/components/assets/AssetsWorkspace';
 import { CanvasWorkspace } from '@/components/canvas/CanvasWorkspace';
@@ -37,7 +36,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Shuffle, Settings, User, Wallpaper, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ArrowLeft, Shuffle, Settings, User, Wallpaper, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { syncLocaleFromBrowser, useI18n } from '@/lib/i18n';
 import { getNovaTask } from '@/lib/ccode-task-client';
 import { finalizeCompletedServerTask } from '@/lib/workspace-task-service';
@@ -54,6 +53,7 @@ import { cn } from '@/lib/utils';
 import { BA_RANDOM_URL, BING_WALLPAPER_URL } from '@/lib/constants';
 import { getActiveAgentSessionId, setActiveAgentSessionId } from '@/lib/agent-sessions';
 import { setAgentSession } from '@/lib/agent-context-store';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 export function WorkspaceShell() {
   const { t } = useI18n();
@@ -61,7 +61,7 @@ export function WorkspaceShell() {
     syncLocaleFromBrowser();
   }, []);
   const queueStatus = useQueueStatus();
-  const { wideMode, toggleWideMode } = useWideMode();
+  const { wideMode, setWideMode, toggleWideMode } = useWideMode();
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** 设置弹层打开时停在哪一页。插件凭据的提示条要直达插件页，其余入口都回到模型配置。 */
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('models');
@@ -71,10 +71,11 @@ export function WorkspaceShell() {
   }, []);
   const [missingApiKeyDialogOpen, setMissingApiKeyDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'image-generation' | 'video-generation' | 'agent' | 'draw-agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery'>('agent');
-  // Agent 与绘图 tab 都使用「占满高度、内部滚动」的对话布局
-  const isChatTab = activeTab === 'agent' || activeTab === 'draw-agent';
+  const [activeTab, setActiveTab] = useState<'image-generation' | 'video-generation' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery'>('agent');
+  // Agent 使用「占满高度、内部滚动」的对话布局
+  const isChatTab = activeTab === 'agent';
   const [videoInitialJob, setVideoInitialJob] = useState<PluginJob | null>(null);
+  const [agentEditorTask, setAgentEditorTask] = useState<AgentWorkbenchBinding | null>(null);
   const [generationHistoryFilter, setGenerationHistoryFilter] = useState<GenerationHistoryFilter>('all');
   const [generationClearScope, setGenerationClearScope] = useState<HistoryClearScope | null>(null);
   const [referenceDraft, setReferenceDraft] = useState<{ id: number; refImages: RefImageData[]; prompt?: string } | null>(null);
@@ -83,6 +84,14 @@ export function WorkspaceShell() {
   const workspace = useWorkspaceJobs();
   const galleryConfig = usePromptGalleryConfig();
   const promptGallery = usePromptGalleryAccess(galleryConfig.mode, galleryConfig.passwordEnabled, setError, () => setActiveTab('prompt-gallery'));
+  const handleOpenAgentEditor = useCallback((binding: AgentWorkbenchBinding) => {
+    setAgentEditorTask({ ...binding, onUpdate: patch => {
+      binding.onUpdate(patch);
+      setAgentEditorTask(current => current?.task.id === binding.task.id ? { ...current, task: { ...current.task, ...patch } } : current);
+    } });
+    setWideMode(true);
+    setActiveTab(binding.task.intent === 'canvas' ? 'canvas' : 'image-to-slice');
+  }, [setWideMode]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [agentSidebarOpen, setAgentSidebarOpen] = useState(false);
 
@@ -105,6 +114,12 @@ export function WorkspaceShell() {
     setActiveAgentSessionId(sessionId);
     setActiveSessionId(sessionId);
   }, [activeSessionId]);
+  const returnToAgent = useCallback(async () => {
+    if (!agentEditorTask) return;
+    await handleAgentSessionChange(agentEditorTask.sessionId);
+    setActiveTab('agent');
+    setAgentEditorTask(null);
+  }, [agentEditorTask, handleAgentSessionChange]);
 
   // Toast state
   const [toasts, setToasts] = useState<ToastData[]>([]);
@@ -298,7 +313,10 @@ export function WorkspaceShell() {
 
           <Tabs
             value={activeTab}
-            onValueChange={value => setActiveTab(value as typeof activeTab)}
+            onValueChange={value => {
+              if (value !== activeTab) setAgentEditorTask(null);
+              setActiveTab(value as typeof activeTab);
+            }}
             orientation={wideMode ? 'vertical' : 'horizontal'}
             className={cn(
               wideMode
@@ -467,21 +485,16 @@ export function WorkspaceShell() {
                         key={activeSessionId}
                         activeSessionId={activeSessionId}
                         wideMode={wideMode}
-                        disabled={!workspace.hasApiKey}
                         onConfigureApiKey={() => openSettings()}
                         onToggleSidebar={() => setAgentSidebarOpen(prev => !prev)}
+                        onConfigurePlugin={() => openSettings('plugins')}
+                        galleryAccess={!galleryConfig.ready ? 'loading' : galleryConfig.mode === '3' ? 'disabled' : promptGallery.showPromptGallery ? 'allowed' : 'locked'}
+                        onUnlockGallery={promptGallery.requestPromptGalleryAccess}
+                        onOpenEditor={handleOpenAgentEditor}
                       />
                     </div>
                   </div>
                 )}
-              </TabsContent>
-
-              <TabsContent
-                value="draw-agent"
-                keepMounted
-                className={cn('flex-1 flex flex-col min-h-0', wideMode && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}
-              >
-                <DrawAgentWorkspace wideMode={wideMode} onOpenSettings={() => openSettings()} />
               </TabsContent>
 
               <TabsContent value="video-generation" keepMounted className={cn(wideMode ? 'space-y-6 xl:flex xl:min-h-0 xl:space-y-0' : 'space-y-3')}>
@@ -496,7 +509,7 @@ export function WorkspaceShell() {
                   </div>
                   <PluginHistoryList
                     wideMode={wideMode}
-                    active={activeTab === 'video-generation'}
+                    active
                     showToast={showToast}
                     onReuseParams={job => {
                       setVideoInitialJob(job);
@@ -507,21 +520,25 @@ export function WorkspaceShell() {
               </TabsContent>
 
               <TabsContent value="canvas" keepMounted className={cn('min-h-0', wideMode ? 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col' : 'space-y-6')}>
+                {activeTab === 'canvas' && agentEditorTask?.task.intent === 'canvas' && <Button variant="ghost" className="w-fit shrink-0 gap-2" onClick={() => void returnToAgent()}><ArrowLeft className="size-4" />{t('agent.workbench.returnToChat')}</Button>}
                 <CanvasWorkspace
                   wideMode={wideMode}
                   onConfigureApiKey={() => openSettings()}
                   onEnableWideMode={() => { if (!wideMode) toggleWideMode(); }}
                   showToast={showToast}
                   showPromptGallery={promptGallery.showPromptGallery}
+                  agentTask={agentEditorTask?.task.intent === 'canvas' ? agentEditorTask : undefined}
                 />
               </TabsContent>
 
               <TabsContent value="image-to-slice" keepMounted className={cn(wideMode ? 'space-y-6 xl:min-h-0 xl:flex xl:flex-col' : 'space-y-6')}>
+                {activeTab === 'image-to-slice' && agentEditorTask?.task.intent === 'slice' && <Button variant="ghost" className="w-fit shrink-0 gap-2" onClick={() => void returnToAgent()}><ArrowLeft className="size-4" />{t('agent.workbench.returnToChat')}</Button>}
                 <SliceWorkspace
                   wideMode={wideMode}
                   onConfigureApiKey={() => openSettings()}
                   onEnableWideMode={() => { if (!wideMode) toggleWideMode(); }}
                   showToast={showToast}
+                  agentTask={agentEditorTask?.task.intent === 'slice' ? agentEditorTask : undefined}
                 />
               </TabsContent>
 

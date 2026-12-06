@@ -72,11 +72,25 @@ describe('validateSvg', () => {
     expect(report.issues.some((issue) => issue.message.includes('结束标签'))).toBe(true);
   });
 
-  it('外部资源只给 warn', () => {
+  it('拒绝外部资源', () => {
     const svg = GOOD.replace('</svg>', '<image href="https://example.com/a.png" width="8" height="8"/></svg>');
     const report = validateSvg(svg, CANVAS);
-    expect(report.ok).toBe(true);
-    expect(report.issues.some((issue) => issue.level === 'warn')).toBe(true);
+    expect(report.ok).toBe(false);
+  });
+
+  it('保留 CSS 和 SMIL 动画', () => {
+    const svg = GOOD.replace('</svg>', '<style>@keyframes spin { to { opacity: 0 } }</style><animate attributeName="opacity" values="0;1" dur="1s"/></svg>');
+    expect(validateSvg(svg, CANVAS).ok).toBe(true);
+  });
+
+  it.each(['url(#paint)', 'url( #paint )', 'url("#paint")', "url( '#paint' )"])('允许本地 CSS 引用 %s', (reference) => {
+    const svg = GOOD.replace('</svg>', `<style>circle { fill: ${reference}; }</style><rect style='fill: ${reference.replaceAll("'", '&apos;')}'/></svg>`);
+    expect(validateSvg(svg, CANVAS).ok).toBe(true);
+  });
+
+  it('拒绝动画修改带命名空间的引用目标', () => {
+    const svg = GOOD.replace('</svg>', '<animate attributeName="xlink:href" values="#first;#second" dur="1s"/></svg>');
+    expect(validateSvg(svg, CANVAS).ok).toBe(false);
   });
 });
 

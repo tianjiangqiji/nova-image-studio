@@ -43,12 +43,14 @@ import type { SliceWorkspaceDraft } from '@/lib/slice-types';
 import { SliceEditor } from './SliceEditor';
 import { WebReplicaWorkspace } from './WebReplicaWorkspace';
 import { useSliceStore } from './stores/use-slice-store';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 type SliceWorkspaceProps = {
   wideMode?: boolean;
   onConfigureApiKey: () => void;
   onEnableWideMode: () => void;
   showToast: (message: string, type: 'success' | 'error' | 'info') => void;
+  agentTask?: AgentWorkbenchBinding;
 };
 
 // 读取图片宽高，用于 createWorkspace 的 screen 参数。
@@ -74,7 +76,7 @@ async function readImageDimensions(blob: Blob): Promise<{ width: number; height:
   }
 }
 
-export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast }: SliceWorkspaceProps) {
+export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast, agentTask }: SliceWorkspaceProps) {
   const { t: tr } = useI18n();
   const hydrated = useSliceStore((s) => s.hydrated);
   const workspaces = useSliceStore((s) => s.workspaces);
@@ -101,6 +103,74 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
   const [activeSubTab, setActiveSubTab] = useState<'slice' | 'web-replica'>('slice');
   const [subTabBusy, setSubTabBusy] = useState(false);
   const previousWorkspaceId = useRef<string | null>(null);
+  const appliedTaskIds = useRef(new Set<string>());
+  const previousTaskId = useRef<string | null>(null);
+  const currentTaskId = useRef<string | null>(null);
+  const taskWorkspaces = useRef(new Map<string, string>());
+
+  useEffect(() => {
+    if (!agentTask) {
+      previousTaskId.current = null;
+      currentTaskId.current = null;
+      return;
+    }
+    currentTaskId.current = agentTask.task.id;
+    if (!hydrated || !wideMode) return;
+    const entering = previousTaskId.current !== agentTask.task.id;
+    previousTaskId.current = agentTask.task.id;
+    if (appliedTaskIds.current.has(agentTask.task.id)) {
+      if (entering && agentTask.task.resourceId && !activeWorkspaceId && workspaces.some((workspace) => workspace.id === agentTask.task.resourceId)) {
+        const id = agentTask.task.resourceId;
+        void openWorkspace(id, true).then(() => {
+          if (useSliceStore.getState().activeWorkspaceId === id) taskWorkspaces.current.set(agentTask.task.id, id);
+        }).catch((error: unknown) => agentTask.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('slice.createWsFailed') }));
+      }
+      return;
+    }
+    appliedTaskIds.current.add(agentTask.task.id);
+    const { task, images, onUpdate } = agentTask;
+    const report = onUpdate;
+    const target = task.resourceId || task.target;
+    const matches = target ? workspaces.filter((workspace) => workspace.id === target || workspace.note === target) : [];
+    if (matches.length === 1) {
+      if (!activeWorkspaceId) void openWorkspace(matches[0].id, true).then(() => {
+        if (useSliceStore.getState().activeWorkspaceId !== matches[0].id) return;
+        taskWorkspaces.current.set(task.id, matches[0].id);
+        if (task.status === 'pending') report({ status: 'review', resourceId: matches[0].id });
+      }).catch((error: unknown) => report({ status: 'failed', error: error instanceof Error ? error.message : tr('slice.createWsFailed') }));
+      else if (activeWorkspaceId === matches[0].id) {
+        taskWorkspaces.current.set(task.id, matches[0].id);
+        if (task.status === 'pending') report({ status: 'review', resourceId: matches[0].id });
+      } else if (task.status === 'pending') report({ status: 'review' });
+      return;
+    }
+    if (target || activeWorkspaceId || task.status !== 'pending' || (task.action && !['create', 'import', 'split'].includes(task.action))) {
+      if (task.status === 'pending') report({ status: 'review' });
+      return;
+    }
+    const selected = images.filter((image) => task.imageIds.includes(image.id));
+    if (selected.length !== 1 || task.imageIds.length !== 1) {
+      if (task.status === 'pending') report({ status: 'review' });
+      return;
+    }
+    report({ status: 'running' });
+    void (async () => {
+      try {
+        const response = await fetch(selected[0].dataUrl);
+        if (!response.ok) throw new Error(tr('slice.invalidImageFile'));
+        const blob = await response.blob();
+        const dims = await readImageDimensions(blob);
+        if (!dims) throw new Error(tr('slice.invalidImageFile'));
+        const sizeError = describeSourceImageSizeError(dims.width, dims.height);
+        if (sizeError) throw new Error(sizeError);
+        const id = await createWorkspace(blob, dims, true, () => currentTaskId.current === task.id);
+        taskWorkspaces.current.set(task.id, id);
+        report({ status: 'review', resourceId: id });
+      } catch (error) {
+        report({ status: 'failed', error: error instanceof Error ? error.message : tr('slice.createWsFailed') });
+      }
+    })();
+  }, [agentTask, hydrated, wideMode, workspaces, activeWorkspaceId, openWorkspace, createWorkspace, tr]);
 
   // 切换工作区时重置到「图片拆图」子 tab，保留原有的切图优先入口。
   useEffect(() => {
@@ -125,16 +195,21 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
     try {
       const dims = await readImageDimensions(file);
       if (!dims) {
+        agentTask?.onUpdate({ status: 'failed', error: tr('slice.invalidImageFile') });
         showToast(tr('slice.invalidImageFile'), 'error');
         return;
       }
       const sizeError = describeSourceImageSizeError(dims.width, dims.height);
       if (sizeError) {
+        agentTask?.onUpdate({ status: 'failed', error: sizeError });
         showToast(sizeError, 'error');
         return;
       }
-      await createWorkspace(file, dims);
+      const id = await createWorkspace(file, dims);
+      if (agentTask) taskWorkspaces.current.set(agentTask.task.id, id);
+      agentTask?.onUpdate({ status: 'review', resourceId: id });
     } catch {
+      agentTask?.onUpdate({ status: 'failed', error: tr('slice.createWsFailed') });
       showToast(tr('slice.createWsFailed'), 'error');
     }
   };
@@ -145,22 +220,28 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
     try {
       const blob = await getAssetBlob(asset.id);
       if (!blob) {
+        agentTask?.onUpdate({ status: 'failed', error: tr('slice.assetReadFailed') });
         showToast(tr('slice.assetReadFailed'), 'error');
         return;
       }
       const dims = await readImageDimensions(blob);
       if (!dims) {
+        agentTask?.onUpdate({ status: 'failed', error: tr('slice.readDimFailed') });
         showToast(tr('slice.readDimFailed'), 'error');
         return;
       }
       const sizeError = describeSourceImageSizeError(dims.width, dims.height);
       if (sizeError) {
+        agentTask?.onUpdate({ status: 'failed', error: sizeError });
         showToast(sizeError, 'error');
         return;
       }
-      await createWorkspace(blob, dims);
+      const id = await createWorkspace(blob, dims);
+      if (agentTask) taskWorkspaces.current.set(agentTask.task.id, id);
+      agentTask?.onUpdate({ status: 'review', resourceId: id });
       setAssetPickerOpen(false);
     } catch {
+      agentTask?.onUpdate({ status: 'failed', error: tr('slice.createWsFailed') });
       showToast(tr('slice.createWsFailed'), 'error');
     } finally {
       setBusy(false);
@@ -172,7 +253,7 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
     setBusy(true);
     try {
       const imported = await importSliceWorkspacePackage(file);
-      await createWorkspace(imported.sourceBlob, imported.screen);
+      const id = await createWorkspace(imported.sourceBlob, imported.screen);
       const created = useSliceStore.getState().activeWorkspace;
       if (!created) throw new Error(tr('slice.createImportWsFailed'));
       await updateActiveWorkspace((draft) => {
@@ -183,11 +264,16 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
         // 工作区列表直接显示源图的模糊缩略图，避免导入后卡片没有预览。
         draft.thumbnailBlobKey = draft.sourceImageBlobKey || null;
       });
+      if (agentTask) {
+        taskWorkspaces.current.set(agentTask.task.id, id);
+        agentTask.onUpdate({ status: 'review', resourceId: id });
+      }
       showToast(
         imported.replicaFiles ? tr('slice.importedFullPkg') : tr('slice.importedSlicePkg'),
         'success',
       );
     } catch (err) {
+      agentTask?.onUpdate({ status: 'failed', error: err instanceof Error ? err.message : tr('slice.importPkgFailed') });
       showToast(err instanceof Error ? err.message : tr('slice.importPkgFailed'), 'error');
     } finally {
       setBusy(false);
@@ -198,8 +284,10 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
   const handleExport = async (kind: ExportKind) => {
     const ws = useSliceStore.getState().activeWorkspace;
     if (!ws) return;
+    const task = agentTask && taskWorkspaces.current.get(agentTask.task.id) === ws.id ? agentTask : undefined;
     const visibleAssets = ws.assets.filter((asset) => !asset.hidden);
     if (visibleAssets.length === 0) {
+      task?.onUpdate({ status: 'failed', resourceId: ws.id, error: tr('slice.noSlicesToExport') });
       showToast(tr('slice.noSlicesToExport'), 'error');
       return;
     }
@@ -207,14 +295,17 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
       (asset) => asset.source === 'ai-background' && !asset.aiCompleted,
     );
     if (incompleteAiAsset) {
+      task?.onUpdate({ status: 'failed', resourceId: ws.id, error: tr('slice.aiBgIncomplete', { name: incompleteAiAsset.name || tr('slice.unnamed') }) });
       showToast(tr('slice.aiBgIncomplete', { name: incompleteAiAsset.name || tr('slice.unnamed') }), 'error');
       return;
     }
     if (visibleAssets.some((asset) => !asset.currentBlobKey)) {
+      task?.onUpdate({ status: 'failed', resourceId: ws.id, error: tr('slice.missingSliceData') });
       showToast(tr('slice.missingSliceData'), 'error');
       return;
     }
     if ((kind === 'web' || kind === 'full') && !resolveReplicaFiles(ws)?.['index.html'].trim()) {
+      task?.onUpdate({ status: 'failed', resourceId: ws.id, error: tr('slice.replicaNotGenerated') });
       showToast(tr('slice.replicaNotGenerated'), 'error');
       return;
     }
@@ -237,7 +328,9 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
           showToast(tr('slice.exportedFullPkg'), 'success');
         }
       }
+      task?.onUpdate({ status: 'completed', resourceId: ws.id });
     } catch (err) {
+      task?.onUpdate({ status: 'failed', resourceId: ws.id, error: err instanceof Error ? err.message : tr('slice.exportFailed') });
       showToast(err instanceof Error ? err.message : tr('slice.exportFailed'), 'error');
     } finally {
       setExportBusy(false);
@@ -424,7 +517,7 @@ export function SliceWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, 
             <WorkspaceCard
               key={workspace.id}
               workspace={workspace}
-              onOpen={() => void openWorkspace(workspace.id)}
+              onOpen={() => { void openWorkspace(workspace.id).then(() => { if (agentTask && useSliceStore.getState().activeWorkspaceId === workspace.id) { taskWorkspaces.current.set(agentTask.task.id, workspace.id); agentTask.onUpdate({ status: 'review', resourceId: workspace.id }); } }); }}
               onCopy={() => void copyWorkspace(workspace.id)}
               onRename={(note) => void updateWorkspaceNote(workspace.id, note)}
               onDelete={() => setDeleteId(workspace.id)}

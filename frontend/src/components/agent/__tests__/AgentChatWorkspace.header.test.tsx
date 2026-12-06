@@ -9,8 +9,14 @@ vi.mock('@/hooks/useAgentChat', () => ({
     phase: 'idle',
     ready: true,
     hasApiKey: true,
-    sendMessage: vi.fn(),
+    sendMessage: vi.fn(async () => null),
     clearContext: vi.fn(),
+    textModels: [{ id: 'one', protocol: 'openai-responses', modelId: 'gpt-5.4', name: 'GPT', apiKey: 'test', baseUrl: 'https://example.com' }],
+    effectiveTextModel: { id: 'one', protocol: 'openai-responses', modelId: 'gpt-5.4', name: 'GPT', apiKey: 'test', baseUrl: 'https://example.com' },
+    textModelId: '',
+    setTextModelId: vi.fn(),
+    reasoningEffort: 'medium',
+    setReasoningEffort: vi.fn(),
   }),
 }));
 
@@ -24,6 +30,7 @@ vi.mock('@/lib/gemini-config', async importOriginal => {
 
 vi.mock('@/lib/agent-context-store', () => ({
   getAgentImageBytes: vi.fn(),
+  getAgentSessionGeneration: () => 0,
 }));
 
 describe('AgentChatWorkspace Header', () => {
@@ -42,5 +49,14 @@ describe('AgentChatWorkspace Header', () => {
 
     fireEvent.click(toggleButton);
     expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the text model and reasoning effort selectors', () => {
+    render(<AgentChatWorkspace activeSessionId="default" />);
+
+    expect(screen.getByTitle('选择 Agent 使用的文本模型')).toBeInTheDocument();
+    expect(screen.getByTitle('思考程度（越高越慢，推理更充分）')).toBeInTheDocument();
+    expect(screen.getByText('跟随默认 · GPT')).toBeInTheDocument();
+    expect(screen.getByText('思考：中')).toBeInTheDocument();
   });
 });

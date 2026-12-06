@@ -2,13 +2,14 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGifWorkflow, type SubmitInput } from '@/hooks/useGifWorkflow';
-import { createNovaTask, type NovaTaskResponse } from '@/lib/ccode-task-client';
+import { createNovaTask, getNovaTask, type NovaTaskResponse } from '@/lib/ccode-task-client';
 import { novaTaskSocket } from '@/lib/ccode-task-socket';
 import { loadGifTemplate, saveActiveGifJob } from '@/lib/gif-job-store';
 import { resolveImagePayloadToBlob } from '@/lib/image-actions';
 import { encodeGifFromGrid } from '@/lib/gif-encoder';
 import { inspectNativeGif } from '@/lib/native-gif';
-import { deleteStoredBlobs } from '@/lib/image-downloader';
+import { deleteStoredBlobs, downloadAndStoreImages, getStoredBlob, storeImageBlob } from '@/lib/image-downloader';
+import { discardAgentWorkbenchTask } from '@/lib/agent-workbench';
 
 vi.mock('@/lib/ccode-task-client', () => ({ createNovaTask: vi.fn().mockResolvedValue('server-1'), ackNovaTask: vi.fn(), getNovaTask: vi.fn(), resolveImageTaskProvider: vi.fn((modelId: string) => ({ apiKey: 'test-key', baseUrl: 'https://custom.example.test', protocol: 'openai', modelId })) }));
 vi.mock('@/lib/ccode-task-socket', () => ({ novaTaskSocket: { subscribeTask: vi.fn(() => vi.fn()) } }));
@@ -18,6 +19,7 @@ vi.mock('@/lib/image-downloader', () => ({
   downloadAndStoreImages: vi.fn().mockResolvedValue({ successCount: 1, blobUrls: ['blob:result'] }),
   resolveStoredImageRef: vi.fn().mockResolvedValue({ image: 'blob:restored', blobUrl: 'blob:restored' }),
   makeStoredBlobRef: (id: string) => `IDB:${id}-0`, revokeBlobUrls: vi.fn(), deleteStoredBlobs: vi.fn(),
+  storeImageBlob: vi.fn().mockResolvedValue(undefined), getStoredBlob: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('@/lib/gif-job-store', async original => ({
   ...await original<typeof import('@/lib/gif-job-store')>(),
@@ -41,6 +43,168 @@ async function complete() {
 }
 
 describe('native GIF workflow', () => {
+  it('waits for a late download and removes its bytes when discarding', async () => {
+    let finish!: (result: Awaited<ReturnType<typeof downloadAndStoreImages>>) => void;
+    vi.mocked(downloadAndStoreImages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const scope = JSON.stringify(['session', 'discard-download']);
+    const first = renderHook(() => useGifWorkflow(scope));
+    await act(async () => first.result.current.submitGrid({ ...input, nativeGif: false }));
+    const jobId = first.result.current.job!.id;
+    await complete();
+    first.unmount();
+    let discarded!: Promise<void>;
+    await act(async () => { discarded = discardAgentWorkbenchTask({ id: 'discard-download', intent: 'gif', prompt: '', imageIds: [], status: 'running' }, 'session').catch(() => {}); });
+    await act(async () => { finish({ successCount: 1, failCount: 0, items: [], blobUrls: ['blob:late'] }); await discarded; });
+    expect(deleteStoredBlobs).toHaveBeenCalledWith(jobId, 2);
+    const restored = renderHook(() => useGifWorkflow(scope));
+    await act(async () => {});
+    expect(restored.result.current.job).toBeNull();
+  });
+  it('stops the background subscription and ignores updates after task deletion', async () => {
+    const scope = JSON.stringify(['session', 'discard-subscription']);
+    const unsubscribe = vi.fn();
+    vi.mocked(novaTaskSocket.subscribeTask).mockReturnValueOnce(unsubscribe);
+    const first = renderHook(() => useGifWorkflow(scope));
+    await act(async () => first.result.current.submitGrid(input));
+    const callback = vi.mocked(novaTaskSocket.subscribeTask).mock.calls.at(-1)![1];
+    first.unmount();
+    await act(async () => { await discardAgentWorkbenchTask({ id: 'discard-subscription', intent: 'gif', prompt: '', imageIds: [], status: 'running' }, 'session').catch(() => {}); });
+    expect(unsubscribe).toHaveBeenCalled();
+    await act(async () => callback({ id: 'server-1', status: 'processing' } as NovaTaskResponse));
+    const restored = renderHook(() => useGifWorkflow(scope));
+    await act(async () => {});
+    expect(restored.result.current.job).toBeNull();
+  });
+
+  it('does not recreate a deleted scope when its submission returns', async () => {
+    let finish!: (id: string) => void;
+    vi.mocked(createNovaTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const scope = JSON.stringify(['session', 'discard-submit']);
+    const first = renderHook(() => useGifWorkflow(scope));
+    let submission!: Promise<void>;
+    await act(async () => { submission = first.result.current.submitGrid(input); });
+    first.unmount();
+    await act(async () => { await discardAgentWorkbenchTask({ id: 'discard-submit', intent: 'gif', prompt: '', imageIds: [], status: 'running' }, 'session').catch(() => {}); });
+    await act(async () => { finish('late'); await submission; });
+    const restored = renderHook(() => useGifWorkflow(scope));
+    await act(async () => {});
+    expect(restored.result.current.job).toBeNull();
+    expect(novaTaskSocket.subscribeTask).not.toHaveBeenCalled();
+  });
+  it('keeps a scoped subscription after unmount and restores the background result', async () => {
+    const unsubscribe = vi.fn();
+    vi.mocked(novaTaskSocket.subscribeTask).mockReturnValueOnce(unsubscribe);
+    const first = renderHook(() => useGifWorkflow('background'));
+    await act(async () => first.result.current.submitGrid({ ...input, nativeGif: false }));
+    const callback = vi.mocked(novaTaskSocket.subscribeTask).mock.calls.at(-1)![1];
+    first.unmount();
+    expect(unsubscribe).not.toHaveBeenCalled();
+    await act(async () => callback({ id: 'server-1', status: 'completed', result: { images: ['URL:/api/result'] } } as NovaTaskResponse));
+    expect(unsubscribe).toHaveBeenCalled();
+    const restored = renderHook(() => useGifWorkflow('background'));
+    await waitFor(() => expect(restored.result.current.job?.status).toBe('review_grid'));
+  });
+
+  it('replaces the background subscription when the scoped workspace remounts', async () => {
+    const unsubscribe = vi.fn();
+    vi.mocked(novaTaskSocket.subscribeTask).mockReturnValueOnce(unsubscribe);
+    vi.mocked(getNovaTask).mockResolvedValueOnce({ id: 'server-1', status: 'processing' } as NovaTaskResponse);
+    const first = renderHook(() => useGifWorkflow('handoff'));
+    await act(async () => first.result.current.submitGrid(input));
+    first.unmount();
+    renderHook(() => useGifWorkflow('handoff'));
+    await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+    await waitFor(() => expect(novaTaskSocket.subscribeTask).toHaveBeenCalledTimes(2));
+  });
+  it('does not restore a reset job when a manual sync returns late', async () => {
+    let finish!: (task: NovaTaskResponse) => void;
+    vi.mocked(getNovaTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useGifWorkflow('late-sync'));
+    await act(async () => result.current.submitGrid(input));
+    let sync!: Promise<void>;
+    await act(async () => { sync = result.current.refreshFromServer(); });
+    await act(async () => result.current.resetJob());
+    await act(async () => { finish({ id: 'server-1', status: 'processing' } as NovaTaskResponse); await sync; });
+    expect(result.current.job).toBeNull();
+    const restored = renderHook(() => useGifWorkflow('late-sync'));
+    await act(async () => {});
+    expect(restored.result.current.job).toBeNull();
+  });
+
+  it('ignores a submission response after reset and a replacement submission', async () => {
+    let finish!: (id: string) => void;
+    vi.mocked(createNovaTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useGifWorkflow('late-submit'));
+    let submission!: Promise<void>;
+    await act(async () => { submission = result.current.submitGrid(input); });
+    await act(async () => result.current.resetJob());
+    await act(async () => result.current.submitGrid({ ...input, prompt: 'replacement' }));
+    await act(async () => { finish('late'); await submission; });
+    expect(result.current.job).toMatchObject({ prompt: 'replacement', serverTaskId: 'server-1' });
+  });
+  it('recovers a submission whose task ID arrives after the workspace closes', async () => {
+    let finish!: (id: string) => void;
+    vi.mocked(createNovaTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getNovaTask).mockResolvedValue({ id: 'later', status: 'processing' } as NovaTaskResponse);
+    const first = renderHook(() => useGifWorkflow('pending'));
+    let submission!: Promise<void>;
+    await act(async () => { submission = first.result.current.submitGrid(input); });
+    first.unmount();
+    const reopened = renderHook(() => useGifWorkflow('pending'));
+    await waitFor(() => expect(reopened.result.current.job?.status).toBe('generating_grid'));
+    await act(async () => { finish('later'); await submission; });
+    await waitFor(() => expect(reopened.result.current.job?.serverTaskId).toBe('later'));
+    expect(createNovaTask).toHaveBeenCalledOnce();
+    expect(getNovaTask).toHaveBeenCalledWith('later');
+  });
+
+  it('stores the encoded GIF and restores its bytes after reopening', async () => {
+    vi.mocked(encodeGifFromGrid).mockResolvedValue(gifBlob);
+    vi.mocked(storeImageBlob).mockResolvedValue(undefined);
+    vi.mocked(getStoredBlob).mockResolvedValue(gifBlob);
+    const first = renderHook(() => useGifWorkflow('encoded'));
+    await act(async () => first.result.current.submitGrid({ ...input, nativeGif: false }));
+    await complete();
+    await waitFor(() => expect(first.result.current.job?.status).toBe('review_grid'));
+    await act(async () => first.result.current.encodeGif(input));
+    expect(storeImageBlob).toHaveBeenCalledWith(first.result.current.job?.id, 1, gifBlob);
+    first.unmount();
+    const restored = renderHook(() => useGifWorkflow('encoded'));
+    await waitFor(() => expect(restored.result.current.gifBlob).toBe(gifBlob));
+    expect(restored.result.current.job?.status).toBe('done');
+  });
+
+  it('keeps an in-progress encode attached to its task across close and reopen', async () => {
+    let finish!: (blob: Blob) => void;
+    vi.mocked(encodeGifFromGrid).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(getStoredBlob).mockResolvedValue(gifBlob);
+    const first = renderHook(() => useGifWorkflow('encoding'));
+    await act(async () => first.result.current.submitGrid({ ...input, nativeGif: false }));
+    await complete();
+    await waitFor(() => expect(first.result.current.job?.status).toBe('review_grid'));
+    let encoding!: Promise<void>;
+    await act(async () => { encoding = first.result.current.encodeGif(input); });
+    first.unmount();
+    const restored = renderHook(() => useGifWorkflow('encoding'));
+    await waitFor(() => expect(restored.result.current.job?.status).toBe('generating_gif'));
+    await act(async () => { finish(gifBlob); await encoding; });
+    await waitFor(() => expect(restored.result.current.job?.status).toBe('done'));
+    await waitFor(() => expect(restored.result.current.gifBlob).toBe(gifBlob));
+  });
+  it('keeps agent jobs separate from each other and the ordinary workspace', async () => {
+    const first = renderHook(() => useGifWorkflow('session:first'));
+    const second = renderHook(() => useGifWorkflow('session:second'));
+    const ordinary = renderHook(() => useGifWorkflow());
+    await act(async () => first.result.current.submitGrid(input));
+    await act(async () => second.result.current.submitGrid({ ...input, prompt: 'second' }));
+    expect(first.result.current.job?.prompt).toBe(input.prompt);
+    expect(second.result.current.job?.prompt).toBe('second');
+    expect(ordinary.result.current.job).toBeNull();
+    act(() => first.result.current.updateJobStatus('review_grid'));
+    first.unmount();
+    const restored = renderHook(() => useGifWorkflow('session:first'));
+    await waitFor(() => expect(restored.result.current.job?.prompt).toBe(input.prompt));
+  });
   it('defaults 2.6 to native mode, skips the template and directly preserves animated GIF bytes', async () => {
     const { result } = renderHook(useGifWorkflow);
     await act(async () => result.current.submitGrid(input));

@@ -1,9 +1,6 @@
 // SVG 交付物的提取、校验、修补与预览处理。
 //
-// 刻意不做 DOM 解析：校验只需要「根元素 + 画布尺寸 + 不能有脚本」这几条硬约束，
-// 正则足以覆盖，而且能在 Node（vitest）里跑。
-// 预览统一走 <img src="data:image/svg+xml,...">，SVG 里的脚本没有执行环境，
-// 模型写进来的 <script> 只会被当作未知元素忽略。
+// 使用 DOMParser 校验 XML 结构、命名空间和引用，预览使用图片模式隔离 SVG。
 
 import type { DrawCanvasSpec } from './types';
 
@@ -79,6 +76,35 @@ export function validateSvg(svg: string, canvas: DrawCanvasSpec): SvgReport {
   let viewBox: string | null = null;
   let width: number | null = null;
   let height: number | null = null;
+
+  if (source) {
+    const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (doc.doctype || doc.querySelector('parsererror') || root.localName !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg') {
+      issues.push({ level: 'error', message: 'SVG XML 结构或命名空间无效' });
+    }
+    for (const element of Array.from(doc.querySelectorAll('*'))) {
+      const name = element.localName.toLowerCase();
+      if (element.namespaceURI !== 'http://www.w3.org/2000/svg' || ['script', 'foreignobject', 'iframe', 'object', 'embed', 'audio', 'video'].includes(name)) {
+        issues.push({ level: 'error', message: 'SVG 包含不允许的元素' });
+      }
+      for (const attribute of Array.from(element.attributes)) {
+        const attr = attribute.localName.toLowerCase();
+        const value = attribute.value.trim();
+        if (attr.startsWith('on') || ((attr === 'href' || attr === 'src') && value && !value.startsWith('#')) ||
+          (attr === 'attributename' && /^(?:[^:]+:)?(?:on|href|src)/i.test(value)) ||
+          /(?:javascript\s*:|@import|\\|url\s*\((?!\s*['"]?#))/i.test(value)) {
+          issues.push({ level: 'error', message: 'SVG 包含不允许的属性或外部引用' });
+        }
+      }
+      if (name === 'style' && /(?:@import|\\|url\s*\((?!\s*['"]?#))/i.test(element.textContent || '')) {
+        issues.push({ level: 'error', message: 'SVG 样式包含不允许的外部引用' });
+      }
+    }
+    if (Array.from(doc.childNodes).some(node => node.nodeType === Node.PROCESSING_INSTRUCTION_NODE)) {
+      issues.push({ level: 'error', message: 'SVG 不允许处理指令' });
+    }
+  }
 
   if (!source) {
     issues.push({ level: 'error', message: 'SVG 为空' });
@@ -163,9 +189,10 @@ export function applySvgFrameVisibility(svg: string, activeFrame: number): strin
   return svg.replace(/<g\b[^>]*data-frame\s*=\s*("[^"]*"|'[^']*')[^>]*>/gi, (tag) => {
     const raw = /data-frame\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     const index = Number.parseInt(raw?.[1] ?? raw?.[2] ?? '', 10);
-    const withoutStyle = tag.replace(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/i, '');
     const visible = index === activeFrame;
-    return withoutStyle.replace(/>$/, visible ? '>' : ' style="display:none">');
+    if (visible) return tag;
+    if (/\sstyle\s*=/.test(tag)) return tag.replace(/(\sstyle\s*=\s*["'])([^"']*)/i, '$1$2;display:none');
+    return tag.replace(/>$/, ' style="display:none">');
   });
 }
 

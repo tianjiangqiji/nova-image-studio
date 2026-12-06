@@ -3,6 +3,8 @@ import { StrictMode, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAgentChat } from '../useAgentChat';
 import { AgentChatWorkspace } from '@/components/agent/AgentChatWorkspace';
+import { createEmptyArtifact } from '@/lib/draw-agent/blank';
+import { addPluginJob, removePluginJob, updatePluginJob, type PluginJob } from '@/lib/plugin-job-store';
 
 const sessionGeneration = vi.hoisted(() => ({ value: 0 }));
 const store = vi.hoisted(() => ({
@@ -31,6 +33,8 @@ const store = vi.hoisted(() => ({
   clearPendingGeneration: vi.fn(),
   clearPendingGenerationTasks: vi.fn(),
   sweepAgentOrphanBlobsOnce: vi.fn(() => Promise.resolve(0)),
+  subscribeAgentWorkbenchMessages: vi.fn(() => () => {}),
+  updateAgentWorkbenchMessage: vi.fn(async () => {}),
 }));
 const client = vi.hoisted(() => ({
   streamAgentChat: vi.fn(),
@@ -46,6 +50,8 @@ const imageDownloader = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/agent-context-store', () => store);
+const intentRouter = vi.hoisted(() => ({ routeAgentIntent: vi.fn() }));
+vi.mock('@/lib/agent-router', () => intentRouter);
 vi.mock('@/lib/settings-storage', () => ({
   hasAnyApiKey: vi.fn(() => true),
   loadJsonFromStorage: vi.fn(() => ({})),
@@ -71,6 +77,8 @@ vi.mock('@/lib/model-capabilities', () => ({
 vi.mock('@/lib/nova-models', () => ({
   MODEL_REGISTRY_UPDATED_EVENT: 'nova-model-registry-updated',
   getCompleteImageModels: vi.fn(() => []),
+  getCompleteTextModels: vi.fn(() => []),
+  getTextModelById: vi.fn(() => undefined),
   getDefaultImageModel: vi.fn(() => undefined),
   getImageModelById: vi.fn(() => undefined),
   loadRegistry: vi.fn(() => ({})),
@@ -84,10 +92,12 @@ vi.mock('@/lib/agent-cdp-tools', () => ({
 }));
 vi.mock('@/lib/model-endpoints', () => ({
   getDefaultConfiguredTextModel: vi.fn(() => ({
+    id: 'text-default',
+    name: 'Text Default',
     apiKey: 'test-key',
     baseUrl: 'https://example.test',
     modelId: 'test-text-model',
-    protocol: 'openai-compatible',
+    protocol: 'openai-chat-completions',
   })),
 }));
 vi.mock('@/lib/nova-text-protocol', () => ({ supportsAgentNativeWebSearch: vi.fn(() => false) }));
@@ -147,6 +157,7 @@ describe('useAgentChat session binding', () => {
   beforeEach(() => {
     sessionGeneration.value = 0;
     vi.clearAllMocks();
+    intentRouter.routeAgentIntent.mockImplementation(async (text: string) => ({ intent: 'chat', confidence: 1, source: 'model', prompt: text }));
     store.loadAgentSession.mockResolvedValue({
       messages: [{ id: 'message-1', role: 'assistant', text: 'existing', createdAt: 1 }],
       images: [{
@@ -198,6 +209,7 @@ describe('useAgentChat session binding', () => {
     expect(store.putMessage).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'context-divider' }),
       'session-42',
+      0,
     );
 
     await act(async () => {
@@ -245,7 +257,7 @@ describe('useAgentChat session binding', () => {
     const { result } = renderHook(() => useAgentChat('session-42'));
     await waitFor(() => expect(result.current.ready).toBe(true));
 
-    let send!: Promise<void>;
+    let send!: Promise<string | null>;
     act(() => {
       send = result.current.sendMessage('旧请求', [{
         id: 'upload-hash',
@@ -338,6 +350,65 @@ describe('useAgentChat session binding', () => {
 
     expect(result.current.messages).toEqual(originalMessages);
     expect(store.deleteMessages).not.toHaveBeenCalled();
+  });
+
+  it('preserves a closed drawing boundary when restoring the session', async () => {
+    const artifact = createEmptyArtifact('svg', 'static');
+    const drawing = { id: 'drawing', role: 'assistant' as const, text: 'Draft', drawArtifact: artifact, createdAt: 1 };
+    store.loadAgentSession.mockResolvedValueOnce({ messages: [drawing], images: [], imageModel: null });
+    const first = renderHook(() => useAgentChat('drawing-session'));
+    await waitFor(() => expect(first.result.current.ready).toBe(true));
+    expect(first.result.current.drawArtifact).toEqual(artifact);
+    act(() => first.result.current.clearDrawArtifact());
+    expect(first.result.current.drawArtifact).toBeNull();
+    expect(first.result.current.messages[0]).toEqual(drawing);
+    const closed = first.result.current.messages.at(-1);
+    expect(closed).toMatchObject({ role: 'system-note', drawArtifact: null });
+    expect(store.putMessage).toHaveBeenCalledWith(closed, 'drawing-session', 0);
+    first.unmount();
+    store.loadAgentSession.mockResolvedValueOnce({ messages: [drawing, closed], images: [], imageModel: null });
+    const restored = renderHook(() => useAgentChat('drawing-session'));
+    await waitFor(() => expect(restored.result.current.ready).toBe(true));
+    expect(restored.result.current.drawArtifact).toBeNull();
+  });
+
+  it('ignores late replies and prevents history mutations during a streamed turn', async () => {
+    const { result } = renderHook(() => useAgentChat('session-42'));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => result.current.sendMessage('first', []));
+    const callbacks = client.streamAgentChat.mock.calls[0][1];
+    act(() => result.current.deleteMessage('message-1'));
+    expect(store.deleteMessages).not.toHaveBeenCalled();
+    act(() => result.current.stopStreaming());
+    await act(async () => result.current.sendMessage('second', []));
+    act(() => callbacks.onDone('late reply', null));
+    expect(result.current.messages.some(message => message.text === 'late reply')).toBe(false);
+    expect(result.current.phase).toBe('streaming');
+  });
+
+  it('updates a video task from the job store while its workbench is closed', async () => {
+    const job: PluginJob = {
+      id: 'agent-video-test', status: 'processing', pluginId: 'plugin', pluginName: 'Plugin', pluginVersion: '1',
+      model: 'model', modelLabel: 'Model', prompt: 'video', facets: {}, fields: {}, paramSummary: [],
+      estimatedCost: null, currency: 'USD', createdAt: new Date().toISOString(),
+    };
+    addPluginJob(job);
+    store.loadAgentSession.mockResolvedValueOnce({
+      messages: [{ id: 'video-message', role: 'assistant', text: 'video', createdAt: 1,
+        workbench: { id: 'video-task', intent: 'video', prompt: 'video', status: 'running', resourceId: job.id, imageIds: [] } }],
+      images: [], imageModel: null,
+    });
+    const { result, unmount } = renderHook(() => useAgentChat('video-session'));
+    try {
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      act(() => updatePluginJob(job.id, { status: 'completed', assets: [{ kind: 'video', url: 'https://example.test/result.mp4' }] }));
+      await waitFor(() => expect(store.updateAgentWorkbenchMessage).toHaveBeenCalledWith('video-session', 'video-message', {
+        status: 'completed', result: 'https://example.test/result.mp4', error: undefined,
+      }));
+    } finally {
+      unmount();
+      removePluginJob(job.id);
+    }
   });
 
   it('restores the mounted state after StrictMode effect replay', async () => {

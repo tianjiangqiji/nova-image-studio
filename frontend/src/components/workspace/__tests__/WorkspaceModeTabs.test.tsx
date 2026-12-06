@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Tabs } from '@/components/ui/tabs';
 import { WorkspaceModeTabs } from '../WorkspaceModeTabs';
 
@@ -12,7 +12,6 @@ describe('WorkspaceModeTabs', () => {
     );
 
     expect(screen.getByRole('tab', { name: /Agent/i })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /绘图/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /生图工作台/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /视频工作台/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /无限画布/i })).toBeInTheDocument();
@@ -61,7 +60,7 @@ describe('WorkspaceModeTabs', () => {
     };
 
     // Mock clientWidth on container to be narrow (e.g. 700px, where 9 tabs * 110px = 990px > 700px)
-    let containerWidth = 700;
+    const containerWidth = 700;
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
       configurable: true,
       get() {
@@ -132,7 +131,7 @@ describe('WorkspaceModeTabs', () => {
 
     const tabsList = container.querySelector('[data-slot="tabs-list"]');
     expect(tabsList?.className).toContain('sm:grid');
-    expect(tabsList?.className).toContain('sm:grid-cols-9');
+    expect(tabsList?.className).toContain('sm:grid-cols-8');
 
     HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
   });

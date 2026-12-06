@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { hasAnyApiKey } from '@/lib/settings-storage';
 import { generateUUID } from '@/lib/uuid';
 import { getLocale, t } from '@/lib/i18n';
 import { createNovaTask, getNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
@@ -17,13 +16,17 @@ import type { ModelId } from '@/lib/gemini-config';
 import {
   MODEL_REGISTRY_UPDATED_EVENT,
   getCompleteImageModels,
+  getCompleteTextModels,
   getDefaultImageModel,
   getImageModelById,
+  getTextModelById,
   loadRegistry,
+  type TextModelConfig,
 } from '@/lib/nova-models';
 import {
   streamAgentChat,
   describeImage,
+  type AgentReasoningEffort,
   type StreamAgentHandle,
 } from '@/lib/agent-chat-client';
 import { executeAgentCdpTool, purgeCdpProductImages } from '@/lib/agent-cdp-tools';
@@ -59,11 +62,23 @@ import {
   removePendingGenerationTask,
   clearPendingGenerationTasks,
   type PendingGenerationData,
+  subscribeAgentWorkbenchMessages,
+  updateAgentWorkbenchMessage,
 } from '@/lib/agent-context-store';
 import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { createEmptyArtifact } from '@/lib/draw-agent/blank';
+import { buildDrawSystemPrompt } from '@/lib/draw-agent/prompts';
+import { getDrawToolDefs, runDrawTool } from '@/lib/draw-agent/tools';
+import { extractSvg, liveSvgFromArgs } from '@/lib/draw-agent/svg-doc';
+import { applyPixelOps, extractCompletePixelOps } from '@/lib/draw-agent/pixel-canvas';
+import type { DrawArtifact, DrawTurnRequest, PixelDocument } from '@/lib/draw-agent/types';
 import { supportsAgentNativeWebSearch } from '@/lib/nova-text-protocol';
+import { routeAgentIntent } from '@/lib/agent-router';
+import { agentMessageText, buildAgentIntentContext, createAgentWorkbenchTask } from '@/lib/agent-router/turn';
+import { resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { getPluginJobsSnapshot, subscribePluginJobs, primaryAsset } from '@/lib/plugin-job-store';
 
-export type AgentPhase = 'idle' | 'loading' | 'describing' | 'streaming' | 'proposal' | 'generating';
+export type AgentPhase = 'idle' | 'loading' | 'describing' | 'routing' | 'streaming' | 'proposal' | 'generating';
 
 export type AgentCheckResult = 'idle' | 'completed' | 'processing' | 'queued' | 'failed' | 'error';
 
@@ -197,6 +212,11 @@ function sliceActiveContext(
   };
 }
 
+function prepareChatContext(history: AgentMessage[], catalog: AgentImageRecord[]) {
+  const active = sliceActiveContext(history, catalog);
+  return { history: active.history.map(message => message.workbench ? { ...message, text: agentMessageText(message) } : message), catalog: active.catalog };
+}
+
 async function resultImageToBlob(ref: string): Promise<Blob> {
   if (ref.startsWith('URL:')) return fetchImageAsBlob(ref.slice(4));
   if (ref.startsWith('MULTI_URL:')) return fetchImageAsBlob(ref.slice(10).split('|||')[0]);
@@ -211,7 +231,6 @@ async function resultImageToBlob(ref: string): Promise<Blob> {
 export function useAgentChat(sessionId = 'default') {
   const sessionIdRef = useRef(sessionId);
   const [ready, setReady] = useState(false);
-  const [hasApiKey] = useState(() => hasAnyApiKey());
   const [phase, setPhase] = useState<AgentPhase>('idle');
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [images, setImages] = useState<AgentImageRecord[]>([]);
@@ -228,10 +247,19 @@ export function useAgentChat(sessionId = 'default') {
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { imagesRef.current = images; }, [images]);
   const phaseRef = useRef<AgentPhase>(phase);
-  useEffect(() => { phaseRef.current = phase; }, [phase]);
   const [streamingText, setStreamingText] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
   const [imageModel, setImageModelState] = useState<ModelId>(() => resolveValidAgentImageModel());
+  /** 文本模型选择：空串表示跟随「设置 → 默认模型」里的 agent 任务默认值 */
+  const [textModels, setTextModels] = useState<TextModelConfig[]>(() => getCompleteTextModels(loadRegistry()));
+  const [textModelId, setTextModelIdState] = useState<string>(() =>
+    typeof localStorage !== 'undefined' && textModels.some(model => model.id === localStorage.getItem('nova-agent-text-model'))
+      ? localStorage.getItem('nova-agent-text-model') || '' : ''
+  );
+  const [reasoningEffort, setReasoningEffortState] = useState<AgentReasoningEffort>(() => {
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-reasoning-effort') : null;
+    return stored === 'low' || stored === 'high' ? stored : 'medium';
+  });
   const [error, setError] = useState<string | null>(null);
   const [generatingTaskId, setGeneratingTaskId] = useState<string | null>(null);
   const [generatingStartedAt, setGeneratingStartedAt] = useState<number | null>(null);
@@ -261,6 +289,7 @@ export function useAgentChat(sessionId = 'default') {
     && isAgentSessionGenerationCurrent(generation, sessionIdRef.current)
   ), []);
   const describeAbortRef = useRef<AbortController | null>(null);
+  const routeAbortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
   /** 当模型返回提案时，暂存分析文本，等生图完成后与结果合并为一条消息 */
   const pendingAnalysisRef = useRef('');
@@ -272,6 +301,33 @@ export function useAgentChat(sessionId = 'default') {
   /** 镜像 imageModel state，供 runChat 回调中同步读取 */
   const imageModelRef = useRef(imageModel);
   useEffect(() => { imageModelRef.current = imageModel; }, [imageModel]);
+  /** 内联绘图：Agent 自己调用绘图工具，产物直接渲染在对话里 */
+  const [drawArtifact, setDrawArtifact] = useState<DrawArtifact | null>(null);
+  const drawArtifactRef = useRef<DrawArtifact | null>(null);
+  const [liveSvg, setLiveSvg] = useState('');
+  const [livePixel, setLivePixel] = useState<PixelDocument | null>(null);
+  const turnDrawRef = useRef<DrawTurnRequest | null>(null);
+
+  const restoreDraw = useCallback((history: AgentMessage[]) => {
+    const active = history.slice(history.findLastIndex(message => message.role === 'context-divider') + 1);
+    const artifact = active.findLast(message => message.drawArtifact !== undefined)?.drawArtifact ?? null;
+    drawArtifactRef.current = artifact;
+    setDrawArtifact(artifact);
+    setLiveSvg('');
+    setLivePixel(null);
+  }, []);
+
+  /** 镜像文本模型与思考程度，供 runChat / 工具循环同步读取 */
+  const textModelIdRef = useRef(textModelId);
+  useEffect(() => { textModelIdRef.current = textModelId; }, [textModelId]);
+  const reasoningEffortRef = useRef(reasoningEffort);
+  useEffect(() => { reasoningEffortRef.current = reasoningEffort; }, [reasoningEffort]);
+
+  const effectiveTextModel = useMemo(() => textModels.find(model => model.id === textModelId) || getDefaultConfiguredTextModel('agent'), [textModelId, textModels]);
+  const hasApiKey = Boolean(effectiveTextModel?.apiKey && effectiveTextModel.baseUrl && effectiveTextModel.modelId);
+  const effectiveReasoningEffort = effectiveTextModel
+    ? resolveAgentReasoningEffort(effectiveTextModel.protocol, effectiveTextModel.modelId, reasoningEffort) || reasoningEffort
+    : reasoningEffort;
 
   // 订阅模型注册表更新：设置里保存/调整模型后，若当前 agent 图像模型已失效
   // （被删除或不再完整），立即校正为可用默认值，无需刷新浏览器
@@ -282,26 +338,34 @@ export function useAgentChat(sessionId = 'default') {
         imageModelRef.current = resolved;
         setImageModelState(resolved);
       }
+      const registry = loadRegistry();
+      const complete = getCompleteTextModels(registry);
+      setTextModels(complete);
+      if (textModelIdRef.current && !complete.some(model => model.id === textModelIdRef.current)) {
+        textModelIdRef.current = '';
+        setTextModelIdState('');
+        localStorage.removeItem('nova-agent-text-model');
+      }
     };
+    if (!textModelIdRef.current) localStorage.removeItem('nova-agent-text-model');
     window.addEventListener(MODEL_REGISTRY_UPDATED_EVENT, onRegistryUpdated);
     return () => window.removeEventListener(MODEL_REGISTRY_UPDATED_EVENT, onRegistryUpdated);
   }, []);
 
+  const resolveAgentTextModel = useCallback(() => {
+    const configured = (textModelIdRef.current ? getTextModelById(loadRegistry(), textModelIdRef.current) : undefined) || getDefaultConfiguredTextModel('agent');
+    return configured?.apiKey && configured.baseUrl && configured.modelId ? configured : undefined;
+  }, []);
+
   const getAgentTextModelConfig = useCallback(() => {
-    const configured = getDefaultConfiguredTextModel('agent');
-    if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) {
+    const configured = resolveAgentTextModel();
+    if (!configured) {
       throw new Error(t('agent.errors.needTextModel'));
     }
     return configured;
-  }, []);
+  }, [resolveAgentTextModel]);
 
-  const agentSupportsWebSearch = useCallback(() => {
-    const configured = getDefaultConfiguredTextModel('agent');
-    if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) {
-      return false;
-    }
-    return supportsAgentNativeWebSearch(configured.protocol);
-  }, []);
+  const agentSupportsWebSearch = Boolean(effectiveTextModel && supportsAgentNativeWebSearch(effectiveTextModel.protocol));
 
   // ===== 流式更新批处理（rAF 节流） =====
   const streamingTextBufRef = useRef('');
@@ -360,6 +424,7 @@ export function useAgentChat(sessionId = 'default') {
       messagesRef.current = session.messages;
       imagesRef.current = session.images;
       setMessages(session.messages);
+      restoreDraw(session.messages);
       setImages(session.images);
       seqRef.current = session.images.reduce((max, img) => Math.max(max, parseImgSeq(img.imgId)), 0);
       const validImageModel = resolveValidAgentImageModel(session.imageModel);
@@ -406,7 +471,32 @@ export function useAgentChat(sessionId = 'default') {
       setReady(true);
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [restoreDraw]);
+
+  useEffect(() => subscribeAgentWorkbenchMessages((ownerSessionId, message) => {
+    if (ownerSessionId !== sessionIdRef.current || !mountedRef.current) return;
+    messagesRef.current = messagesRef.current.map(current => current.id === message.id ? message : current);
+    setMessages(messagesRef.current);
+  }), []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const sync = () => {
+      const jobs = getPluginJobsSnapshot();
+      for (const message of messagesRef.current) {
+        const task = message.workbench;
+        if (task?.intent !== 'video' || !task.resourceId) continue;
+        const job = jobs.find(candidate => candidate.id === task.resourceId);
+        if (!job) continue;
+        const status = job.status === 'completed' ? 'completed' : job.status === 'failed' ? 'failed' : 'running';
+        const result = primaryAsset(job)?.url;
+        if (task.status === status && task.result === result && task.error === job.error) continue;
+        void updateAgentWorkbenchMessage(sessionIdRef.current, message.id, { status, result, error: job.error }).catch(() => {});
+      }
+    };
+    sync();
+    return subscribePluginJobs(sync);
+  }, [ready, messages]);
 
   const appendMessage = useCallback(async (
     message: AgentMessage,
@@ -652,26 +742,49 @@ export function useAgentChat(sessionId = 'default') {
       text: t('agent.errors.requestFailedPrefix', { msg: message }),
       createdAt: Date.now(),
     }, sessionGeneration);
+    phaseRef.current = 'idle';
     setPhase('idle');
   }, [appendMessage, isSessionCurrent]);
 
-  const runChat = useCallback((history: AgentMessage[], catalog: AgentImageRecord[]) => {
+  const runChat = useCallback((history: AgentMessage[], catalog: AgentImageRecord[], requestModel?: TextModelConfig) => {
     const sessionGeneration = sessionGenerationRef.current;
+    const epoch = generationEpochRef.current;
+    const isStreamCurrent = () => isSessionCurrent(sessionGeneration) && generationEpochRef.current === epoch && phaseRef.current === 'streaming';
     if (!isSessionCurrent(sessionGeneration)) return;
     let configured: ReturnType<typeof getAgentTextModelConfig>;
     try {
-      configured = getAgentTextModelConfig();
+      configured = requestModel || getAgentTextModelConfig();
     } catch (err) {
+      turnDrawRef.current = null;
       persistStreamFailure(err instanceof Error ? err.message : t('agent.errors.requestFailed'), sessionGeneration);
       return;
     }
     const modelCatalog = buildModelCatalog();
+    const drawTurn = turnDrawRef.current;
+    if (drawTurn) {
+      const current = drawArtifactRef.current;
+      const sameCanvas = !drawTurn.canvas || (current?.canvas.width === drawTurn.canvas.width && current.canvas.height === drawTurn.canvas.height);
+      const next = current && current.mode === drawTurn.mode && !drawTurn.newCanvas && sameCanvas
+        ? { ...current, motion: drawTurn.motion, updatedAt: new Date().toISOString() }
+        : createEmptyArtifact(drawTurn.mode, drawTurn.motion, drawTurn.canvas);
+      drawArtifactRef.current = next;
+      setDrawArtifact(next);
+    }
+    const drawArtifactAtStart = drawArtifactRef.current;
+    const drawDraft: AgentMessage | undefined = drawTurn && drawArtifactAtStart ? {
+      id: generateUUID(), role: 'assistant', text: '', drawArtifact: drawArtifactAtStart,
+      createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
+    } : undefined;
+    if (drawDraft) void appendMessage(drawDraft, sessionGeneration);
+    const drawTools = drawTurn ? getDrawToolDefs(drawTurn.mode) : undefined;
+    phaseRef.current = 'streaming';
     setPhase('streaming');
     flushAndCancelRaf();
     setStreamingText('');
     setStreamingReasoning('');
 
     let reasoningBuf = '';
+    let drawAsk: AgentMessage['drawAsk'];
 
     const handle = streamAgentChat(
       {
@@ -684,38 +797,101 @@ export function useAgentChat(sessionId = 'default') {
         cdpExecutor: cdpEnabled
           ? (name, args, onProgress) => cdpExecutor(name, args, onProgress, sessionGeneration)
           : undefined,
-        catalog: catalog.map(img => ({ imgId: img.imgId, description: img.description })),
+        catalog: catalog.map(img => ({ imgId: img.imgId, description: img.description, productKey: img.productKey, productName: img.productName })),
         modelCatalog,
+        reasoningEffort: reasoningEffortRef.current,
+        maxToolRounds: drawTurn ? 32 : undefined,
+        extraTools: drawTools,
+        disableProposalTool: Boolean(drawTurn),
+        instructionsAppend: drawTurn && drawArtifactAtStart
+          ? buildDrawSystemPrompt({
+              mode: drawTurn.mode,
+              motion: drawTurn.motion,
+              canvas: drawArtifactAtStart.canvas,
+              artifact: drawArtifactAtStart,
+            })
+          : undefined,
+        executeTool: drawDraft
+          ? async (call) => {
+              const artifact = drawArtifactRef.current;
+              if (!isStreamCurrent() || !artifact || !drawTools?.some(tool => tool.name === call.name)) {
+                return t('agent.errors.toolExecFailed');
+              }
+              const result = runDrawTool(call.name, JSON.stringify(call.arguments ?? {}), artifact);
+              if (result.artifact) {
+                drawArtifactRef.current = result.artifact;
+                setDrawArtifact(result.artifact);
+                const updated = { ...drawDraft, drawArtifact: result.artifact };
+                messagesRef.current = messagesRef.current.map(message => message.id === updated.id ? updated : message);
+                setMessages(messagesRef.current);
+                await putMessage(updated, sessionIdRef.current, sessionGeneration);
+              }
+              if (!isStreamCurrent()) return result.output;
+              setLiveSvg('');
+              setLivePixel(null);
+              if (result.ask) drawAsk = result.ask;
+              return { output: result.output, stop: result.ok && (result.finish !== undefined || Boolean(result.ask)), text: result.finish ?? result.ask?.question };
+            }
+          : undefined,
       },
       {
         onDelta: token => {
-          if (isSessionCurrent(sessionGeneration)) appendStreamingToken('text', token);
+          if (isStreamCurrent()) appendStreamingToken('text', token);
         },
         onReasoning: token => {
-          if (!isSessionCurrent(sessionGeneration)) return;
+          if (!isStreamCurrent()) return;
           reasoningBuf += token;
           appendStreamingToken('reasoning', token);
         },
         onToolActivity: text => {
-          if (!isSessionCurrent(sessionGeneration)) return;
+          if (!isStreamCurrent()) return;
           reasoningBuf += text;
           appendStreamingToken('reasoning', text);
         },
+        onToolArgsDelta: call => {
+          if (!isStreamCurrent()) return;
+          if (call.name === 'emit_svg' || call.name === 'edit_svg') {
+            setLiveSvg(liveSvgFromArgs(call.arguments));
+            return;
+          }
+          if (call.name === 'pixel_draw') {
+            const doc = drawArtifactRef.current?.pixel;
+            const ops = extractCompletePixelOps(call.arguments);
+            if (!doc || ops.length === 0) return;
+            const applied = applyPixelOps(doc, undefined, ops);
+            setLivePixel(applied.doc);
+          }
+        },
         onResetAttempt: () => {
-          if (!isSessionCurrent(sessionGeneration)) return;
+          if (!isStreamCurrent()) return;
           reasoningBuf = '';
+          setLiveSvg('');
+          setLivePixel(null);
           flushAndCancelRaf();
           setStreamingText('');
           setStreamingReasoning('');
         },
         onDone: (fullText, parsedProposal, parsedProposals) => {
-          if (!isSessionCurrent(sessionGeneration)) return;
+          if (!isStreamCurrent()) return;
           streamHandleRef.current = null;
           flushAndCancelRaf();
           setStreamingText('');
           setStreamingReasoning('');
+          setLiveSvg('');
+          setLivePixel(null);
+          turnDrawRef.current = null;
           const text = fullText.trim();
           const reasoning = reasoningBuf.trim();
+          if (drawDraft && !drawAsk && drawArtifactAtStart?.mode === 'svg' && drawArtifactRef.current === drawArtifactAtStart) {
+            const svg = extractSvg(text);
+            if (svg) {
+              const result = runDrawTool('emit_svg', JSON.stringify({ svg }), drawArtifactAtStart);
+              if (result.artifact) {
+                drawArtifactRef.current = result.artifact;
+                setDrawArtifact(result.artifact);
+              }
+            }
+          }
           if (parsedProposal) {
             const resolvedModel = resolveValidAgentImageModel(resolveAgentModel(
               imageModelRef.current,
@@ -735,6 +911,7 @@ export function useAgentChat(sessionId = 'default') {
             const rest = (parsedProposals || []).filter(item => item !== parsedProposal);
             proposalQueueRef.current = rest;
             setProposalQueue(rest);
+            phaseRef.current = 'proposal';
             setPhase('proposal');
             void savePendingProposal({
               proposal: parsedProposal,
@@ -744,8 +921,8 @@ export function useAgentChat(sessionId = 'default') {
               queuedProposals: rest,
             }, sessionIdRef.current, sessionGeneration);
           } else {
-            void appendMessage({
-              id: generateUUID(),
+            const message: AgentMessage = {
+              id: drawDraft?.id ?? generateUUID(),
               role: 'assistant',
               text: text.length > 0
                 ? text
@@ -753,30 +930,125 @@ export function useAgentChat(sessionId = 'default') {
                   ? t('agent.errors.browserEmptyReply')
                   : t('agent.errors.emptyModelReply')),
               reasoning: reasoning.length > 0 ? reasoning : undefined,
-              createdAt: Date.now(),
-            }, sessionGeneration);
+              drawArtifact: drawTurn ? drawArtifactRef.current ?? undefined : undefined,
+              drawAsk,
+              createdAt: drawDraft?.createdAt ?? Date.now(),
+            };
+            if (drawDraft) {
+              messagesRef.current = messagesRef.current.map(item => item.id === message.id ? message : item);
+              setMessages(messagesRef.current);
+              void putMessage(message, sessionIdRef.current, sessionGeneration);
+            } else {
+              void appendMessage(message, sessionGeneration);
+            }
+            phaseRef.current = 'idle';
             setPhase('idle');
           }
         },
         onError: err => {
-          if (!isSessionCurrent(sessionGeneration)) return;
+          if (!isStreamCurrent()) return;
           streamHandleRef.current = null;
           flushAndCancelRaf();
           setStreamingText('');
           setStreamingReasoning('');
+          setLiveSvg('');
+          setLivePixel(null);
+          turnDrawRef.current = null;
           persistStreamFailure(err.message || t('agent.errors.requestFailed'), sessionGeneration);
         },
       },
       configured.baseUrl,
     );
-    streamHandleRef.current = handle;
+    if (isStreamCurrent()) streamHandleRef.current = handle;
   }, [appendMessage, appendStreamingToken, cdpEnabled, cdpExecutor, flushAndCancelRaf, getAgentTextModelConfig, isSessionCurrent, persistStreamFailure, webSearchEnabled]);
 
-  const sendMessage = useCallback(async (text: string, uploads: PendingUpload[], imageReferences?: string[]) => {
+  const dispatchUserTurn = useCallback(async (
+    userMessage: AgentMessage,
+    controller: AbortController,
+    sessionGeneration: number,
+    draw?: DrawTurnRequest,
+    originalText = userMessage.text,
+  ): Promise<string | null> => {
+    phaseRef.current = 'routing';
+    setPhase('routing');
+    const current = sliceActiveContext(messagesRef.current, imagesRef.current);
+    const selectedIds = userMessage.imageIds || [];
+    const selectedImages = imagesRef.current.filter(image => selectedIds.includes(image.imgId));
+    const catalog = [...current.catalog, ...selectedImages.filter(image => !current.catalog.some(existing => existing.imgId === image.imgId))];
+    const previousMessages = current.history.filter(message => message.id !== userMessage.id);
+    const model = resolveAgentTextModel();
+    const routeContext = buildAgentIntentContext(previousMessages, catalog, selectedIds, drawArtifactRef.current);
+    try {
+      const route = draw ? null : await routeAgentIntent(originalText, {
+        model,
+        context: routeContext,
+        signal: controller.signal,
+        enabled: intentRecognition,
+      });
+      if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+      const resumed = route?.resumeTaskId && previousMessages.find(message => message.workbench?.id === route.resumeTaskId && message.workbench?.status !== 'cancelled');
+      if (resumed) {
+        phaseRef.current = 'idle';
+        setPhase('idle');
+        return resumed.id;
+      }
+      const task = route && createAgentWorkbenchTask(route, generateUUID(), selectedIds, catalog.map(image => image.imgId));
+      if (task) {
+        if (task.intent === 'reverse-prompt' && model) {
+          task.parameters = { ...task.parameters, model: model.id };
+        }
+        const message: AgentMessage = {
+          id: generateUUID(),
+          role: 'assistant',
+          text: t('agent.workbench.prepared', { capability: t(`agent.workbench.${task.intent}`) }),
+          imageIds: task.imageIds.length ? task.imageIds : undefined,
+          workbench: task,
+          createdAt: Math.max(Date.now(), userMessage.createdAt + 1),
+        };
+        if (!await appendMessage(message, sessionGeneration) || controller.signal.aborted) return null;
+        phaseRef.current = 'idle';
+        setPhase('idle');
+        return message.id;
+      }
+      const answerToDrawing = previousMessages.at(-1)?.drawAsk && drawArtifactRef.current && route?.intent === 'chat';
+      const drawRequest = draw || (route?.intent === 'draw' ? {
+        mode: route.drawMode || drawArtifactRef.current?.mode || 'svg',
+        motion: route.drawMotion || drawArtifactRef.current?.motion || 'static',
+        canvas: route.canvas,
+        newCanvas: route.newCanvas,
+      } : answerToDrawing && drawArtifactRef.current ? {
+        mode: drawArtifactRef.current.mode,
+        motion: drawArtifactRef.current.motion,
+      } : undefined);
+      turnDrawRef.current = drawRequest ?? null;
+      if (drawRequest && userMessage.drawRequest !== drawRequest) {
+        const updated = { ...userMessage, drawRequest };
+        messagesRef.current = messagesRef.current.map(message => message.id === userMessage.id ? updated : message);
+        setMessages(messagesRef.current);
+        await putMessage(updated, sessionIdRef.current, sessionGeneration);
+      }
+      if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+      const context = prepareChatContext(messagesRef.current, catalog);
+      runChat(context.history, [...context.catalog, ...selectedImages.filter(image => !context.catalog.some(existing => existing.imgId === image.imgId))], model);
+    } catch (error) {
+      if (!controller.signal.aborted && isSessionCurrent(sessionGeneration)) {
+        persistStreamFailure(error instanceof Error ? error.message : t('agent.errors.requestFailed'), sessionGeneration);
+      }
+    } finally {
+      if (routeAbortRef.current === controller) routeAbortRef.current = null;
+    }
+    return null;
+  }, [appendMessage, intentRecognition, isSessionCurrent, persistStreamFailure, resolveAgentTextModel, runChat]);
+
+  const sendMessage = useCallback(async (text: string, uploads: PendingUpload[], imageReferences?: string[], options?: { draw?: DrawTurnRequest }): Promise<string | null> => {
     const sessionGeneration = sessionGenerationRef.current;
-    if (!isSessionCurrent(sessionGeneration) || !ready || phase !== 'idle') return;
+    if (!isSessionCurrent(sessionGeneration) || !ready || phaseRef.current !== 'idle') return null;
     const trimmed = text.trim();
-    if (trimmed.length === 0 && uploads.length === 0) return;
+    if (trimmed.length === 0 && uploads.length === 0) return null;
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    phaseRef.current = 'routing';
+    setPhase('routing');
     setError(null);
     // 新的商品链接开启新一轮批量轮：重置自动续跑计数；不含链接的消息（如"继续"）不重置
     const links = extractProductLinks(trimmed);
@@ -801,19 +1073,20 @@ export function useAgentChat(sessionId = 'default') {
       const descController = new AbortController();
       describeAbortRef.current = descController;
 
+      phaseRef.current = 'describing';
       setPhase('describing');
       const seenHashes = new Set<string>();
       try {
         for (const upload of uploads) {
-          if (!isSessionCurrent(sessionGeneration)) {
+          if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
             await cleanupUploads();
-            return;
+            return null;
           }
           const hash = upload.id;
           // 同批内重复 + 历史已登记重复，统一按内容哈希复用，不重复登记
           if (hash && seenHashes.has(hash)) continue;
           const existing = hash
-            ? [...images, ...uploadedRecords].find(img => img.contentHash === hash)
+            ? imagesRef.current.find(img => img.contentHash === hash)
             : undefined;
           if (existing) {
             if (hash) seenHashes.add(hash);
@@ -822,14 +1095,14 @@ export function useAgentChat(sessionId = 'default') {
           }
           try {
             const blob = await resultImageToBlob(upload.dataUrl);
-            if (!isSessionCurrent(sessionGeneration)) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
               await cleanupUploads();
-              return;
+              return null;
             }
             const preview = await makePreviewFromBlob(blob);
-            if (!isSessionCurrent(sessionGeneration)) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
               await cleanupUploads();
-              return;
+              return null;
             }
             const record = await ingestImage(
               upload.source || 'uploaded',
@@ -847,9 +1120,9 @@ export function useAgentChat(sessionId = 'default') {
             if (hash) seenHashes.add(hash);
             linkedIds.push(record.imgId);
           } catch (err) {
-            if (!isSessionCurrent(sessionGeneration)) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
               await cleanupUploads();
-              return;
+              return null;
             }
             setError(err instanceof Error ? err.message : t('agent.errors.imageProcessFailed'));
           }
@@ -861,13 +1134,15 @@ export function useAgentChat(sessionId = 'default') {
       }
     }
 
-    if (!isSessionCurrent(sessionGeneration)) {
+    if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
       await cleanupUploads();
-      return;
+      return null;
     }
     const uploadedIds = linkedIds;
-    const refSuffix = imageReferences && imageReferences.length > 0
-      ? `\n${t('agent.chatLog.refImagesTag', { refs: imageReferences.join(', ') })}`
+    const referencedIds = (imageReferences || []).filter(id => imagesRef.current.some(image => image.imgId === id));
+    const allIds = [...new Set([...uploadedIds, ...referencedIds])];
+    const refSuffix = referencedIds.length > 0
+      ? `\n${t('agent.chatLog.refImagesTag', { refs: referencedIds.join(', ') })}`
       : '';
     const noteSuffix = uploadedIds.length > 0 ? `\n${t('agent.chatLog.uploadedImagesTag', { ids: uploadedIds.join(', ') })}` : '';
     // 多链接批量轮：显式提醒模型一次出齐所有商品提案（排队确认），避免只出一个再等续跑
@@ -878,19 +1153,17 @@ export function useAgentChat(sessionId = 'default') {
       id: generateUUID(),
       role: 'user',
       text: `${trimmed}${refSuffix}${noteSuffix}${batchSuffix}`.trim(),
-      imageIds: uploadedIds.length > 0 ? uploadedIds : undefined,
-      createdAt: Date.now(),
+      imageIds: allIds.length > 0 ? allIds : undefined,
+      drawRequest: options?.draw,
+      createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
     };
     if (!await appendMessage(userMessage, sessionGeneration)) {
       await cleanupUploads();
-      return;
+      return null;
     }
-
-    const fullHistory = [...messages, userMessage];
-    const fullCatalog = [...images, ...uploadedRecords];
-    const { history, catalog } = sliceActiveContext(fullHistory, fullCatalog);
-    runChat(history, catalog);
-  }, [appendMessage, images, ingestImage, isSessionCurrent, messages, phase, ready, runChat]);
+    if (controller.signal.aborted) return null;
+    return dispatchUserTurn(userMessage, controller, sessionGeneration, options?.draw, trimmed);
+  }, [appendMessage, dispatchUserTurn, ingestImage, isSessionCurrent, ready]);
 
   /** 批量轮里自动续跑的次数上限——纯粹防失控兜底，不是业务规则 */
   const AUTO_CONTINUE_LIMIT = 10;
@@ -913,13 +1186,14 @@ export function useAgentChat(sessionId = 'default') {
     };
     appendMessage(userMessage);
     // appendMessage 已同步 messagesRef，这里直接用，不再手动拼 userMessage（否则会重复）
-    const { history, catalog } = sliceActiveContext(messagesRef.current, imagesRef.current);
+    const { history, catalog } = prepareChatContext(messagesRef.current, imagesRef.current);
     runChat(history, catalog);
     return true;
   }, [appendMessage, runChat]);
 
   const cancelProposal = useCallback(() => {
     setProposal(null);
+    phaseRef.current = 'idle';
     setPhase('idle');
     // 取消时如果有待定分析，保存为一条助手消息供用户回顾
     const analysis = pendingAnalysisRef.current;
@@ -955,6 +1229,7 @@ export function useAgentChat(sessionId = 'default') {
       proposalQueueRef.current = rest;
       setProposalQueue(rest);
       setProposal(next);
+      phaseRef.current = 'proposal';
       setPhase('proposal');
       if (mountedRef.current) {
         void savePendingProposal(
@@ -986,7 +1261,7 @@ export function useAgentChat(sessionId = 'default') {
 
   // 撤回最后一轮对话：持久化副作用必须在 React state updater 外，避免 StrictMode 重放。
   const withdrawTurn = useCallback((noteId: string) => {
-    if (!mountedRef.current || phaseRef.current === 'generating' || activeGenerationTasksRef.current.size > 0) return;
+    if (!mountedRef.current || phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0) return;
     const current = messagesRef.current;
     const noteIndex = current.findIndex(message => message.id === noteId);
     if (noteIndex === -1) return;
@@ -998,9 +1273,10 @@ export function useAgentChat(sessionId = 'default') {
     const removed = current.slice(start);
     messagesRef.current = kept;
     setMessages(kept);
+    restoreDraw(kept);
     void deleteMessages(removed.map(message => message.id), sessionIdRef.current);
     cleanupOrphanImages(kept, removed.flatMap(message => message.imageIds || []));
-  }, [cleanupOrphanImages]);
+  }, [cleanupOrphanImages, restoreDraw]);
 
   const cancelAllPolls = useCallback(() => {
     for (const { controller, wake } of pollControllersRef.values()) {
@@ -1123,7 +1399,10 @@ export function useAgentChat(sessionId = 'default') {
     const descController = new AbortController();
     describeAbortRef.current = descController;
 
-    if (!background) setPhase('loading');
+    if (!background) {
+      phaseRef.current = 'loading';
+      setPhase('loading');
+    }
     const blobs = await Promise.allSettled(allImages.map(ref => resultImageToBlob(ref)));
     if (!isGenerationTaskActive(data.taskId, epoch)) throw new Error('已停止');
 
@@ -1478,6 +1757,11 @@ export function useAgentChat(sessionId = 'default') {
   }, [appendMessage, isGenerationTaskActive, isSessionCurrent, persistPendingGeneration, proposal, removePendingGenerationForTask, resumeGeneration]);
 
   const stopStreaming = useCallback(() => {
+    routeAbortRef.current?.abort();
+    routeAbortRef.current = null;
+    turnDrawRef.current = null;
+    setLiveSvg('');
+    setLivePixel(null);
     generationEpochRef.current += 1;
     streamHandleRef.current?.abort();
     streamHandleRef.current = null;
@@ -1512,7 +1796,7 @@ export function useAgentChat(sessionId = 'default') {
   }, []);
 
   const toggleWebSearch = useCallback(() => {
-    if (!agentSupportsWebSearch()) return;
+    if (!agentSupportsWebSearch) return;
     setWebSearchEnabled(prev => {
       const next = !prev;
       try { localStorage.setItem('nova-agent-web-search', String(next)); } catch { /* ignore */ }
@@ -1528,6 +1812,18 @@ export function useAgentChat(sessionId = 'default') {
     });
   }, []);
 
+  const setTextModelId = useCallback((id: string) => {
+    textModelIdRef.current = id;
+    setTextModelIdState(id);
+    try { localStorage.setItem('nova-agent-text-model', id); } catch { /* ignore */ }
+  }, []);
+
+  const setReasoningEffort = useCallback((effort: AgentReasoningEffort) => {
+    reasoningEffortRef.current = effort;
+    setReasoningEffortState(effort);
+    try { localStorage.setItem('nova-agent-reasoning-effort', effort); } catch { /* ignore */ }
+  }, []);
+
   const toggleIntentRecognition = useCallback(() => {
     setIntentRecognition(prev => {
       const next = !prev;
@@ -1538,21 +1834,14 @@ export function useAgentChat(sessionId = 'default') {
 
   // 清理上下文：插入一个分隔点，分隔点之前的对话与图片对模型不再可见，但界面保留可见。
   const clearContext = useCallback(() => {
-    if (!mountedRef.current || phase !== 'idle') return;
-    setMessages(prev => {
-      const lastReal = [...prev].reverse().find(m => m.role !== 'context-divider');
-      if (!lastReal) return prev;
-      if (prev[prev.length - 1]?.role === 'context-divider') return prev;
-      const divider: AgentMessage = {
-        id: generateUUID(),
-        role: 'context-divider',
-        text: t('agent.chatLog.contextClearedMarker'),
-        createdAt: Date.now(),
-      };
-      if (mountedRef.current) {
-        void putMessage(divider, sessionIdRef.current);
-      }
-      return [...prev, divider];
+    const latest = messagesRef.current.at(-1);
+    if (!mountedRef.current || phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0 || !latest || latest.role === 'context-divider') return;
+    restoreDraw([]);
+    void appendMessage({
+      id: generateUUID(),
+      role: 'context-divider',
+      text: t('agent.chatLog.contextClearedMarker'),
+      createdAt: Math.max(Date.now(), latest.createdAt + 1),
     });
     setProposal(null);
     setError(null);
@@ -1562,11 +1851,27 @@ export function useAgentChat(sessionId = 'default') {
     autoContinueCountRef.current = 0;
     proposalQueueRef.current = [];
     setProposalQueue([]);
-  }, [phase]);
+  }, [appendMessage, restoreDraw]);
+
+  const clearDrawArtifact = useCallback(() => {
+    if (phaseRef.current !== 'idle' || !drawArtifactRef.current) return;
+    restoreDraw([]);
+    void appendMessage({
+      id: generateUUID(), role: 'system-note', text: t('agent.drawCardCleared'), drawArtifact: null,
+      createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
+    });
+  }, [appendMessage, restoreDraw]);
 
   const clearSession = useCallback(async () => {
+    routeAbortRef.current?.abort();
+    routeAbortRef.current = null;
     generationEpochRef.current += 1;
+    turnDrawRef.current = null;
+    restoreDraw([]);
     sessionGenerationRef.current = invalidateAgentSession(sessionIdRef.current);
+    const sessionGeneration = sessionGenerationRef.current;
+    phaseRef.current = 'loading';
+    setPhase('loading');
     streamHandleRef.current?.abort();
     streamHandleRef.current = null;
     cancelAllPolls();
@@ -1575,11 +1880,11 @@ export function useAgentChat(sessionId = 'default') {
       .map(image => image.remoteUrl)
       .filter((url): url is string => typeof url === 'string' && url.includes('/api/nova/cdp/products/'));
     await clearAllPendingGenerations();
-    await clearAgentSession(sessionIdRef.current, sessionGenerationRef.current);
+    await clearAgentSession(sessionIdRef.current, sessionGeneration);
     if (cdpFiles.length > 0) {
       await purgeCdpProductImages(cdpFiles);
     }
-    if (!mountedRef.current) return;
+    if (!isSessionCurrent(sessionGeneration)) return;
     setMessages([]);
     setImages([]);
     setProposal(null);
@@ -1602,7 +1907,7 @@ export function useAgentChat(sessionId = 'default') {
     seqRef.current = 0;
     phaseRef.current = 'idle';
     setPhase('idle');
-  }, [cancelAllPolls, clearAllPendingGenerations, flushAndCancelRaf]);
+  }, [cancelAllPolls, clearAllPendingGenerations, restoreDraw, flushAndCancelRaf, isSessionCurrent]);
 
   /** 根据消息中的 proposalData 重新打开提案编辑 */
   const reeditProposal = useCallback((messageId: string) => {
@@ -1670,19 +1975,20 @@ export function useAgentChat(sessionId = 'default') {
 
   /** 删除单条消息（用户或助手），同时清理关联的图片资源 */
   const deleteMessage = useCallback((messageId: string) => {
-    if (!mountedRef.current || phaseRef.current === 'generating' || activeGenerationTasksRef.current.size > 0) return;
+    if (!mountedRef.current || phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0) return;
     const message = messagesRef.current.find(item => item.id === messageId);
     if (!message) return;
     const kept = messagesRef.current.filter(item => item.id !== messageId);
     messagesRef.current = kept;
     setMessages(kept);
+    restoreDraw(kept);
     void deleteMessages([messageId], sessionIdRef.current);
     cleanupOrphanImages(kept, message.imageIds || []);
-  }, [cleanupOrphanImages]);
+  }, [cleanupOrphanImages, restoreDraw]);
 
   /** 撤回：删除从指定消息开始（含）之后的所有消息，同时清理关联图片 */
   const rollbackMessages = useCallback((fromMessageId: string) => {
-    if (!mountedRef.current || phaseRef.current === 'generating' || activeGenerationTasksRef.current.size > 0) return;
+    if (!mountedRef.current || phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0) return;
     const current = messagesRef.current;
     const fromIndex = current.findIndex(message => message.id === fromMessageId);
     if (fromIndex === -1) return;
@@ -1690,6 +1996,7 @@ export function useAgentChat(sessionId = 'default') {
     const removed = current.slice(fromIndex);
     messagesRef.current = kept;
     setMessages(kept);
+    restoreDraw(kept);
     void deleteMessages(removed.map(message => message.id), sessionIdRef.current);
     cleanupOrphanImages(kept, removed.flatMap(message => message.imageIds || []));
     setProposal(null);
@@ -1699,7 +2006,7 @@ export function useAgentChat(sessionId = 'default') {
     setStreamingReasoning('');
     phaseRef.current = 'idle';
     setPhase('idle');
-  }, [cleanupOrphanImages, flushAndCancelRaf]);
+  }, [cleanupOrphanImages, flushAndCancelRaf, restoreDraw]);
 
   /**
    * 最后一条用户消息的 id；不存在或其后还有别的用户消息时为 null。
@@ -1725,12 +2032,12 @@ export function useAgentChat(sessionId = 'default') {
    * 用户消息本身**保留**（不重新登记图片、不重算描述），只回滚模型侧产物。
    * 因此关联图片一律不清理 —— 它们仍被那条保留下来的用户消息引用。
    */
-  const retryMessage = useCallback((messageId: string) => {
-    if (phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0) return;
+  const retryMessage = useCallback(async (messageId: string): Promise<string | null> => {
+    if (phaseRef.current !== 'idle' || activeGenerationTasksRef.current.size > 0) return null;
     const index = messages.findIndex(m => m.id === messageId);
-    if (index === -1) return;
+    if (index === -1) return null;
     const target = messages[index];
-    if (target.role !== 'user' || messageId !== retryableMessageId) return;
+    if (target.role !== 'user' || messageId !== retryableMessageId) return null;
 
     // 丢弃这条用户消息之后的所有内容（助手回复、系统提示、提案分析）
     const toRemove = messages.slice(index + 1);
@@ -1756,9 +2063,11 @@ export function useAgentChat(sessionId = 'default') {
     setStreamingReasoning('');
     setError(null);
 
-    const { history, catalog } = sliceActiveContext(kept, images);
-    runChat(history, catalog);
-  }, [messages, retryableMessageId, images, cleanupOrphanImages, flushAndCancelRaf, runChat]);
+    restoreDraw(kept.slice(0, -1));
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    return dispatchUserTurn(target, controller, sessionGenerationRef.current, target.drawRequest);
+  }, [messages, retryableMessageId, cleanupOrphanImages, flushAndCancelRaf, restoreDraw, dispatchUserTurn]);
 
   // 组件卸载时清理：取消 rAF + 停止轮询/流式/描述，避免卸载后仍每 4s 轮询、
   // 在卸载后继续下载/写库/setState（内存泄漏 + 卸载后写状态）。
@@ -1769,6 +2078,7 @@ export function useAgentChat(sessionId = 'default') {
       cancelAllPolls();
       streamHandleRef.current?.abort();
       describeAbortRef.current?.abort();
+      routeAbortRef.current?.abort();
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -1790,12 +2100,23 @@ export function useAgentChat(sessionId = 'default') {
     generatingTaskId,
     generatingStartedAt,
     generationDraft,
-    messageActionsDisabled: activeGenerationCount > 0 || phase === 'generating',
+    messageActionsDisabled: activeGenerationCount > 0 || phase !== 'idle',
     isSyncing,
     webSearchEnabled,
-    agentSupportsWebSearch: agentSupportsWebSearch(),
+    agentSupportsWebSearch,
     cdpEnabled,
     intentRecognition,
+    textModels,
+    textModelId,
+    effectiveTextModel,
+    reasoningEffort: effectiveReasoningEffort,
+    drawArtifact,
+    drawActive: phase === 'streaming' && Boolean(messages.findLast(message => message.role === 'user')?.drawRequest),
+    liveSvg,
+    livePixel,
+    clearDrawArtifact,
+    setTextModelId,
+    setReasoningEffort,
     sendMessage,
     approveProposal,
     cancelProposal,

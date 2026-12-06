@@ -52,12 +52,15 @@ import { describeRejections, getMediaConfig, selectFiles } from '@/lib/plugin-me
 import { compressImageToWebp } from '@/lib/image-compress';
 import { startPluginJob, type PendingMedia } from '@/lib/plugin-upload-runner';
 import type { PluginJob, PluginParamChip } from '@/lib/plugin-job-store';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
+import { loadWorkbenchDraft, saveWorkbenchDraft } from '@/lib/workbench-task-draft-store';
 
 interface PluginWorkbenchProps {
   wideMode?: boolean;
   onConfigureCredential?: () => void;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob?: PluginJob | null;
+  agentTask?: AgentWorkbenchBinding;
 }
 
 /** 截断到上限，并回收被丢弃项的本地预览地址（切档位会缩小名额） */
@@ -86,6 +89,7 @@ export function PluginWorkbench({
   onConfigureCredential,
   showToast,
   initialJob,
+  agentTask,
 }: PluginWorkbenchProps) {
   const { locale, t } = useI18n();
   const registry = useSyncExternalStore(
@@ -99,7 +103,8 @@ export function PluginWorkbench({
     void loadPluginRegistry().finally(() => setLoading(false));
   }, []);
 
-  const [pickedPluginId, setPickedPluginId] = useState<string>('');
+  const taskKey = agentTask ? JSON.stringify([agentTask.sessionId, agentTask.task.id]) : undefined;
+  const [pickedPluginId, setPickedPluginId] = useState<string>(() => taskKey && typeof window !== 'undefined' ? localStorage.getItem(`nova-plugin-choice:${taskKey}`) || '' : '');
   const plugins = useMemo(
     () => getVideoPlugins(registry.plugins).map(item => localizePlugin(item, locale)),
     [locale, registry.plugins],
@@ -108,6 +113,7 @@ export function PluginWorkbench({
   // 当前插件在渲染期直接推导，不用 effect 同步：用户选过的优先，否则上次用过的，否则第一个。
   // 插件列表是异步到位的，用 effect 回填 state 会多渲染一帧并触发级联更新。
   const plugin = plugins.find(item => item.id === pickedPluginId)
+    ?? plugins.find(item => typeof agentTask?.task.parameters?.model === 'string' && facetsFromModel(item.uiSchema, agentTask.task.parameters.model) !== null)
     ?? plugins.find(item => item.id === getLastUsedPluginId())
     ?? plugins[0]
     ?? null;
@@ -133,11 +139,13 @@ export function PluginWorkbench({
       wideMode={wideMode}
       onSelectPlugin={id => {
         setPickedPluginId(id);
-        setLastUsedPluginId(id);
+        if (taskKey) localStorage.setItem(`nova-plugin-choice:${taskKey}`, id);
+        else setLastUsedPluginId(id);
       }}
       onConfigureCredential={onConfigureCredential}
       showToast={showToast}
       initialJob={initialJob && initialJob.pluginId === plugin.id ? initialJob : null}
+      agentTask={agentTask}
     />
   );
 }
@@ -150,6 +158,7 @@ interface PluginFormProps {
   onConfigureCredential?: () => void;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob: PluginJob | null;
+  agentTask?: AgentWorkbenchBinding;
 }
 
 /**
@@ -167,6 +176,7 @@ function PluginForm({
   onConfigureCredential,
   showToast,
   initialJob,
+  agentTask,
 }: PluginFormProps) {
   const { locale, t } = useI18n();
   const schema = plugin.uiSchema;
@@ -174,17 +184,60 @@ function PluginForm({
   const [parallelCount, setParallelCount] = useState(1);
 
   const [facets, setFacets] = useState<FacetValues>(() => {
-    const fromJob = initialJob ? facetsFromModel(schema, initialJob.model) : null;
-    return fromJob ? coerceFacets(schema, fromJob) : defaultFacets(schema);
+    const requestedModel = agentTask?.task.parameters?.model;
+    const fromJob = initialJob ? facetsFromModel(schema, initialJob.model) : typeof requestedModel === 'string' ? facetsFromModel(schema, requestedModel) : null;
+    const requestedFacets = Object.fromEntries(Object.entries(agentTask?.task.parameters ?? {}).filter(([, value]) => typeof value === 'string' || typeof value === 'number')) as FacetValues;
+    return coerceFacets(schema, { ...defaultFacets(schema), ...requestedFacets, ...fromJob });
   });
   const [fields, setFields] = useState<FieldValues>(() => {
     const base = defaultFieldValues(schema, facets);
-    return initialJob ? coerceFieldValues(schema, facets, { ...base, ...initialJob.fields }) : base;
+    const promptField = findPromptField(plugin);
+    return coerceFieldValues(schema, facets, { ...base, ...agentTask?.task.parameters, ...(agentTask && promptField ? { [promptField.key]: agentTask.task.prompt } : {}), ...initialJob?.fields });
   });
   /** 素材字段 key → 已选中但尚未上传的文件 */
   const [media, setMedia] = useState<Record<string, PendingMedia[]>>({});
+  const draftKey = agentTask ? `plugin:${JSON.stringify([agentTask.sessionId, agentTask.task.id, plugin.id])}` : undefined;
+  const [draftReady, setDraftReady] = useState(!draftKey);
+  const [seedAppliedCount, setSeedAppliedCount] = useState(0);
+  const [draftSaveError, setDraftSaveError] = useState(false);
   /** 正在做本地压缩的素材字段（压缩是纯本地操作，与上传无关） */
   const [compressingSlot, setCompressingSlot] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const previousTaskStatus = useRef(agentTask?.task.status);
+  useEffect(() => {
+    if (previousTaskStatus.current === 'running' && agentTask?.task.status !== 'running') {
+      submitLock.current = false;
+      queueMicrotask(() => setSubmitting(false));
+    }
+    previousTaskStatus.current = agentTask?.task.status;
+  }, [agentTask?.task.status]);
+
+  useEffect(() => {
+    if (!draftKey) return;
+    let cancelled = false;
+    void loadWorkbenchDraft<{ facets: FacetValues; fields: FieldValues; parallelCount: number; media: Record<string, Omit<PendingMedia, 'previewUrl'>[]>; seedApplied?: boolean; seedAppliedCount?: number }>(draftKey).then(draft => {
+      if (cancelled) return;
+      if (draft) {
+        const nextFacets = coerceFacets(schema, draft.facets);
+        setFacets(nextFacets);
+        setFields(coerceFieldValues(schema, nextFacets, draft.fields));
+        setParallelCount(draft.parallelCount);
+        setMedia(Object.fromEntries(Object.entries(draft.media).map(([slot, items]) => [slot, items.map(item => ({ ...item, previewUrl: URL.createObjectURL(item.file) }))])));
+        setSeedAppliedCount(draft.seedAppliedCount ?? (draft.seedApplied !== false ? agentTask?.images.length ?? 0 : 0));
+      }
+      setDraftReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [draftKey, schema, agentTask?.images.length]);
+
+  useEffect(() => {
+    if (!draftKey || !draftReady) return;
+    const storedMedia = Object.fromEntries(Object.entries(media).map(([slot, items]) => [slot, items.map(item => ({ id: item.id, slot: item.slot, kind: item.kind, file: item.file }))]));
+    let cancelled = false;
+    void saveWorkbenchDraft(draftKey, { facets, fields, parallelCount, media: storedMedia, seedAppliedCount, seedApplied: seedAppliedCount >= (agentTask?.images.length ?? 0) }).then(() => { if (!cancelled) setDraftSaveError(false); }, () => { if (!cancelled) setDraftSaveError(true); });
+    return () => { cancelled = true; };
+  }, [draftKey, draftReady, facets, fields, parallelCount, media, seedAppliedCount, agentTask?.images.length]);
 
   // 凭据变化（用户在设置里刚填了 key）要让按钮立刻可用
   const credentialVersion = useSyncExternalStore(
@@ -280,12 +333,12 @@ function PluginForm({
     maxCount: number,
     files: File[],
   ) => {
-    if (files.length === 0) return;
+    if (files.length === 0) return 0;
     const remaining = maxCount - (media[slot]?.length || 0);
     const selection = selectFiles(kind, files, remaining);
     const rejectionNote = describeRejections(kind, selection);
     if (rejectionNote) showToast?.(rejectionNote, 'error');
-    if (selection.accepted.length === 0) return;
+    if (selection.accepted.length === 0) return 0;
 
     const config = getMediaConfig(kind);
     setCompressingSlot(config.compress ? slot : null);
@@ -309,12 +362,43 @@ function PluginForm({
         ...prev,
         [slot]: truncatePending([...(prev[slot] || []), ...picked], maxCount),
       }));
+      return picked.length;
     } catch (error) {
       showToast?.(error instanceof Error ? error.message : t('plugins.processMediaFailed'), 'error');
+      return 0;
     } finally {
       setCompressingSlot(null);
     }
   }, [media, showToast, t]);
+
+  const agentImagesApplied = useRef(false);
+  useEffect(() => {
+    if (!agentTask || !draftReady || seedAppliedCount >= agentTask.images.length || agentImagesApplied.current) return;
+    const slots = mediaFields.filter(entry => (entry.field.kind || 'images') === 'images' && entry.maxCount > (media[entry.field.key]?.length ?? 0));
+    if (!slots.length) return;
+    agentImagesApplied.current = true;
+    queueMicrotask(() => setCompressingSlot(slots[0].field.key));
+    void (async () => {
+      let applied = seedAppliedCount;
+      for (const slot of slots) {
+        const capacity = slot.maxCount - (media[slot.field.key]?.length ?? 0);
+        const images = agentTask.images.slice(applied, applied + capacity);
+        if (!images.length) break;
+        const files = await Promise.all(images.map(async image => {
+          const blob = await (await fetch(image.dataUrl)).blob();
+          return new File([blob], image.name, { type: image.mimeType });
+        }));
+        const count = await handleFilesPick(slot.field.key, 'images', slot.maxCount, files);
+        applied += count;
+        setSeedAppliedCount(applied);
+        if (count !== files.length) return;
+      }
+      agentImagesApplied.current = false;
+    })().catch(error => {
+      setCompressingSlot(null);
+      showToast?.(error instanceof Error ? error.message : t('plugins.processMediaFailed'), 'error');
+    });
+  }, [agentTask, draftReady, seedAppliedCount, handleFilesPick, mediaFields, media, showToast, t]);
 
   /** 移除单个素材并回收它的本地预览地址 */
   const handleRemoveMedia = useCallback((slot: string, index: number) => {
@@ -337,6 +421,7 @@ function PluginForm({
   }, []);
 
   const handleSubmit = useCallback(() => {
+    if (submitLock.current || agentTask?.task.status === 'running') return;
     if (!model) return;
     if (!credential.apiKey) {
       showToast?.(t('plugins.missingCredentialToast', { label: plugin.credential.label }), 'error');
@@ -386,6 +471,10 @@ function PluginForm({
       createdAt: new Date().toISOString(),
     };
 
+    if (agentTask) {
+      submitLock.current = true;
+      setSubmitting(true);
+    }
     startPluginJob({
       job,
       items,
@@ -399,6 +488,7 @@ function PluginForm({
         fields: submitFields,
       }),
     });
+    agentTask?.onUpdate({ status: 'running', resourceId: job.id, error: undefined });
 
     // 素材已交给 runner（File 在内存里被持有），表单清空以便继续下一单；
     // 预览地址由这里回收，进度面板展示文件名不依赖它们。
@@ -411,12 +501,13 @@ function PluginForm({
         : t('plugins.taskSubmittedGenerating'),
       'success',
     );
-  }, [check, cost, credential, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
+  }, [agentTask, check, cost, credential, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
 
   const body = bodyEntries(schema);
 
   return (
     <div className={cn('flex flex-col gap-4', wideMode && 'xl:min-h-full')}>
+      {draftSaveError && <p role="alert">{t('agent.workbench.saveFailed')}</p>}
       <div
         className={cn(
           'space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5',
@@ -521,7 +612,7 @@ function PluginForm({
             type="button"
             variant="default"
             size="default"
-            disabled={!check.ok || Boolean(compressingSlot)}
+            disabled={!draftReady || submitting || agentTask?.task.status === 'running' || !check.ok || Boolean(compressingSlot)}
             onClick={handleSubmit}
             title={check.reason ?? undefined}
             className="h-10 rounded-xl px-6 text-xs font-bold shadow-md shadow-primary/20 transition-all hover:scale-[1.01] sm:text-sm"

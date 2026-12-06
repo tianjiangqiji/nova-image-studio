@@ -2,6 +2,7 @@
 // 数据库: nova-reverse-db (v1)
 // store: reverse-results (keyPath: 'slot')
 // 保存文字结果和当前输入图草稿。
+import { isDiscardedWorkbenchScope } from '@/lib/agent-workbench-lifecycle';
 
 export interface StoredReverseResult {
   slot: 'current' | 'previous';
@@ -60,7 +61,7 @@ function openReverseDB(): Promise<IDBDatabase | null> {
 }
 
 /** 从 IndexedDB 加载 current / previous 两条记录 */
-export async function loadReverseResults(): Promise<{
+export async function loadReverseResults(scope?: string): Promise<{
   current: StoredReverseResult | null;
   previous: StoredReverseResult | null;
   draft: StoredReverseDraft | null;
@@ -76,17 +77,17 @@ export async function loadReverseResults(): Promise<{
     let previous: StoredReverseResult | null = null;
     let draft: StoredReverseDraft | null = null;
 
-    const getReq = store.get('current');
+    const getReq = store.get(scope ? `${scope}:current` : 'current');
     getReq.onsuccess = () => {
       current = (getReq.result as StoredReverseResult) ?? null;
     };
 
-    const getReq2 = store.get('previous');
+    const getReq2 = store.get(scope ? `${scope}:previous` : 'previous');
     getReq2.onsuccess = () => {
       previous = (getReq2.result as StoredReverseResult) ?? null;
     };
 
-    const getReq3 = store.get('draft');
+    const getReq3 = store.get(scope ? `${scope}:draft` : 'draft');
     getReq3.onsuccess = () => {
       draft = (getReq3.result as StoredReverseDraft) ?? null;
     };
@@ -97,13 +98,13 @@ export async function loadReverseResults(): Promise<{
 }
 
 /** 保存单条记录到指定槽位 */
-export async function saveReverseResult(result: StoredReverseResult): Promise<void> {
+export async function saveReverseResult(result: StoredReverseResult, scope?: string): Promise<void> {
   const db = await openReverseDB();
-  if (!db) return;
+  if (!db || isDiscardedWorkbenchScope(scope)) return;
 
   return new Promise((resolve) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(result);
+    tx.objectStore(STORE_NAME).put(scope ? { ...result, slot: `${scope}:${result.slot}` } : result);
     tx.oncomplete = () => resolve();
     tx.onerror = () => resolve();
   });
@@ -123,26 +124,38 @@ export async function clearReverseResult(slot: 'current' | 'previous'): Promise<
 }
 
 /** 保存当前输入图草稿 */
-export async function saveReverseDraft(file: StoredReverseDraft['file']): Promise<void> {
+export async function saveReverseDraft(file: StoredReverseDraft['file'], scope?: string): Promise<void> {
   const db = await openReverseDB();
-  if (!db) return;
+  if (!db || isDiscardedWorkbenchScope(scope)) return;
 
   return new Promise((resolve) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put({ slot: 'draft', file, timestamp: Date.now() });
+    tx.objectStore(STORE_NAME).put({ slot: scope ? `${scope}:draft` : 'draft', file, timestamp: Date.now() });
     tx.oncomplete = () => resolve();
     tx.onerror = () => resolve();
   });
 }
 
+export async function discardReverseScope(scope: string): Promise<void> {
+  const db = await openReverseDB();
+  if (!db) throw new Error('Reverse storage unavailable');
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    for (const slot of ['current', 'previous', 'draft']) tx.objectStore(STORE_NAME).delete(`${scope}:${slot}`);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Reverse deletion failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('Reverse deletion aborted'));
+  });
+}
+
 /** 清除当前输入图草稿 */
-export async function clearReverseDraft(): Promise<void> {
+export async function clearReverseDraft(scope?: string): Promise<void> {
   const db = await openReverseDB();
   if (!db) return;
 
   return new Promise((resolve) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete('draft');
+    tx.objectStore(STORE_NAME).delete(scope ? `${scope}:draft` : 'draft');
     tx.oncomplete = () => resolve();
     tx.onerror = () => resolve();
   });

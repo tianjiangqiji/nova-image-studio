@@ -18,6 +18,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { seededShuffle } from '@/lib/seeded-shuffle';
 import { useI18n } from '@/lib/i18n';
+import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 const PROMPT_GALLERY_STEP = 20;
 const PROMPT_GALLERY_WIDE_STEP = 30;
@@ -32,13 +33,18 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   '其他': 'promptGallery.categories.其他',
 };
 
-const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMode?: boolean }) {
+const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask }: { wideMode?: boolean; agentTask?: AgentWorkbenchBinding }) {
   const { t, locale } = useI18n();
   const pageStep = wideMode ? PROMPT_GALLERY_WIDE_STEP : PROMPT_GALLERY_STEP;
   const [allPrompts, setAllPrompts] = useState<PromptWithKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(agentTask?.task.query || '');
+  useEffect(() => {
+    if (!agentTask || loading || agentTask.task.status === 'completed' || agentTask.task.status === 'cancelled') return;
+    if (error && agentTask.task.error !== error) agentTask.onUpdate({ status: 'failed', error });
+    else if (!error && agentTask.task.status === 'pending') agentTask.onUpdate({ status: 'review' });
+  }, [agentTask, error, loading]);
   const [blacklist, setBlacklist] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState(ALL_CATEGORY);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
@@ -75,7 +81,8 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
 
   const handleShowDetail = useCallback((prompt: PromptWithKey) => {
     setDetailPrompt(prompt);
-  }, []);
+    if (agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', result: prompt.content, resourceId: prompt.uniqueKey });
+  }, [agentTask]);
 
   const handleShowImages = useCallback((prompt: PromptWithKey, initialIndex = 0) => {
     setImagePreview({ prompt, initialIndex });
@@ -285,6 +292,8 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false }: { wideMo
         <PromptDetailModal
           prompt={detailPrompt}
           onClose={() => setDetailPrompt(null)}
+          onSaved={(resourceId) => agentTask?.onUpdate({ status: 'completed', resourceId, result: detailPrompt.content })}
+          onSaveError={(error) => agentTask?.onUpdate({ status: 'failed', error })}
         />
       )}
 

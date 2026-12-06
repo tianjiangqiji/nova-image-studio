@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Film, Frame, Images, LibraryBig, PenTool, ScanSearch, Scissors, Sparkles, Video } from 'lucide-react';
+import { Bot, Film, Frame, Images, LibraryBig, ScanSearch, Scissors, Sparkles, Video } from 'lucide-react';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -13,7 +13,6 @@ interface WorkspaceModeTabsProps {
 
 const tabs = [
   { value: 'agent', icon: Bot, labelKey: 'tabs.agent' },
-  { value: 'draw-agent', icon: PenTool, labelKey: 'tabs.drawAgent' },
   { value: 'image-generation', icon: Sparkles, labelKey: 'tabs.imageGeneration' },
   // 视频能力全部来自插件包；没装插件时这个 tab 仍在，里面给出安装引导
   { value: 'video-generation', icon: Video, labelKey: 'tabs.videoGeneration' },
@@ -28,7 +27,7 @@ const galleryTab = { value: 'prompt-gallery', icon: LibraryBig, labelKey: 'tabs.
 
 export function WorkspaceModeTabs({ wideMode = false, showPromptGallery = false }: WorkspaceModeTabsProps) {
   const { locale, t } = useI18n();
-  const gridCols = showPromptGallery ? 'sm:grid-cols-10' : 'sm:grid-cols-9';
+  const gridCols = showPromptGallery ? 'sm:grid-cols-9' : 'sm:grid-cols-8';
   const allTabs = showPromptGallery
     ? [...tabs, galleryTab].map(item => ({ ...item, label: t(item.labelKey) }))
     : tabs.map(item => ({ ...item, label: t(item.labelKey) }));

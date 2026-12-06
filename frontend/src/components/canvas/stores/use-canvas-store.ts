@@ -28,6 +28,8 @@ type CanvasStore = {
   hydrated: boolean;
   saveStatus: CanvasSaveStatus;
   projects: CanvasProject[];
+  lastAgentImport: { projectId: string; node: CanvasNodeData } | null;
+  appendAgentNode: (projectId: string, node: CanvasNodeData) => boolean;
   createProject: (title?: string) => string;
   importProject: (project: Partial<CanvasProject>) => string;
   openProject: (id: string) => CanvasProject | null;
@@ -46,13 +48,15 @@ let queuedPersistValue: { name: string; value: StorageValue<CanvasStore> } | nul
 
 async function persistQueuedCanvasState() {
   const queued = queuedPersistValue;
-  if (!queued) return;
+  if (!queued) return useCanvasStore.getState().saveStatus !== "error";
   queuedPersistValue = null;
   try {
     await localForageStorage.setItem(queued.name, JSON.stringify(queued.value));
     if (!queuedPersistValue) useCanvasStore.setState({ saveStatus: "saved" });
+    return true;
   } catch {
     useCanvasStore.setState({ saveStatus: "error" });
+    return false;
   }
 }
 
@@ -61,7 +65,7 @@ export async function flushPendingCanvasSave() {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  await persistQueuedCanvasState();
+  return persistQueuedCanvasState();
 }
 
 const canvasStorage: PersistStorage<CanvasStore> = {
@@ -93,6 +97,17 @@ export const useCanvasStore = create<CanvasStore>()(
       hydrated: false,
       saveStatus: "saved",
       projects: [],
+      lastAgentImport: null,
+      appendAgentNode: (projectId, node) => {
+        if (!get().projects.some((project) => project.id === projectId)) return false;
+        set((state) => ({
+          projects: state.projects.map((project) => project.id === projectId
+            ? { ...project, nodes: [...project.nodes, node], updatedAt: new Date().toISOString() }
+            : project),
+          lastAgentImport: { projectId, node },
+        }));
+        return true;
+      },
       createProject: (title?: string) => {
         const now = new Date().toISOString();
         const id = nanoid();
