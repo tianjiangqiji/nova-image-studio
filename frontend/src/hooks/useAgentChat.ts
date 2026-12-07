@@ -1825,6 +1825,16 @@ export function useAgentChat(sessionId = 'default') {
     try { localStorage.setItem('nova-agent-reasoning-effort', effort); } catch { /* ignore */ }
   }, []);
 
+  // 设置弹层「默认模型」页修改默认思考程度时同步到当前会话。
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const effort = (event as CustomEvent<AgentReasoningEffort>).detail;
+      if (AGENT_REASONING_EFFORTS.includes(effort)) setReasoningEffort(effort);
+    };
+    window.addEventListener('nova-agent-reasoning-effort-changed', handler);
+    return () => window.removeEventListener('nova-agent-reasoning-effort-changed', handler);
+  }, [setReasoningEffort]);
+
   const toggleIntentRecognition = useCallback(() => {
     setIntentRecognition(prev => {
       const next = !prev;

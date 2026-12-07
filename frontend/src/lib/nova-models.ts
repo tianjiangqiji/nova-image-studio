@@ -90,6 +90,8 @@ export interface DefaultModels {
    * 带 mask 的 /v1/images/edits，只有 openai 协议的模型满足（见 isSliceCapableImageModel）。
    */
   sliceImageEdit: string;
+  /** 各文本任务单独的思考程度；未设置的沿用各客户端内置的默认档位 */
+  reasoningEfforts?: Partial<Record<'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct', 'low' | 'medium' | 'high' | 'xhigh' | 'max'>>;
 }
 
 /** 文本类默认模型的 task key。 */
@@ -97,6 +99,21 @@ export type TextDefaultTask = keyof Pick<
   DefaultModels,
   'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct'
 >;
+
+const REASONING_EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** 只保留合法任务键与合法档位；空对象视为未设置 */
+function sanitizeReasoningEfforts(raw: unknown): NonNullable<DefaultModels['reasoningEfforts']> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const next: NonNullable<DefaultModels['reasoningEfforts']> = {};
+  for (const task of TEXT_DEFAULT_TASKS) {
+    const value = (raw as Record<string, unknown>)[task];
+    if (typeof value === 'string' && (REASONING_EFFORT_VALUES as readonly string[]).includes(value)) {
+      next[task] = value as (typeof REASONING_EFFORT_VALUES)[number];
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
 
 const TEXT_DEFAULT_TASKS: TextDefaultTask[] = [
   'reversePrompt',
@@ -454,6 +471,7 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
   const firstImageModelId = completeImageModels[0]?.id || '';
   const firstTextModelId = completeTextModels[0]?.id || '';
   const next = { ...DEFAULT_DEFAULTS, ...raw };
+  next.reasoningEfforts = sanitizeReasoningEfforts(raw?.reasoningEfforts);
 
   if (!completeImageModels.some((model) => model.id === next.textToImage)) next.textToImage = firstImageModelId;
   if (!completeImageModels.some((model) => model.id === next.imageToImage)) next.imageToImage = firstImageModelId;

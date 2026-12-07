@@ -46,9 +46,25 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 | 搞清楚任务从提交到出片经过什么 | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
 | 配置 GPT Image 2.6 原生 GIF / SVG 输出 | [原生输出说明](docs/2026-11-11-gpt-image-2.6-native-output.md) |
 
-## 💎 赞助商
+## ❤️ 赞助商
 
-期待您的赞助
+> 想出现在这里？[提交 Issue 联系我们](https://github.com/tianjiangqiji/nova-image-studio/issues)
+
+<table width="100%">
+  <tr>
+    <td width="58%" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="100%"></a>
+    </td>
+    <td width="42%" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio × Infistar 无限星河AI</b></a><br><br>
+      Claude、GPT、Gemini、Grok、DeepSeek 等全家桶，一个 Key，官方价的零头<br><br>
+      💥 低至官方 0.1 折，省 99%<br>
+      🧩 200+ 个模型、16 个品牌<br>
+      ⚡ 上千线路安全冗余自动切换<br><br>
+      🎁 Nova Studio 用户注册送 ¥5 — <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>立即体验 →</b></a>
+    </td>
+  </tr>
+</table>
 
 ---
 

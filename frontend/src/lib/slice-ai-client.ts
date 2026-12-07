@@ -36,6 +36,7 @@ const NOVA_PROXY_IMAGE_EDIT_ENDPOINT = '/api/nova/proxy/image-edit';
  * 所以这里给一个固定值，由 buildNovaAgentRequestBody 按协议自动降级：
  * Responses 走 reasoning.effort、Gemini 折算成 thinkingBudget、其余协议忽略。
  */
+import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 const SLICE_REASONING_EFFORT = 'medium';
 
 /** 发起一次图片编辑请求。表单内容由调用方决定（是否带 mask、是否要透明背景）。 */
@@ -270,7 +271,7 @@ export async function requestSliceDecomposition(params: {
         protocol,
         model: textModel.modelId,
         stream: true,
-        effort: SLICE_REASONING_EFFORT,
+        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, getConfiguredTextModel(textModel.modelId)?.reasoningEfforts) ?? SLICE_REASONING_EFFORT,
         maxOutputTokens: DECOMPOSITION_MAX_OUTPUT_TOKENS,
         messages: input,
       }),
@@ -727,7 +728,7 @@ export async function requestAiSvg(params: {
         protocol,
         model: textModel.modelId,
         stream: true,
-        effort: SLICE_REASONING_EFFORT,
+        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, getConfiguredTextModel(textModel.modelId)?.reasoningEfforts) ?? SLICE_REASONING_EFFORT,
         maxOutputTokens: AI_SVG_MAX_OUTPUT_TOKENS,
         messages: [
           {

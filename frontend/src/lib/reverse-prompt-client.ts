@@ -6,10 +6,11 @@ import {
   type ReversePromptMode,
   type ReversePromptModelId,
 } from '@/lib/reverse-prompt-config';
-import { getConfiguredTextModel } from '@/lib/model-endpoints';
+import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildSimpleProxyTextRequestBody,
   handleSimpleTextStreamEvent,
+  toSimpleReasoningEffort,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { getLocale, t } from '@/lib/i18n';
@@ -74,7 +75,7 @@ async function streamTextProtocol(
       { type: 'text', text: getReversePromptTemplate(input.mode, getLocale()) },
       { type: 'image', imageDataUrl: input.imageDataUrl, mimeType: input.mimeType },
     ],
-    { stream: true, reasoningEffort: 'high' }
+    { stream: true, reasoningEffort: toSimpleReasoningEffort(resolveTaskReasoningEffort('reversePrompt', protocol, input.model)) }
   );
 
   const response = await fetch('/api/nova/proxy/text', {

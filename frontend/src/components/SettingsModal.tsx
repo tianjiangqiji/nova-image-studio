@@ -8,10 +8,14 @@ import {
   ExternalLink,
   ImageIcon,
   Info,
+  Lock,
   Package,
+  Plus,
   RefreshCw,
   Save,
   Settings,
+  SlidersHorizontal,
+  Sparkles,
   Upload,
   XCircle,
 } from 'lucide-react';
@@ -36,10 +40,14 @@ import {
   loadRegistry,
   saveRegistry,
   type DefaultModels,
+  type TextDefaultTask,
   type ImageModelConfig,
   type TextModelConfig,
 } from '@/lib/nova-models';
+import { AGENT_REASONING_EFFORTS, EFFORT_KEYS, getAgentReasoningEfforts, resolveAgentReasoningEffort, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { TASK_REASONING_FALLBACKS } from '@/lib/model-endpoints';
 import {
+  createProviderDraft,
   isCompleteProvider,
   normalizeProviderBaseUrl,
   type ProviderConfig,
@@ -67,7 +75,25 @@ import { PROMPT_DATA_SOURCES, getPromptSourceLabel } from '@/lib/prompt-gallery-
 import { useI18n } from '@/lib/i18n';
 
 /** 设置弹层的页签。调用方可以指定打开时落在哪一页。 */
-export type SettingsTab = 'models' | 'plugins' | 'backup' | 'about';
+export type SettingsTab = 'models' | 'defaults' | 'plugins' | 'backup' | 'about';
+
+/** 内置供应商展开状态的本地记忆键。 */
+const BUILTIN_EXPANDED_KEY = 'nova.provider.builtinExpanded';
+const DEFAULT_REASONING_EFFORT_KEY = 'nova-agent-reasoning-effort';
+const REASONING_EFFORT_EVENT = 'nova-agent-reasoning-effort-changed';
+
+function readStoredReasoningEffort(): string {
+  if (typeof window === 'undefined') return 'medium';
+  try {
+    const stored = window.localStorage.getItem(DEFAULT_REASONING_EFFORT_KEY);
+    return AGENT_REASONING_EFFORTS.find((effort) => effort === stored) ?? 'medium';
+  } catch {
+    return 'medium';
+  }
+}
+
+/** 页签统一样式：隐藏组件自带的溢出下划线，避免页签栏出现多余的滚动条。 */
+const SETTINGS_TAB_CLASS = 'gap-2 rounded-none border-b-2 border-transparent px-4 pt-2 pb-3 after:hidden data-active:border-primary dark:data-active:border-primary data-active:bg-transparent dark:data-active:bg-transparent data-active:shadow-none';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -125,6 +151,7 @@ function normalizeDefaults(
     sliceImageEdit: sliceCapableImageModels.some((model) => model.id === defaults.sliceImageEdit)
       ? defaults.sliceImageEdit
       : (sliceCapableImageModels[0]?.id || ''),
+    reasoningEfforts: defaults.reasoningEfforts,
   };
 }
 
@@ -156,6 +183,11 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupSuccess, setBackupSuccess] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 内置供应商默认展开，收起状态记忆在本地
+  const [builtinExpanded, setBuiltinExpanded] = useState(() =>
+    typeof window === 'undefined' ? true : window.localStorage.getItem(BUILTIN_EXPANDED_KEY) !== '0',
+  );
+  const [defaultReasoningEffort, setDefaultReasoningEffort] = useState(readStoredReasoningEffort);
 
   const promptConfig = usePromptGalleryConfig();
   const pluginRegistry = useSyncExternalStore(
@@ -184,6 +216,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     setProviders(nextProviders);
     setSelectedProviderId(nextProviders[0]?.id || '');
     setDefaults(nextDefaults);
+    setDefaultReasoningEffort(readStoredReasoningEffort());
     setInitialSavedSnapshot(JSON.stringify({ providers: nextProviders, defaults: nextDefaults }));
     setError(null);
     setSuccess(null);
@@ -195,7 +228,24 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    try {
+      window.localStorage.setItem(BUILTIN_EXPANDED_KEY, builtinExpanded ? '1' : '0');
+    } catch {
+      // 本地存储不可用时忽略
+    }
+  }, [builtinExpanded]);
+
+  // Agent 对话里切换思考程度后，同步默认模型页的选择器
+  useEffect(() => {
+    const sync = (event: Event) => setDefaultReasoningEffort(String((event as CustomEvent).detail));
+    window.addEventListener(REASONING_EFFORT_EVENT, sync);
+    return () => window.removeEventListener(REASONING_EFFORT_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    // 刚打开时 providers 状态尚未落定，模型列表可能还是空的；此时归一化会把默认模型全部重置，
+    // 所以仅在模型列表可用时做校验，避免默认模型被无意义地回退到第一个
+    if (!isOpen || (imageModels.length === 0 && textModels.length === 0)) return;
     setDefaults((prev) => {
       const next = normalizeDefaults(prev, imageModels, textModels);
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
@@ -207,6 +257,23 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     if (!isOpen || !initialSavedSnapshot) return false;
     return JSON.stringify({ providers, defaults }) !== initialSavedSnapshot;
   }, [isOpen, initialSavedSnapshot, providers, defaults]);
+
+  const handleAddProvider = () => {
+    const draft = createProviderDraft();
+    setProviders((prev) => [...prev, draft]);
+    setSelectedProviderId(draft.id);
+  };
+
+  const handleDefaultReasoningEffortChange = (effort: string) => {
+    const next = AGENT_REASONING_EFFORTS.find((item) => item === effort) ?? 'medium';
+    setDefaultReasoningEffort(next);
+    try {
+      window.localStorage.setItem(DEFAULT_REASONING_EFFORT_KEY, next);
+    } catch {
+      // 本地存储不可用时忽略
+    }
+    window.dispatchEvent(new CustomEvent(REASONING_EFFORT_EVENT, { detail: next }));
+  };
 
   const persistRegistry = (): boolean => {
     if (providersLocked) {
@@ -352,6 +419,46 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const textRoleRows: Array<{ task: TextDefaultTask; label: string }> = [
+    { task: 'reversePrompt', label: t('settings.defaultReversePrompt') },
+    { task: 'agent', label: t('settings.defaultAgent') },
+    { task: 'promptOptimize', label: t('settings.defaultPromptOptimize') },
+    { task: 'layoutSpec', label: t('settings.defaultLayoutSpec') },
+    { task: 'imageDescribe', label: t('settings.defaultImageDescribe') },
+    { task: 'sliceDecomposition', label: t('settings.defaultSliceDecomposition') },
+    { task: 'sliceReconstruct', label: t('settings.defaultSliceReconstruct') },
+  ];
+  const getRoleEfforts = (model: TextModelConfig | undefined) =>
+    model ? getAgentReasoningEfforts(model.protocol, model.modelId, model.reasoningEfforts) : [];
+  const agentRoleEfforts = getRoleEfforts(textModels.find((model) => model.id === defaults.agent));
+  // 每个文本任务一行：模型 + 该模型实际支持的思考程度；模型不支持时只有一个「默认」
+  const renderTextRoleRow = (row: { task: TextDefaultTask; label: string }) => {
+    const isAgent = row.task === 'agent';
+    const model = textModels.find((item) => item.id === defaults[row.task]);
+    const efforts = isAgent ? agentRoleEfforts : getRoleEfforts(model);
+    const effortOptions =
+      efforts.length === 0
+        ? [{ value: '', label: t('agent.effortDefault') }]
+        : efforts.map((effort) => ({ value: effort, label: t(EFFORT_KEYS[effort]) }));
+    const effortValue =
+      !model || efforts.length === 0
+        ? ''
+        : (resolveAgentReasoningEffort(model.protocol, model.modelId, (isAgent ? defaultReasoningEffort : (defaults.reasoningEfforts?.[row.task] ?? TASK_REASONING_FALLBACKS[row.task] ?? 'medium')) as AgentReasoningEffort, model.reasoningEfforts) ?? '');
+    const handleEffortChange = (value: string) => {
+      if (isAgent) {
+        handleDefaultReasoningEffortChange(value as AgentReasoningEffort);
+        return;
+      }
+      setDefaults((prev) => ({ ...prev, reasoningEfforts: { ...prev.reasoningEfforts, [row.task]: value as AgentReasoningEffort } }));
+    };
+    return (
+      <div key={row.task} className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[9rem_minmax(0,1fr)_8.5rem]">
+        <label className="col-span-2 truncate text-xs text-muted-foreground sm:col-span-1">{row.label}</label>
+        <Select value={defaults[row.task]} onValueChange={(value) => setDefaults((prev) => ({ ...prev, [row.task]: value }))} options={completeTextOptions} />
+        <Select value={effortValue} onValueChange={handleEffortChange} options={effortOptions} />
+      </div>
+    );
+  };
   const completeImageOptions = modelPickerOptions(imageModels.filter(isCompleteImageModel));
   const completeTextOptions = modelPickerOptions(textModels.filter(isCompleteTextModel));
   // 切图的图片编辑只能落在 openai 协议模型上（带 mask 的 /v1/images/edits）
@@ -383,28 +490,50 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={value => setTab(value as SettingsTab)} className="min-h-0 flex-1 gap-0">
-          <TabsList className="w-full shrink-0 justify-start overflow-x-auto rounded-none border-b bg-transparent h-auto p-0">
-            <TabsTrigger value="models" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
+          <TabsList className="w-full shrink-0 justify-start rounded-none border-b bg-transparent h-auto p-0">
+            <TabsTrigger value="models" className={SETTINGS_TAB_CLASS}>
               <ImageIcon className="w-4 h-4" />
               {t('settings.tabModels')}
             </TabsTrigger>
-            <TabsTrigger value="plugins" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
+            <TabsTrigger value="defaults" className={SETTINGS_TAB_CLASS}>
+              <SlidersHorizontal className="w-4 h-4" />
+              {t('settings.tabDefaults')}
+            </TabsTrigger>
+            <TabsTrigger value="plugins" className={SETTINGS_TAB_CLASS}>
               <Package className="w-4 h-4" />
               {t('settings.tabPlugins')}
             </TabsTrigger>
-            <TabsTrigger value="backup" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
+            <TabsTrigger value="backup" className={SETTINGS_TAB_CLASS}>
               <Database className="w-4 h-4" />
               {t('settings.tabBackup')}
             </TabsTrigger>
-            <TabsTrigger value="about" className="gap-2 rounded-none border-b-2 border-transparent data-active:border-primary data-active:bg-transparent data-active:shadow-none px-4 py-3">
+            <TabsTrigger value="about" className={SETTINGS_TAB_CLASS}>
               <Info className="w-4 h-4" />
               {t('settings.tabAbout')}
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="models" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-medium">{t('settings.providerConfigTitle')}</p>
+          <TabsContent value="models" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {providersLocked ? (
+                <span className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-300">
+                  <Lock className="w-3.5 h-3.5" />
+                  {t('provider.lockedBadge')}
+                </span>
+              ) : (
+                <>
+                  {!builtinExpanded && modelProviderPlugins.length > 0 && (
+                    <Button variant="outline" onClick={() => setBuiltinExpanded(true)}>
+                      <Sparkles className="w-4 h-4" />
+                      {t('provider.addBuiltin')}
+                    </Button>
+                  )}
+                  <Button variant="outline" onClick={handleAddProvider}>
+                    <Plus className="w-4 h-4" />
+                    {t('provider.addCustom')}
+                  </Button>
+                </>
+              )}
               <Button onClick={persistRegistry} className="gap-2">
                 <Save className="w-4 h-4" />
                 {t('settings.saveSettings')}
@@ -420,66 +549,48 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
               providersLocked={providersLocked}
               onChange={setProviders}
               onSelect={setSelectedProviderId}
+              builtinExpanded={builtinExpanded}
+              onCollapseBuiltin={() => setBuiltinExpanded(false)}
             />
+          </TabsContent>
 
-            <div className="rounded-xl border p-4 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <p className="font-medium">{t('settings.defaultsTitle')}</p>
-                <Button variant="outline" size="sm" className="gap-2" onClick={handleCheckModels} disabled={checkingModels}>
-                  <RefreshCw className={`w-4 h-4 ${checkingModels ? 'animate-spin' : ''}`} />
-                  {checkingModels ? t('settings.checkingModels') : t('settings.checkModels')}
-                </Button>
-              </div>
+          <TabsContent value="defaults" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+                            <Button variant="outline" className="gap-2" onClick={handleCheckModels} disabled={checkingModels}>
+                <RefreshCw className={`w-4 h-4 ${checkingModels ? 'animate-spin' : ''}`} />
+                {checkingModels ? t('settings.checkingModels') : t('settings.checkModels')}
+              </Button>
+              <Button onClick={persistRegistry} className="gap-2">
+                <Save className="w-4 h-4" />
+                {t('settings.saveSettings')}
+              </Button>
+            </div>
 
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="space-y-4">
+
+              <div className="space-y-5">
+                <section className="rounded-xl border border-border bg-card/60 p-4">
+                  <h4 className="mb-3 text-sm font-medium text-foreground">{t('settings.defaultImageSection')}</h4>
+                  <div className="grid gap-3 md:grid-cols-3">
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultTextToImage')}</label>
-                  <Select value={defaults.textToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, textToImage: value }))} options={completeImageOptions} />
+                <label className="text-xs text-muted-foreground">{t('settings.defaultTextToImage')}</label>
+                <Select value={defaults.textToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, textToImage: value }))} options={completeImageOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultImageToImage')}</label>
-                  <Select value={defaults.imageToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, imageToImage: value }))} options={completeImageOptions} />
+                <label className="text-xs text-muted-foreground">{t('settings.defaultImageToImage')}</label>
+                <Select value={defaults.imageToImage} onValueChange={(value) => setDefaults((prev) => ({ ...prev, imageToImage: value }))} options={completeImageOptions} />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultReversePrompt')}</label>
-                  <Select value={defaults.reversePrompt} onValueChange={(value) => setDefaults((prev) => ({ ...prev, reversePrompt: value }))} options={completeTextOptions} />
+                <label className="text-xs text-muted-foreground">{t('settings.defaultSliceImageEdit')}</label>
+                <Select value={defaults.sliceImageEdit} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceImageEdit: value }))} options={sliceCapableImageOptions} />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultAgent')}</label>
-                  <Select value={defaults.agent} onValueChange={(value) => setDefaults((prev) => ({ ...prev, agent: value }))} options={completeTextOptions} />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultPromptOptimize')}</label>
-                  <Select value={defaults.promptOptimize} onValueChange={(value) => setDefaults((prev) => ({ ...prev, promptOptimize: value }))} options={completeTextOptions} />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultLayoutSpec')}</label>
-                  <Select value={defaults.layoutSpec} onValueChange={(value) => setDefaults((prev) => ({ ...prev, layoutSpec: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultLayoutSpecHint')}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultImageDescribe')}</label>
-                  <Select value={defaults.imageDescribe} onValueChange={(value) => setDefaults((prev) => ({ ...prev, imageDescribe: value }))} options={completeTextOptions} />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceDecomposition')}</label>
-                  <Select value={defaults.sliceDecomposition} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceDecomposition: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultSliceDecompositionHint')}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceReconstruct')}</label>
-                  <Select value={defaults.sliceReconstruct} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceReconstruct: value }))} options={completeTextOptions} />
-                  <p className="text-[11px] text-muted-foreground">{t('settings.defaultSliceReconstructHint')}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground">{t('settings.defaultSliceImageEdit')}</label>
-                  <Select value={defaults.sliceImageEdit} onValueChange={(value) => setDefaults((prev) => ({ ...prev, sliceImageEdit: value }))} options={sliceCapableImageOptions} />
-                  <p className="text-[11px] text-muted-foreground">
-                    {sliceCapableImageOptions.length === 0
-                      ? t('settings.defaultSliceImageEditEmptyHint')
-                      : t('settings.defaultSliceImageEditHint')}
-                  </p>
-                </div>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-border bg-card/60 p-4">
+                  <h4 className="mb-3 text-sm font-medium text-foreground">{t('settings.defaultTextSection')}</h4>
+                  <div className="space-y-2.5">{textRoleRows.map(renderTextRoleRow)}</div>
+                </section>
               </div>
 
               {modelCheckError && <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">{modelCheckError}</div>}
@@ -505,10 +616,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
 
           <TabsContent value="backup" className="min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 mt-0">
             <div className="space-y-4">
-              <div className="space-y-2">
-                <h3 className="text-base font-medium">{t('settings.backupTitle')}</h3>
-                <p className="text-sm text-muted-foreground">{t('settings.backupDesc')}</p>
-              </div>
+              <h3 className="text-base font-medium">{t('settings.backupTitle')}</h3>
 
               <BackupProgress percent={backupProgress.percent} message={backupProgress.message} isActive={isBackupActive} />
 
@@ -526,34 +634,35 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 </div>
               )}
 
-              <div className="space-y-3 rounded-lg border p-4">
-                <div className="flex items-start gap-3">
-                  <Download className="w-5 h-5 text-muted-foreground mt-0.5" />
-                  <div className="flex-1 space-y-2">
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="flex flex-col space-y-3 rounded-lg border p-4">
+                  <div className="flex items-start gap-3">
+                    <Download className="w-5 h-5 text-muted-foreground mt-0.5" />
                     <h4 className="font-medium">{t('settings.exportTitle')}</h4>
-                    <p className="text-sm text-muted-foreground">{t('settings.exportDesc')}</p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button onClick={() => void handleExport(false)} disabled={isBackupActive} className="gap-2">
+                  </div>
+                  <div className="flex flex-1 flex-col justify-end">
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button onClick={() => void handleExport(false)} disabled={isBackupActive} className="gap-2 justify-center px-2 whitespace-normal">
                         <Download className="w-4 h-4" />
                         {t('settings.exportFull')}
                       </Button>
-                      <Button onClick={() => void handleExport(true)} disabled={isBackupActive} variant="outline" className="gap-2">
+                      <Button onClick={() => void handleExport(true)} disabled={isBackupActive} variant="outline" className="gap-2 justify-center px-2 whitespace-normal">
                         <Download className="w-4 h-4" />
                         {t('settings.exportConfigOnly')}
                       </Button>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-3 rounded-lg border p-4">
-                <div className="flex items-start gap-3">
-                  <Upload className="w-5 h-5 text-muted-foreground mt-0.5" />
-                  <div className="flex-1 space-y-2">
+                <div className="flex flex-col space-y-3 rounded-lg border p-4">
+                  <div className="flex items-start gap-3">
+                    <Upload className="w-5 h-5 text-muted-foreground mt-0.5" />
                     <h4 className="font-medium">{t('settings.importTitle')}</h4>
-                    <p className="text-sm text-muted-foreground">{t('settings.importDescPrefix')}<span className="font-medium text-destructive">{t('settings.importDescWarning')}</span></p>
+                  </div>
+                  <div className="flex flex-1 flex-col justify-end space-y-2">
+                    <p className="text-sm text-muted-foreground"><span className="font-medium text-destructive">{t('settings.importDescWarning')}</span></p>
                     <input ref={fileInputRef} type="file" accept=".zip" onChange={handleFileSelect} className="hidden" />
-                    <Button onClick={() => fileInputRef.current?.click()} disabled={isBackupActive} variant="outline" className="gap-2">
+                    <Button onClick={() => fileInputRef.current?.click()} disabled={isBackupActive} variant="outline" className="gap-2 justify-start">
                       <Upload className="w-4 h-4" />
                       {t('settings.selectBackupFile')}
                     </Button>

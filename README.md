@@ -46,9 +46,25 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
 | Copy a known-good pattern | [docs/plugins/cookbook.md](docs/plugins/cookbook.md) |
 | Understand the task lifecycle | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
 
-## 💎 Sponsors
+## ❤️ Sponsors
 
-Your sponsorship is welcome.
+> Want to appear here? [Open an issue to reach us](https://github.com/tianjiangqiji/nova-image-studio/issues)
+
+<table width="100%">
+  <tr>
+    <td width="58%" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="100%"></a>
+    </td>
+    <td width="42%" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio × Infistar 无限星河AI</b></a><br><br>
+      Claude, GPT, Gemini, Grok, DeepSeek and more — one key for the whole lineup, at a fraction of official prices<br><br>
+      💥 Up to 0.1× of official pricing, save 99%<br>
+      🧩 200+ models across 16 brands<br>
+      ⚡ Thousands of routes with automatic failover<br><br>
+      🎁 Nova Studio users get ¥5 free credit on registration — <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>try it now →</b></a>
+    </td>
+  </tr>
+</table>
 
 ---
 

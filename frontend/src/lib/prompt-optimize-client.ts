@@ -1,10 +1,11 @@
 // 提示词优化流式客户端
 // 统一通过 /api/nova/proxy/text 按文本协议转发。
 
-import { getConfiguredTextModel } from '@/lib/model-endpoints';
+import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildSimpleProxyTextRequestBody,
   handleSimpleTextStreamEvent,
+  toSimpleReasoningEffort,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
@@ -298,7 +299,7 @@ async function runAttempt(
     protocol,
     actualModel,
     parts,
-    { stream: true, reasoningEffort: 'low' }
+    { stream: true, reasoningEffort: toSimpleReasoningEffort(resolveTaskReasoningEffort(input.mode === 'layout-spec' ? 'layoutSpec' : 'promptOptimize', protocol, actualModel)) }
   );
 
   const timeoutId = window.setTimeout(() => {

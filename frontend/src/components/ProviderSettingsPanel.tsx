@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AlertTriangle, ChevronDown, ExternalLink, Eye, EyeOff, HelpCircle, Lock, Plus, RefreshCw, Settings2, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff, HelpCircle, Lock, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -38,7 +38,6 @@ import {
   TEXT_PROTOCOL_OPTIONS,
   addManualProviderModel,
   applyFetchedModelSelection,
-  createProviderDraft,
   createProviderDraftFromPlugin,
   getProviderKindOptions,
   guessTextProtocol,
@@ -59,6 +58,9 @@ interface ProviderSettingsPanelProps {
   providersLocked?: boolean;
   onChange: (providers: ProviderConfig[] | ((prev: ProviderConfig[]) => ProviderConfig[])) => void;
   onSelect: (id: string) => void;
+  /** 内置供应商卡片区是否展开（由设置弹层控制并记忆） */
+  builtinExpanded?: boolean;
+  onCollapseBuiltin?: () => void;
 }
 
 export function ProviderSettingsPanel({
@@ -67,6 +69,8 @@ export function ProviderSettingsPanel({
   providersLocked = false,
   onChange,
   onSelect,
+  builtinExpanded = true,
+  onCollapseBuiltin,
 }: ProviderSettingsPanelProps) {
   const { locale, t } = useI18n();
   const [showApiKey, setShowApiKey] = useState(false);
@@ -78,7 +82,6 @@ export function ProviderSettingsPanel({
     fetchedIds: string[];
   } | null>(null);
   const [providerToDelete, setProviderToDelete] = useState<ProviderConfig | null>(null);
-  const [builtinExpanded, setBuiltinExpanded] = useState(true);
   const builtinScrollRef = useRef<HTMLDivElement>(null);
   const dragScrollRef = useRef({
     active: false,
@@ -128,21 +131,14 @@ export function ProviderSettingsPanel({
     }));
   };
 
-  const handleAdd = () => {
-    if (locked) return;
-    const draft = createProviderDraft();
-    onChange((prev) => [...prev, draft]);
-    onSelect(draft.id);
-  };
 
   const handleUsePluginProvider = (plugin: InstalledPlugin) => {
-    const existingBlank = providers.find(
-      (p) =>
-        (p.pluginId === plugin.id || findMatchingPluginForUrl([plugin], p.baseUrl) !== null) &&
-        !p.apiKey.trim(),
+    // 内置供应商不允许重复添加：已存在该插件的供应商时直接选中它。
+    const existing = providers.find(
+      (p) => p.pluginId === plugin.id || findMatchingPluginForUrl([plugin], p.baseUrl) !== null,
     );
-    if (existingBlank) {
-      onSelect(existingBlank.id);
+    if (existing) {
+      onSelect(existing.id);
       requestAnimationFrame(() => apiKeyInputRef.current?.focus());
       return;
     }
@@ -201,49 +197,17 @@ export function ProviderSettingsPanel({
   };
 
   return (
-    <div className="rounded-xl border p-4 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="font-medium">{t('provider.title')}</p>
-          {locked && (
-            <p className="text-xs text-muted-foreground">{t('provider.descLocked')}</p>
-          )}
-        </div>
-        {locked ? (
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-300">
-            <Lock className="w-3.5 h-3.5" />
-            {t('provider.lockedBadge')}
-          </span>
-        ) : (
-          <Button variant="outline" size="sm" className="gap-2" onClick={handleAdd}>
-            <Plus className="w-4 h-4" />
-            {t('provider.addCustom')}
-          </Button>
-        )}
-      </div>
-
-      {providerPlugins.length > 0 && (
-        <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
-          <button
-            type="button"
-            onClick={() => setBuiltinExpanded((prev) => !prev)}
-            aria-expanded={builtinExpanded}
-            className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground hover:text-primary transition-colors"
-          >
-            <span className="flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              <span>{t('provider.builtinProviders')}</span>
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                {providerPlugins.length}
-              </span>
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 text-muted-foreground transition-transform duration-150 ${
-                builtinExpanded ? '' : '-rotate-90'
-              }`}
-            />
-          </button>
-          {builtinExpanded && (
+    <div className="space-y-4">
+      {providerPlugins.length > 0 && builtinExpanded && (
+        <div className="space-y-2 rounded-xl border border-border bg-card/60 p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">{t('provider.builtinProviders')}</p>
+            {onCollapseBuiltin && (
+              <Button variant="ghost" size="icon-sm" onClick={onCollapseBuiltin} title={t('provider.collapseBuiltin')} aria-label={t('provider.collapseBuiltin')}>
+                <ChevronUp className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
             <div
               ref={builtinScrollRef}
               onPointerDown={(event) => {
@@ -342,7 +306,6 @@ export function ProviderSettingsPanel({
                 );
               })}
             </div>
-          )}
         </div>
       )}
 
@@ -726,7 +689,6 @@ export function ProviderSettingsPanel({
                                   </label>
                                 ))}
                               </fieldset>
-                              <p className="text-xs text-muted-foreground">{t('agent.reasoningSettingsHint')}</p>
                             </PopoverContent>
                           </Popover>
                         )}

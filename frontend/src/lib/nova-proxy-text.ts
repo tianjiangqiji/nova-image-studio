@@ -1,11 +1,18 @@
 'use client';
 
+import type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { t } from '@/lib/i18n';
 
 export type TextContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; imageDataUrl: string; mimeType?: string };
+
+/** 简易文本代理只认 low/medium/high，更高档位按 high 发送 */
+export function toSimpleReasoningEffort(effort: AgentReasoningEffort | undefined): 'low' | 'medium' | 'high' | undefined {
+  if (!effort) return undefined;
+  return effort === 'xhigh' || effort === 'max' ? 'high' : effort;
+}
 
 export function buildSimpleProxyTextRequestBody(
   protocol: TextProviderProtocol,
