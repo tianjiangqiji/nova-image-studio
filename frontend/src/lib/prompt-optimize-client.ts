@@ -5,7 +5,6 @@ import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-
 import {
   buildSimpleProxyTextRequestBody,
   handleSimpleTextStreamEvent,
-  toSimpleReasoningEffort,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
@@ -299,7 +298,7 @@ async function runAttempt(
     protocol,
     actualModel,
     parts,
-    { stream: true, reasoningEffort: toSimpleReasoningEffort(resolveTaskReasoningEffort(input.mode === 'layout-spec' ? 'layoutSpec' : 'promptOptimize', protocol, actualModel)) }
+    { stream: true, reasoningEffort: resolveTaskReasoningEffort(input.mode === 'layout-spec' ? 'layoutSpec' : 'promptOptimize', protocol, actualModel, configured?.reasoningEfforts), reasoningEfforts: configured?.reasoningEfforts }
   );
 
   const timeoutId = window.setTimeout(() => {

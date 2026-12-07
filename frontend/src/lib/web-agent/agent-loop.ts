@@ -3,6 +3,7 @@
 // 一轮 = 请求 → 流式读 → 有工具调用就执行并回传 → 继续；没有工具调用即为终答。
 // 每一步都重建固定前缀（见 prompts.ts），所以切图资源和文件清单永远是最新的。
 
+import { resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import { nanoid } from 'nanoid';
 
 import {
@@ -37,15 +38,6 @@ export const MAX_AGENT_STEPS = 12;
 const AGENT_MAX_OUTPUT_TOKENS = 8_192;
 const AGENT_IDLE_TIMEOUT_MS = 90_000;
 const AGENT_MAX_ATTEMPTS = 3;
-
-/**
- * 网页复刻的思考强度。
- *
- * 开源版 registry 没有「思考等级」这一维，这里定为 high：复刻是长程多步工具调用，
- * 降档会明显增加改错行、漏改的概率。实际取值由 buildNovaAgentRequestBody
- * 按协议折算（Responses → reasoning.effort，Gemini → thinkingBudget，其余忽略）。
- */
-const AGENT_REASONING_EFFORT = 'high';
 
 export type WebAgentStatus = 'thinking' | 'reading' | 'editing';
 
@@ -282,7 +274,8 @@ async function requestWithRetry(params: {
     protocol: params.protocol,
     model: params.textModel.modelId,
     stream: true,
-    effort: AGENT_REASONING_EFFORT,
+    effort: resolveTaskReasoningEffort('sliceReconstruct', params.protocol, params.textModel.modelId, params.textModel.reasoningEfforts),
+    reasoningEfforts: params.textModel.reasoningEfforts,
     reasoningSummary: params.reasoningSummary,
     maxOutputTokens: AGENT_MAX_OUTPUT_TOKENS,
     tools: WEB_AGENT_TOOLS,

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { buildSimpleProxyTextRequestBody } from '@/lib/nova-proxy-text';
+import { buildNovaAgentRequestBody } from '@/lib/nova-agent-protocol';
 import { agentReasoningRequestFields, getAgentReasoningEfforts, normalizeReasoningEfforts, resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
 
 describe('Agent text model capabilities', () => {
@@ -27,5 +29,26 @@ describe('Agent text model capabilities', () => {
     expect(agentReasoningRequestFields('openai-responses', 'gpt-5.4', 'medium')).toEqual({ reasoning: { effort: 'medium', summary: 'detailed' } });
     expect(agentReasoningRequestFields('anthropic-messages', 'claude-sonnet-4-6', 'low')).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
     expect(agentReasoningRequestFields('anthropic-messages', 'claude-3-7-sonnet-latest', 'high')).toEqual({ thinking: { type: 'enabled', budget_tokens: 3072 } });
+  });
+});
+
+
+describe('Text request builders', () => {
+  it('preserves explicitly configured high reasoning levels across both builders', () => {
+    const parts = [{ type: 'text' as const, text: 'hello' }];
+    for (const protocol of ['openai-chat-completions', 'openai-responses'] as const) {
+      const simple = buildSimpleProxyTextRequestBody(protocol, 'custom', parts, { reasoningEffort: 'xhigh', reasoningEfforts: ['xhigh', 'max'] });
+      const agent = buildNovaAgentRequestBody({ protocol, model: 'custom', stream: true, messages: [{ role: 'user', content: parts }], effort: 'max', reasoningEfforts: ['xhigh', 'max'] });
+      expect(simple).toMatchObject(protocol === 'openai-responses' ? { reasoning: { effort: 'xhigh' } } : { reasoning_effort: 'xhigh' });
+      expect(agent).toMatchObject(protocol === 'openai-responses' ? { reasoning: { effort: 'max' } } : { reasoning_effort: 'max' });
+    }
+  });
+
+  it('uses model-specific reasoning fields and omits them when disabled', () => {
+    const parts = [{ type: 'text' as const, text: 'hello' }];
+    expect(buildSimpleProxyTextRequestBody('anthropic-messages', 'claude-sonnet-4-6', parts, { reasoningEffort: 'high' })).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'high' } });
+    expect(buildSimpleProxyTextRequestBody('google-gemini', 'gemini-3-pro-preview', parts, { reasoningEffort: 'high' })).toMatchObject({ generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH' } } });
+    const disabled = buildNovaAgentRequestBody({ protocol: 'google-gemini', model: 'gemini-3-pro-preview', stream: true, messages: [{ role: 'user', content: parts }], effort: 'high', reasoningEfforts: [] });
+    expect(disabled.generationConfig).not.toHaveProperty('thinkingConfig');
   });
 });

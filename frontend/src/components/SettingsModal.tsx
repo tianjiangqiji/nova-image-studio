@@ -44,7 +44,7 @@ import {
   type ImageModelConfig,
   type TextModelConfig,
 } from '@/lib/nova-models';
-import { AGENT_REASONING_EFFORTS, EFFORT_KEYS, getAgentReasoningEfforts, resolveAgentReasoningEffort, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { EFFORT_KEYS, getAgentReasoningEfforts, resolveAgentReasoningEffort, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import { TASK_REASONING_FALLBACKS } from '@/lib/model-endpoints';
 import {
   createProviderDraft,
@@ -79,21 +79,8 @@ export type SettingsTab = 'models' | 'defaults' | 'plugins' | 'backup' | 'about'
 
 /** 内置供应商展开状态的本地记忆键。 */
 const BUILTIN_EXPANDED_KEY = 'nova.provider.builtinExpanded';
-const DEFAULT_REASONING_EFFORT_KEY = 'nova-agent-reasoning-effort';
-const REASONING_EFFORT_EVENT = 'nova-agent-reasoning-effort-changed';
-
-function readStoredReasoningEffort(): string {
-  if (typeof window === 'undefined') return 'medium';
-  try {
-    const stored = window.localStorage.getItem(DEFAULT_REASONING_EFFORT_KEY);
-    return AGENT_REASONING_EFFORTS.find((effort) => effort === stored) ?? 'medium';
-  } catch {
-    return 'medium';
-  }
-}
-
 /** 页签统一样式：隐藏组件自带的溢出下划线，避免页签栏出现多余的滚动条。 */
-const SETTINGS_TAB_CLASS = 'gap-2 rounded-none border-b-2 border-transparent px-4 pt-2 pb-3 after:hidden data-active:border-primary dark:data-active:border-primary data-active:bg-transparent dark:data-active:bg-transparent data-active:shadow-none';
+const SETTINGS_TAB_CLASS = 'gap-2 rounded-none border-b-2 border-transparent px-2 sm:px-4 pt-2 pb-3 after:hidden data-active:border-primary dark:data-active:border-primary data-active:bg-transparent dark:data-active:bg-transparent data-active:shadow-none';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -187,7 +174,6 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   const [builtinExpanded, setBuiltinExpanded] = useState(() =>
     typeof window === 'undefined' ? true : window.localStorage.getItem(BUILTIN_EXPANDED_KEY) !== '0',
   );
-  const [defaultReasoningEffort, setDefaultReasoningEffort] = useState(readStoredReasoningEffort);
 
   const promptConfig = usePromptGalleryConfig();
   const pluginRegistry = useSyncExternalStore(
@@ -206,17 +192,19 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     [providers],
   );
 
+  const openingProviders = useRef(providers);
+
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!isOpen) return;
     void loadPluginRegistry();
     const registry = loadRegistry();
     const nextProviders = registry.providers || [];
+    openingProviders.current = providers;
     const nextDefaults = normalizeDefaults(registry.defaults, registry.imageModels, registry.textModels);
     setProviders(nextProviders);
     setSelectedProviderId(nextProviders[0]?.id || '');
     setDefaults(nextDefaults);
-    setDefaultReasoningEffort(readStoredReasoningEffort());
     setInitialSavedSnapshot(JSON.stringify({ providers: nextProviders, defaults: nextDefaults }));
     setError(null);
     setSuccess(null);
@@ -225,6 +213,8 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     setBackupError(null);
     setBackupSuccess(null);
     setShowUnsavedConfirm(false);
+    // 只在弹窗打开时初始化草稿。
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
@@ -235,22 +225,13 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     }
   }, [builtinExpanded]);
 
-  // Agent 对话里切换思考程度后，同步默认模型页的选择器
   useEffect(() => {
-    const sync = (event: Event) => setDefaultReasoningEffort(String((event as CustomEvent).detail));
-    window.addEventListener(REASONING_EFFORT_EVENT, sync);
-    return () => window.removeEventListener(REASONING_EFFORT_EVENT, sync);
-  }, []);
-
-  useEffect(() => {
-    // 刚打开时 providers 状态尚未落定，模型列表可能还是空的；此时归一化会把默认模型全部重置，
-    // 所以仅在模型列表可用时做校验，避免默认模型被无意义地回退到第一个
-    if (!isOpen || (imageModels.length === 0 && textModels.length === 0)) return;
+    if (!isOpen || providers === openingProviders.current) return;
     setDefaults((prev) => {
       const next = normalizeDefaults(prev, imageModels, textModels);
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
-  }, [imageModels, isOpen, textModels]);
+  }, [imageModels, isOpen, textModels, providers]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const isDirty = useMemo(() => {
@@ -262,17 +243,6 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     const draft = createProviderDraft();
     setProviders((prev) => [...prev, draft]);
     setSelectedProviderId(draft.id);
-  };
-
-  const handleDefaultReasoningEffortChange = (effort: string) => {
-    const next = AGENT_REASONING_EFFORTS.find((item) => item === effort) ?? 'medium';
-    setDefaultReasoningEffort(next);
-    try {
-      window.localStorage.setItem(DEFAULT_REASONING_EFFORT_KEY, next);
-    } catch {
-      // 本地存储不可用时忽略
-    }
-    window.dispatchEvent(new CustomEvent(REASONING_EFFORT_EVENT, { detail: next }));
   };
 
   const persistRegistry = (): boolean => {
@@ -430,12 +400,10 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
   ];
   const getRoleEfforts = (model: TextModelConfig | undefined) =>
     model ? getAgentReasoningEfforts(model.protocol, model.modelId, model.reasoningEfforts) : [];
-  const agentRoleEfforts = getRoleEfforts(textModels.find((model) => model.id === defaults.agent));
   // 每个文本任务一行：模型 + 该模型实际支持的思考程度；模型不支持时只有一个「默认」
   const renderTextRoleRow = (row: { task: TextDefaultTask; label: string }) => {
-    const isAgent = row.task === 'agent';
     const model = textModels.find((item) => item.id === defaults[row.task]);
-    const efforts = isAgent ? agentRoleEfforts : getRoleEfforts(model);
+    const efforts = getRoleEfforts(model);
     const effortOptions =
       efforts.length === 0
         ? [{ value: '', label: t('agent.effortDefault') }]
@@ -443,19 +411,20 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
     const effortValue =
       !model || efforts.length === 0
         ? ''
-        : (resolveAgentReasoningEffort(model.protocol, model.modelId, (isAgent ? defaultReasoningEffort : (defaults.reasoningEfforts?.[row.task] ?? TASK_REASONING_FALLBACKS[row.task] ?? 'medium')) as AgentReasoningEffort, model.reasoningEfforts) ?? '');
+        : (resolveAgentReasoningEffort(model.protocol, model.modelId, defaults.reasoningEfforts?.[row.task] ?? TASK_REASONING_FALLBACKS[row.task] ?? 'medium', model.reasoningEfforts) ?? '');
     const handleEffortChange = (value: string) => {
-      if (isAgent) {
-        handleDefaultReasoningEffortChange(value as AgentReasoningEffort);
-        return;
-      }
+      if (!value) return;
       setDefaults((prev) => ({ ...prev, reasoningEfforts: { ...prev.reasoningEfforts, [row.task]: value as AgentReasoningEffort } }));
     };
     return (
       <div key={row.task} className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 gap-y-1.5 sm:grid-cols-[9rem_minmax(0,1fr)_8.5rem]">
         <label className="col-span-2 truncate text-xs text-muted-foreground sm:col-span-1">{row.label}</label>
-        <Select value={defaults[row.task]} onValueChange={(value) => setDefaults((prev) => ({ ...prev, [row.task]: value }))} options={completeTextOptions} />
-        <Select value={effortValue} onValueChange={handleEffortChange} options={effortOptions} />
+        <Select ariaLabel={row.label} value={defaults[row.task]} onValueChange={(value) => setDefaults(prev => {
+          const nextModel = textModels.find(item => item.id === value);
+          const effort = nextModel && resolveAgentReasoningEffort(nextModel.protocol, nextModel.modelId, prev.reasoningEfforts?.[row.task] ?? TASK_REASONING_FALLBACKS[row.task] ?? 'medium', nextModel.reasoningEfforts);
+          return { ...prev, [row.task]: value, reasoningEfforts: { ...prev.reasoningEfforts, [row.task]: effort || undefined } };
+        })} options={completeTextOptions} />
+        <Select ariaLabel={`${row.label} · ${t('agent.reasoningEffortTitle')}`} value={effortValue} onValueChange={handleEffortChange} options={effortOptions} disabled={efforts.length === 0} />
       </div>
     );
   };
@@ -490,7 +459,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
         </DialogHeader>
 
         <Tabs value={tab} onValueChange={value => setTab(value as SettingsTab)} className="min-h-0 flex-1 gap-0">
-          <TabsList className="w-full shrink-0 justify-start rounded-none border-b bg-transparent h-auto p-0">
+          <TabsList className="w-full shrink-0 flex-wrap justify-start rounded-none border-b bg-transparent h-auto p-0">
             <TabsTrigger value="models" className={SETTINGS_TAB_CLASS}>
               <ImageIcon className="w-4 h-4" />
               {t('settings.tabModels')}
@@ -556,7 +525,7 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
 
           <TabsContent value="defaults" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-4">
             <div className="flex flex-wrap items-center justify-end gap-2">
-                            <Button variant="outline" className="gap-2" onClick={handleCheckModels} disabled={checkingModels}>
+              <Button variant="outline" className="gap-2" onClick={handleCheckModels} disabled={checkingModels}>
                 <RefreshCw className={`w-4 h-4 ${checkingModels ? 'animate-spin' : ''}`} />
                 {checkingModels ? t('settings.checkingModels') : t('settings.checkModels')}
               </Button>
@@ -566,8 +535,9 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
               </Button>
             </div>
 
+            {error && <div role="alert" className="rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+            {success && <div role="status" className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-400">{success}</div>}
             <div className="space-y-4">
-
               <div className="space-y-5">
                 <section className="rounded-xl border border-border bg-card/60 p-4">
                   <h4 className="mb-3 text-sm font-medium text-foreground">{t('settings.defaultImageSection')}</h4>

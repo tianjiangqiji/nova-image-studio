@@ -4,7 +4,6 @@ import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-
 import {
   buildSimpleProxyTextRequestBody,
   extractTextOutput,
-  toSimpleReasoningEffort,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { getLocale, t } from '@/lib/i18n';
@@ -79,7 +78,7 @@ export async function generateAssetMetadata(input: GenerateAssetMetadataInput): 
       { type: 'text', text: prompt },
       { type: 'image', imageDataUrl: input.imageDataUrl },
     ],
-    { reasoningEffort: toSimpleReasoningEffort(resolveTaskReasoningEffort('imageDescribe', protocol, actualModel)) }
+    { reasoningEffort: resolveTaskReasoningEffort('imageDescribe', protocol, actualModel, configured?.reasoningEfforts), reasoningEfforts: configured?.reasoningEfforts }
   );
 
   const response = await fetch('/api/nova/proxy/text', {

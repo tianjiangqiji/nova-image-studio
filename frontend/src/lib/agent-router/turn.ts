@@ -9,7 +9,30 @@ import { isAgentWorkbenchIntent } from '@/lib/agent-workbench';
 export function agentMessageText(message: AgentMessage): string {
   if (!message.workbench) return message.text;
   const task = message.workbench;
-  return `${message.text}\n${task.intent} · ${task.status}\n${task.prompt}${task.result ? `\n${task.result}` : ''}${task.error ? `\n${task.error}` : ''}`;
+  const query = task.query ? `\n检索：${task.query}` : '';
+  return `${message.text}\n${task.intent} · ${task.status}${query}\n${task.prompt}${task.resourceId ? `\n资源 ID：${task.resourceId}` : ''}${task.result ? `\n${task.result}` : ''}${task.error ? `\n${task.error}` : ''}`;
+}
+
+export function sliceActiveContext(
+  history: AgentMessage[],
+  catalog: AgentImageRecord[],
+): { history: AgentMessage[]; catalog: AgentImageRecord[] } {
+  let dividerIndex = -1;
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].role === 'context-divider') { dividerIndex = i; break; }
+  }
+  if (dividerIndex === -1) return { history, catalog };
+
+  const dividerAt = history[dividerIndex].createdAt;
+  return {
+    history: history.slice(dividerIndex + 1),
+    catalog: catalog.filter(img => img.createdAt > dividerAt),
+  };
+}
+
+export function prepareChatContext(history: AgentMessage[], catalog: AgentImageRecord[]) {
+  const active = sliceActiveContext(history, catalog);
+  return { history: active.history.map(message => message.workbench ? { ...message, text: agentMessageText(message) } : message), catalog: active.catalog };
 }
 
 export function buildAgentIntentContext(

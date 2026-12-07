@@ -1,3 +1,4 @@
+import type { PromptWithKey } from '@/lib/prompt-gallery-data';
 import type { RefImageData } from '@/lib/job-store';
 export { discardAgentWorkbenchTask } from '@/lib/agent-workbench-discard';
 
@@ -18,16 +19,18 @@ export interface AgentWorkbenchTask {
   status: AgentWorkbenchStatus;
   resourceId?: string;
   result?: string;
+  recommendations?: PromptWithKey[];
+  recommendationSource?: 'ai' | 'local';
   error?: string;
 }
 
-export type AgentWorkbenchUpdate = Partial<Pick<AgentWorkbenchTask, 'status' | 'resourceId' | 'result' | 'error'>>;
+export type AgentWorkbenchUpdate = Partial<Pick<AgentWorkbenchTask, 'status' | 'resourceId' | 'result' | 'error' | 'recommendations' | 'recommendationSource'>>;
 
 export interface AgentWorkbenchBinding {
   task: AgentWorkbenchTask;
   sessionId: string;
   images: RefImageData[];
-  onUpdate: (update: AgentWorkbenchUpdate) => void;
+  onUpdate: (update: AgentWorkbenchUpdate) => void | Promise<void>;
 }
 
 export function isAgentWorkbenchIntent(intent: string): intent is AgentWorkbenchIntent {

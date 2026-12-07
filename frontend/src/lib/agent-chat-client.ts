@@ -79,7 +79,16 @@ export interface StreamAgentInput {
   maxToolRounds?: number;
 }
 
+export interface AgentRequestSnapshot {
+  model: string;
+  protocol: TextProviderProtocol;
+  instructions: string;
+  body: string;
+  tokens: number;
+}
+
 export interface StreamAgentCallbacks {
+  onRequest?(snapshot: AgentRequestSnapshot): void;
   onDelta(token: string): void;
   onReasoning(token: string): void;
   /** 第三个参数为同轮解析出的全部提案；旧调用方只消费前两个参数即可。 */
@@ -98,7 +107,8 @@ export interface StreamAgentHandle {
   promise: Promise<void>;
 }
 
-function buildInstructions(catalog: AgentCatalogEntry[], modelCatalog: AgentModelCatalogEntry[], cdpEnabled = false): string {
+/** 供 UI（右上角上下文查看）复用：完整拼出当前会下发给模型的系统指令 */
+export function buildAgentSystemInstructions(catalog: AgentCatalogEntry[], modelCatalog: AgentModelCatalogEntry[], cdpEnabled = false): string {
   const locale = getLocale();
   const isEn = locale === 'en';
   let instructions = getAgentSystemInstructions(locale);
@@ -526,7 +536,7 @@ async function runAgentStream(
   signal: AbortSignal,
 ): Promise<void> {
   const cdpEnabled = Boolean(input.cdp && input.cdpExecutor);
-  const instructions = buildInstructions(input.catalog, input.modelCatalog, cdpEnabled)
+  const instructions = buildAgentSystemInstructions(input.catalog, input.modelCatalog, cdpEnabled)
     + (input.disableProposalTool
       ? '\n\n本轮是绘图任务：忽略上面的生图/提案流程，不要调用 propose_image_action。直接使用当前提供的绘图工具完成画布，交付后调用 finish。'
       : '')
@@ -810,9 +820,11 @@ async function runAgentStream(
       Boolean(input.disableProposalTool),
       input.reasoningEfforts,
     );
-    if (estimateAgentTokens(JSON.stringify(body)) > AGENT_CONTEXT_HARD_TOKENS) {
+    const tokens = estimateAgentTokens(JSON.stringify(body));
+    if (tokens > AGENT_CONTEXT_HARD_TOKENS) {
       throw new Error(t('agent.errors.contextTooLong'));
     }
+    callbacks.onRequest?.({ model, protocol: input.protocol, instructions, body: JSON.stringify(body, null, 2), tokens });
     // 超时/网络错误只重试当前模型流，不重跑已经执行过的浏览器工具。
     const roundResult = await runAgentRequestWithRetry(
       (attemptSignal, resetIdle) => streamAgentRound(baseUrl, input, body, callbacks, attemptSignal, resetIdle),
@@ -958,9 +970,11 @@ export async function describeImage(
   imageDataUrl: string,
   signal?: AbortSignal,
   baseUrl: string = '',
+  reasoningEfforts?: readonly AgentReasoningEffort[],
+  reasoningEffort?: AgentReasoningEffort,
 ): Promise<string> {
   return runAgentRequestWithRetry(
-    attemptSignal => requestImageDescription(baseUrl, apiKey, model, protocol, imageDataUrl, attemptSignal),
+    attemptSignal => requestImageDescription(baseUrl, apiKey, model, protocol, imageDataUrl, attemptSignal, reasoningEfforts, reasoningEffort),
     signal,
     AGENT_IMAGE_DESCRIBE_ATTEMPT_TIMEOUT_MS,
   );
@@ -973,6 +987,8 @@ async function requestImageDescription(
   protocol: TextProviderProtocol,
   imageDataUrl: string,
   signal: AbortSignal,
+  reasoningEfforts?: readonly AgentReasoningEffort[],
+  reasoningEffort?: AgentReasoningEffort,
 ): Promise<string> {
   const body = buildSimpleProxyTextRequestBody(
     protocol,
@@ -981,10 +997,8 @@ async function requestImageDescription(
       { type: 'text', text: getAgentImageDescribePrompt(getLocale()) },
       { type: 'image', imageDataUrl },
     ],
+    { reasoningEffort: reasoningEffort ?? 'low', reasoningEfforts },
   );
-  const reasoning = agentReasoningRequestFields(protocol, model, 'low', false);
-  if (protocol === 'google-gemini') Object.assign(body, { generationConfig: reasoning });
-  else if (protocol !== 'anthropic-messages') Object.assign(body, reasoning);
 
   const response = await fetch('/api/nova/proxy/text', {
     method: 'POST',

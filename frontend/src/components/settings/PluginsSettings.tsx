@@ -170,9 +170,11 @@ function PluginCard({
   const perksTitle = typeof perks === 'object' && perks ? perks.title || '' : '';
   const sponsorLinks = [
     ...(sponsor?.links || []),
+    ...(plugin.homepage ? [{ label: t('common.homepage'), url: plugin.homepage }] : []),
     ...(plugin.credential.helpUrl ? [{ label: t('plugins.settings.credentialHelp'), url: plugin.credential.helpUrl }] : []),
   ];
-  const presetCount = plugin.provider?.presetModels?.length || 0;
+  const presets = plugin.provider?.presetModels ?? [];
+  const presetCount = presets.length;
   const mediaLimits = (Object.keys(plugin.media || {}) as Array<'images' | 'videos' | 'audios'>)
     .filter(kind => typeof plugin.media?.[kind]?.maxCount === 'number');
 
@@ -241,9 +243,7 @@ function PluginCard({
 
               {perks && (
                 <div className="space-y-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs">
-                  <p className="font-medium text-foreground">
-                    {perksTitle}
-                  </p>
+                  {perksTitle && <p className="font-medium text-foreground">{perksTitle}</p>}
                   {perksText && <p className="leading-relaxed text-muted-foreground">{perksText}</p>}
                   {perksCode && <p className="font-mono text-foreground">{perksCode}</p>}
                   {perksUrl && (
@@ -257,7 +257,7 @@ function PluginCard({
 
               {sponsorLinks.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {sponsorLinks.map(link => (
+                  {[...new Map(sponsorLinks.map(link => [link.url, link])).values()].map(link => (
                     <a
                       key={link.url}
                       href={link.url}
@@ -308,20 +308,24 @@ function PluginCard({
               <p className="text-[11px] font-medium text-foreground">
                 {t('plugins.settings.labelModels', { count: plugin.models.length })}
               </p>
-              {plugin.models.length === 0 ? (
+              {plugin.models.length === 0 && presetCount === 0 ? (
                 <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
                   {t('plugins.settings.noModels')}
                 </p>
               ) : (
                 <div className="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-border/60 bg-muted/20 p-1.5">
+                  {presets.filter(preset => !plugin.models.some(model => model.id === preset.modelId)).map(preset => <div key={preset.modelId} className="rounded-md px-2 py-1.5 text-xs">
+                    <p className="font-medium">{preset.name || preset.modelId}</p>
+                    <p className="break-all text-muted-foreground">{preset.modelId}</p>
+                  </div>)}
                   {plugin.models.map(model => (
                     <div key={model.id} className="flex items-start justify-between gap-3 rounded-md px-2 py-1.5 text-[11px] transition-colors hover:bg-muted/50">
                       <div className="min-w-0">
                         <p className="flex min-w-0 items-baseline gap-1.5">
                           <span className="truncate font-medium text-foreground">{model.name || model.shortName || model.id}</span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{model.id}</span>
+                          <span className="min-w-0 break-all font-mono text-[10px] text-muted-foreground">{model.id}</span>
                         </p>
-                        {model.description && <p className="truncate text-muted-foreground">{model.description}</p>}
+                        {model.description && <p className="break-words text-muted-foreground">{model.description}</p>}
                       </div>
                       {model.price && (
                         <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground/80">

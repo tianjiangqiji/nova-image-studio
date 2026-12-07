@@ -19,7 +19,17 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { seededShuffle } from '@/lib/seeded-shuffle';
 import { useI18n } from '@/lib/i18n';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
+import {
+  formatPromptGalleryRecommendations,
+  resolveAgentGalleryTextModel,
+  scoreSimilarPromptsLocal,
+  selectSimilarPrompts,
+  SIMILARITY_CANDIDATE_LIMIT,
+  SIMILARITY_TOP_N,
+} from '@/lib/prompt-gallery-similarity';
+import { Button } from '@/components/ui/button';
 
+const runningRecommendations = new Set<string>();
 const PROMPT_GALLERY_STEP = 20;
 const PROMPT_GALLERY_WIDE_STEP = 30;
 
@@ -43,9 +53,10 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
   useEffect(() => {
     if (!agentTask || loading || agentTask.task.status === 'completed' || agentTask.task.status === 'cancelled') return;
     if (error && agentTask.task.error !== error) agentTask.onUpdate({ status: 'failed', error });
-    else if (!error && agentTask.task.status === 'pending') agentTask.onUpdate({ status: 'review' });
+    else if (!error && agentTask.task.status === 'pending' && !(agentTask.task.query?.trim() && agentTask.task.action !== 'save')) agentTask.onUpdate({ status: 'review' });
   }, [agentTask, error, loading]);
   const [blacklist, setBlacklist] = useState<string[]>([]);
+  const [blacklistReady, setBlacklistReady] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(ALL_CATEGORY);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [detailPrompt, setDetailPrompt] = useState<PromptWithKey | null>(null);
@@ -53,6 +64,9 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
   const [imageCache, setImageCache] = useState<Set<string>>(new Set());
   const [displayCount, setDisplayCount] = useState(pageStep);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  // Agent 检索任务的 AI 推荐结果：最多 3 条，按相似度降序；null 表示尚未运行
+  const recommended = agentTask?.task.recommendations ?? null;
+  const recommending = agentTask?.task.status === 'running';
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -65,7 +79,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
       })
       .catch(() => {
         setBlacklist([]);
-      });
+      }).finally(() => setBlacklistReady(true));
 
     fetchAllPromptSources()
       .then((result) => {
@@ -81,8 +95,9 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
 
   const handleShowDetail = useCallback((prompt: PromptWithKey) => {
     setDetailPrompt(prompt);
-    if (agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', result: prompt.content, resourceId: prompt.uniqueKey });
-  }, [agentTask]);
+    // AI 推荐流程已把 3 条结果写入任务上下文；此时点开详情只展示，不覆盖推荐结果
+    if (agentTask?.task.action !== 'save' && !agentTask?.task.query?.trim() && !recommended) agentTask?.onUpdate({ status: 'completed', result: prompt.content, resourceId: prompt.uniqueKey });
+  }, [agentTask, recommended]);
 
   const handleShowImages = useCallback((prompt: PromptWithKey, initialIndex = 0) => {
     setImagePreview({ prompt, initialIndex });
@@ -97,7 +112,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
     });
   }, []);
 
-  const baseFilteredPrompts = useMemo(() => {
+  const localeFilteredPrompts = useMemo(() => {
     let prompts = allPrompts;
 
     if (blacklist.length > 0) {
@@ -119,6 +134,12 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
       prompts = prompts.filter((prompt) => hasChinese(prompt.title) || hasChinese(prompt.content));
     }
 
+    return prompts;
+  }, [allPrompts, blacklist, locale]);
+
+  const baseFilteredPrompts = useMemo(() => {
+    let prompts = localeFilteredPrompts;
+
     if (selectedCategory !== ALL_CATEGORY) {
       prompts = prompts.filter((prompt) => prompt.category === selectedCategory);
     }
@@ -133,12 +154,55 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
     }
 
     return prompts;
-  }, [allPrompts, blacklist, locale, searchQuery, selectedCategory]);
+  }, [localeFilteredPrompts, searchQuery, selectedCategory]);
 
   const filteredPrompts = useMemo(() => {
     const seed = `${searchQuery}\0${blacklist.join('\0')}\0${baseFilteredPrompts.map((prompt) => prompt.uniqueKey).join('\0')}`;
     return seededShuffle(baseFilteredPrompts, seed);
   }, [baseFilteredPrompts, blacklist, searchQuery]);
+  // Agent 检索任务：数据就绪后自动用文本模型挑选与 query 最相似的最多 3 条，
+  // 写入任务 result（随 agentMessageText 进入后续模型上下文），失败退回本地关键词匹配。
+  const recommendQuery = agentTask?.task.query?.trim() || '';
+  const recommendActive = Boolean(agentTask && recommendQuery && agentTask.task.action !== 'save');
+  useEffect(() => {
+    if (!agentTask || !recommendActive || loading || !blacklistReady || error) return;
+    if (['completed', 'cancelled', 'failed'].includes(agentTask.task.status)) return;
+    const taskKey = `${agentTask.sessionId}:${agentTask.task.id}`;
+    if (runningRecommendations.has(taskKey)) return;
+    runningRecommendations.add(taskKey);
+    const byKey = new Map(localeFilteredPrompts.map(prompt => [prompt.uniqueKey, prompt]));
+    const matched = scoreSimilarPromptsLocal(recommendQuery, localeFilteredPrompts, SIMILARITY_CANDIDATE_LIMIT);
+    const candidates = matched.flatMap(key => {
+      const prompt = byKey.get(key);
+      return prompt ? [prompt] : [];
+    });
+    const run = async () => {
+      try {
+        await agentTask.onUpdate({ status: 'running' });
+        const model = resolveAgentGalleryTextModel();
+        let keys: string[];
+        let recommendationSource: 'ai' | 'local' = 'local';
+        if (model && candidates.length > 0) {
+          try {
+            keys = await selectSimilarPrompts(model, recommendQuery, candidates, SIMILARITY_TOP_N);
+            recommendationSource = 'ai';
+          } catch {
+            keys = scoreSimilarPromptsLocal(recommendQuery, candidates);
+          }
+        } else {
+          keys = scoreSimilarPromptsLocal(recommendQuery, candidates);
+        }
+        const picks = keys.map((key) => byKey.get(key)).filter((prompt): prompt is PromptWithKey => Boolean(prompt));
+        await agentTask.onUpdate({ status: 'completed', recommendations: picks, recommendationSource, result: formatPromptGalleryRecommendations(picks, recommendQuery) });
+      } catch (error) {
+        await agentTask.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : t('promptGallery.loadFailed') });
+      } finally {
+        runningRecommendations.delete(taskKey);
+      }
+    };
+    void run();
+  }, [agentTask, recommendActive, recommendQuery, loading, blacklistReady, error, localeFilteredPrompts, t]);
+
 
   useEffect(() => {
     queueMicrotask(() => setDisplayCount(pageStep));
@@ -169,8 +233,12 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
     return () => target.removeEventListener('scroll', handleScroll);
   }, [scrollContainer]);
 
-  const displayedPrompts = useMemo(() => filteredPrompts.slice(0, displayCount), [displayCount, filteredPrompts]);
-  const hasMore = displayCount < filteredPrompts.length;
+  const recommendedKeys = useMemo(() => new Set((recommended ?? []).map((prompt) => prompt.uniqueKey)), [recommended]);
+  const displayedPrompts = useMemo(
+    () => filteredPrompts.filter((prompt) => !recommendedKeys.has(prompt.uniqueKey)).slice(0, displayCount),
+    [filteredPrompts, recommendedKeys, displayCount],
+  );
+  const hasMore = displayCount < filteredPrompts.filter(prompt => !recommendedKeys.has(prompt.uniqueKey)).length;
 
   if (loading) {
     return (
@@ -253,6 +321,39 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
           </Popover>
         </div>
 
+        {recommendActive && (recommending || recommended) && (
+          <div className="rounded-xl border border-primary/40 bg-primary/5 p-3">
+            <p className="mb-2 text-sm font-medium">
+              {recommending
+                ? t('promptGallery.agentRecommendSearching')
+                : t(agentTask?.task.recommendationSource === 'local' ? 'promptGallery.agentRecommendLocalTitle' : 'promptGallery.agentRecommendTitle', { query: recommendQuery })}
+            </p>
+            {recommending ? (
+              <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+              </div>
+            ) : recommended && recommended.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {t('promptGallery.agentRecommendEmpty', { query: recommendQuery })}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(recommended ?? []).map((prompt, index) => (
+                  <div key={prompt.uniqueKey} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{index + 1}. {prompt.title}</p>
+                      <p className="truncate text-xs text-muted-foreground">{prompt.content}</p>
+                    </div>
+                    <Button size="xs" variant="outline" className="shrink-0" onClick={() => handleShowDetail(prompt)}>
+                      {t('promptGallery.agentRecommendViewDetail')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${wideMode ? '2xl:grid-cols-5' : ''}`}>
           {displayedPrompts.map((prompt) => (
             <PromptCard
@@ -293,8 +394,8 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
         <PromptDetailModal
           prompt={detailPrompt}
           onClose={() => setDetailPrompt(null)}
-          onSaved={(resourceId) => agentTask?.onUpdate({ status: 'completed', resourceId, result: detailPrompt.content })}
-          onSaveError={(error) => agentTask?.onUpdate({ status: 'failed', error })}
+          onSaved={(resourceId) => { if (agentTask?.task.action === 'save') agentTask.onUpdate({ status: 'completed', resourceId, result: detailPrompt.content }); }}
+          onSaveError={(error) => { if (agentTask?.task.action === 'save') agentTask.onUpdate({ status: 'failed', error }); }}
         />
       )}
 

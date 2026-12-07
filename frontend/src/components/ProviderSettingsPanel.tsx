@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink, Eye, EyeOff, HelpCircle, Lock, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronUp, ExternalLink, Eye, EyeOff, HelpCircle, Lock, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { AGENT_REASONING_EFFORTS, DEFAULT_AGENT_REASONING_EFFORTS, EFFORT_KEYS } from '@/lib/agent-model-capabilities';
+import { AGENT_REASONING_EFFORTS, EFFORT_KEYS, getAgentReasoningEfforts } from '@/lib/agent-model-capabilities';
 import { getBuiltinImagePresetOptions, resolveDerivedImagePreset, type BuiltinImagePresetId } from '@/lib/nova-models';
 import { FetchedModelsDialog } from '@/components/FetchedModelsDialog';
 import { fetchUpstreamModels } from '@/lib/provider-models-client';
@@ -43,6 +43,7 @@ import {
   guessTextProtocol,
   isCompleteProvider,
   listProtocolForKind,
+  normalizeProviderBaseUrl,
   providerModelRowId,
   setProviderModelUse,
   type ModelUse,
@@ -134,9 +135,7 @@ export function ProviderSettingsPanel({
 
   const handleUsePluginProvider = (plugin: InstalledPlugin) => {
     // 内置供应商不允许重复添加：已存在该插件的供应商时直接选中它。
-    const existing = providers.find(
-      (p) => p.pluginId === plugin.id || findMatchingPluginForUrl([plugin], p.baseUrl) !== null,
-    );
+    const existing = providers.find(p => p.pluginId === plugin.id) ?? providers.find(p => !p.pluginId && normalizeProviderBaseUrl(p.baseUrl) === normalizeProviderBaseUrl(plugin.credential.defaultBaseUrl));
     if (existing) {
       onSelect(existing.id);
       requestAnimationFrame(() => apiKeyInputRef.current?.focus());
@@ -267,7 +266,7 @@ export function ProviderSettingsPanel({
               {providerPlugins.map((plugin) => {
                 const caps = resolvePluginCapabilities(plugin);
                 const configuredCount = providers.filter(
-                  (p) => p.pluginId === plugin.id || findMatchingPluginForUrl([plugin], p.baseUrl) !== null,
+                  (p) => p.pluginId === plugin.id || (!p.pluginId && normalizeProviderBaseUrl(p.baseUrl) === normalizeProviderBaseUrl(plugin.credential.defaultBaseUrl)),
                 ).length;
                 return (
                   <button
@@ -673,14 +672,14 @@ export function ProviderSettingsPanel({
                                     <input
                                       type="checkbox"
                                       className="size-4 accent-primary"
-                                      checked={(entry.reasoningEfforts ?? DEFAULT_AGENT_REASONING_EFFORTS).includes(effort)}
+                                      checked={getAgentReasoningEfforts(entry.textProtocol || guessTextProtocol(selected.kind, entry.modelId), entry.modelId, entry.reasoningEfforts).includes(effort)}
                                       onChange={event => {
                                         const checked = event.target.checked;
                                         updateSelected(current => ({
                                           ...current,
                                           models: current.models.map(item => providerModelRowId(item) === rowId ? {
                                             ...item,
-                                            reasoningEfforts: AGENT_REASONING_EFFORTS.filter(option => option === effort ? checked : (item.reasoningEfforts ?? DEFAULT_AGENT_REASONING_EFFORTS).includes(option)),
+                                            reasoningEfforts: AGENT_REASONING_EFFORTS.filter(option => option === effort ? checked : getAgentReasoningEfforts(item.textProtocol || guessTextProtocol(current.kind, item.modelId), item.modelId, item.reasoningEfforts).includes(option)),
                                           } : item),
                                         }));
                                       }}

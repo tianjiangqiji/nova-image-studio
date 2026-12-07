@@ -3,6 +3,7 @@
 // 移植自 imagetoslice 子项目的 fast-editable-html.js + fast-html-sanitizer.js + server.js prompt 构建。
 // 原版通过本地后端 API 调用模型；本版经 /api/nova/proxy/text 转发（与 slice-ai-client.ts 同路径）。
 
+import { resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildNovaAgentRequestBody,
   getNovaAgentIncompleteReason,
@@ -43,13 +44,6 @@ export interface HydratedAsset {
 /** H5 重建的输出 token 预算 */
 const RECONSTRUCT_MAX_OUTPUT_TOKENS = 16_384;
 
-/**
- * 首次复刻的思考强度。
- * 开源版 registry 没有「思考等级」这一维，固定为 high —— 一次要产出三份完整文件，
- * 降档最先牺牲的就是布局精度。实际取值由 buildNovaAgentRequestBody 按协议折算。
- */
-import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
-const RECONSTRUCT_REASONING_EFFORT = 'high';
 
 // ===== 1. 收集切图资产描述 =====
 
@@ -860,7 +854,8 @@ export async function requestReplicaGeneration(params: {
       protocol,
       model: textModel.modelId,
       stream: true,
-      effort: resolveTaskReasoningEffort('sliceReconstruct', protocol, textModel.modelId, getConfiguredTextModel(textModel.modelId)?.reasoningEfforts) ?? RECONSTRUCT_REASONING_EFFORT,
+      effort: resolveTaskReasoningEffort('sliceReconstruct', protocol, textModel.modelId, textModel.reasoningEfforts),
+        reasoningEfforts: textModel.reasoningEfforts,
       reasoningSummary: supportsReasoningSummary(protocol),
       maxOutputTokens: RECONSTRUCT_MAX_OUTPUT_TOKENS,
       messages: [

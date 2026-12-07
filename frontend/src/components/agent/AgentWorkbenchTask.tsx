@@ -8,6 +8,8 @@ import { GifGenerationWorkspace } from '@/components/GifGenerationWorkspace';
 import { ReversePromptForm } from '@/components/ReversePromptForm';
 import { PluginWorkbench } from '@/components/plugin/PluginWorkbench';
 import { PluginHistoryList } from '@/components/plugin/PluginHistoryList';
+import { PromptDetailModal } from '@/components/prompt-gallery/PromptGallerySubcomponents';
+import type { PromptWithKey } from '@/lib/prompt-gallery-data';
 import { PromptGallery } from '@/components/PromptGallery';
 import { AssetsWorkspace } from '@/components/assets/AssetsWorkspace';
 import { getAgentImageBase64 } from '@/lib/agent-context-store';
@@ -31,6 +33,7 @@ const TASK_ICONS = {
 export function AgentWorkbenchCard({ task, onOpen, onCancel }: { task: WorkbenchTask; onOpen: () => void; onCancel: () => void }) {
   const { t } = useI18n();
   const Icon = TASK_ICONS[task.intent];
+  const [detail, setDetail] = useState<PromptWithKey | null>(null);
   return (
     <div className="ml-9 max-w-2xl overflow-hidden rounded-xl border border-border bg-card text-sm shadow-sm sm:ml-10">
       <div className="flex min-w-0 items-center gap-3 p-3">
@@ -45,12 +48,20 @@ export function AgentWorkbenchCard({ task, onOpen, onCancel }: { task: Workbench
             </span>
           </div>
           {task.error && <p role="alert" className="mt-1 break-words text-xs text-destructive">{task.error}</p>}
-          {task.result && <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">{task.result}</p>}
+          {task.result && !task.recommendations && <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">{task.result}</p>}
           {!task.error && !task.result && <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{task.query || task.prompt}</p>}
         </div>
       </div>
+      {task.recommendations && <div className="space-y-2 px-3 pb-3">
+        {task.recommendations.map(prompt => <button type="button" key={prompt.uniqueKey} onClick={() => setDetail(prompt)} className="block w-full rounded-lg border p-2 text-left hover:bg-muted/50">
+          <span className="block truncate font-medium">{prompt.title}</span>
+          <span className="line-clamp-2 text-xs text-muted-foreground">{prompt.content}</span>
+        </button>)}
+        {task.recommendations.length === 0 && <p className="text-xs text-muted-foreground">{task.result}</p>}
+      </div>}
+      {detail && <PromptDetailModal prompt={detail} onClose={() => setDetail(null)} />}
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 px-3 py-2">
-        {(task.status === 'pending' || task.status === 'review') && (
+        {(task.status === 'pending' || task.status === 'review' || (task.intent === 'prompt-gallery' && task.status === 'running')) && (
           <Button size="sm" variant="ghost" onClick={onCancel}>{t('common.cancel')}</Button>
         )}
         <Button size="sm" variant="outline" className="gap-1.5" onClick={onOpen} disabled={task.status === 'cancelled'}>
@@ -66,7 +77,7 @@ interface AgentWorkbenchDialogProps {
   task: WorkbenchTask;
   sessionId: string;
   onClose: () => void;
-  onUpdate: (update: AgentWorkbenchUpdate) => void;
+  onUpdate: (update: AgentWorkbenchUpdate) => void | Promise<void>;
   onConfigureModel?: () => void;
   onConfigurePlugin?: () => void;
   galleryAccess: 'loading' | 'allowed' | 'locked' | 'disabled';
@@ -77,7 +88,8 @@ interface AgentWorkbenchDialogProps {
 
 export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate, onConfigureModel, onConfigurePlugin, galleryAccess, onUnlockGallery, onOpenEditor, showToast }: AgentWorkbenchDialogProps) {
   const { t } = useI18n();
-  const [started, setStarted] = useState(open || (task.intent === 'gif' && task.status === 'running'));
+  const backgroundSearch = task.intent === 'prompt-gallery' && task.action !== 'save' && Boolean(task.query) && ['pending', 'running', 'review'].includes(task.status);
+  const [started, setStarted] = useState(open || backgroundSearch || (task.intent === 'gif' && task.status === 'running'));
   const scrollContainer = useRef<HTMLDivElement>(null);
   if (open && !started) setStarted(true);
   const [images, setImages] = useState<RefImageData[] | null>(null);
@@ -131,7 +143,7 @@ export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate,
   return (
     <Dialog open={open} modal={false} disablePointerDismissal onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent
-        keepMounted={task.intent === 'gif' && task.status !== 'completed' && task.status !== 'cancelled' && task.status !== 'failed'}
+        keepMounted={backgroundSearch || (task.intent === 'gif' && task.status !== 'completed' && task.status !== 'cancelled' && task.status !== 'failed')}
         lockScroll={open}
         overlayClassName="z-40"
         className={cn('z-40 flex min-w-0 flex-col gap-3 overflow-hidden sm:w-[min(calc(100vw-2rem),72rem)] sm:max-w-none sm:p-5', (task.intent === 'prompt-gallery' || task.intent === 'assets') && 'sm:h-[calc(100dvh-2rem)]')}

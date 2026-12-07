@@ -424,7 +424,7 @@ export function normalizeProviderModelEntry(raw: Partial<ProviderModelEntry> | n
     textConfigId: String(raw?.textConfigId || '').trim() || undefined,
     builtinPreset: raw?.builtinPreset,
     textProtocol: isTextProviderProtocol(raw?.textProtocol) ? raw.textProtocol : undefined,
-    reasoningEfforts: normalizeReasoningEfforts(raw?.reasoningEfforts),
+    reasoningEfforts: Array.isArray(raw?.reasoningEfforts) ? normalizeReasoningEfforts(raw.reasoningEfforts) : undefined,
     imageProtocol: isImageProtocolValue(raw?.imageProtocol) ? raw.imageProtocol : undefined,
     maxRefImages: raw?.maxRefImages,
     maxOutputSize: raw?.maxOutputSize,

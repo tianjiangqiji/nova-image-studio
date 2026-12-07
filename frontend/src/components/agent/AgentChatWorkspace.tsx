@@ -21,6 +21,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  ScrollText,
   Sparkles,
   Square,
   Thermometer,
@@ -70,6 +71,10 @@ import { createPortal } from 'react-dom';
 import { PromptOptimizeDialog } from '@/components/PromptOptimizeDialog';
 import { streamPromptOptimize, type StreamPromptOptimizeHandle } from '@/lib/prompt-optimize-client';
 import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { prepareChatContext } from '@/lib/agent-router/turn';
+import { buildAgentSystemInstructions } from '@/lib/agent-chat-client';
+import { AGENT_CONTEXT_TARGET_TOKENS, estimateAgentTokens, fitAgentHistoryToBudget } from '@/lib/agent-context-budget';
+import { getCompleteImageModels, loadRegistry } from '@/lib/nova-models';
 import { AgentImageGallery } from '@/components/agent/AgentImageGallery';
 import { AgentGenerationProgress } from '@/components/agent/AgentGenerationResult';
 import { CustomSizeDialog } from '@/components/CustomSizeDialog';
@@ -158,7 +163,7 @@ export function AgentChatWorkspace({
   }, []);
 
   const updateTask = useCallback((messageId: string, update: AgentWorkbenchUpdate) => {
-    void updateAgentWorkbenchMessage(activeSessionId, messageId, update).catch(() => {
+    return updateAgentWorkbenchMessage(activeSessionId, messageId, update).catch(() => {
       showToast(tr('agent.workbench.saveFailed'), 'error');
     });
   }, [activeSessionId, showToast, tr]);
@@ -589,6 +594,18 @@ export function AgentChatWorkspace({
     && lastMessageRole !== 'context-divider';
   const canClearContext = !agent.messageActionsDisabled && hasContextToClear;
 
+  // 右上角「系统与上下文」预览：系统指令全文 + 当前上下文统计 + 最近消息
+  const [contextView, setContextView] = useState<'current' | 'request'>('current');
+  const [contextOpen, setContextOpen] = useState(false);
+  const systemContext = contextOpen ? (() => {
+    const modelCatalog = getCompleteImageModels(loadRegistry()).map(m => ({ id: m.id, name: m.name, maxOutputSize: m.maxOutputSize }));
+    const active = prepareChatContext(agent.messages, agent.images);
+    const catalog = active.catalog.map(img => ({ imgId: img.imgId, description: img.description, productKey: img.productKey, productName: img.productName }));
+    const instructions = buildAgentSystemInstructions(catalog, modelCatalog, agent.cdpEnabled);
+    const fitted = fitAgentHistoryToBudget(active.history, Math.max(0, AGENT_CONTEXT_TARGET_TOKENS - estimateAgentTokens(instructions)));
+    return { instructions, tokens: fitted.estimatedTokens + estimateAgentTokens(instructions), messages: fitted.history, images: catalog.length };
+  })() : null;
+
   return (
     <div
       ref={containerRef}
@@ -631,6 +648,49 @@ export function AgentChatWorkspace({
           onConfigure={onConfigureApiKey}
         />
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          <Popover open={contextOpen} onOpenChange={setContextOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="gap-1 text-muted-foreground"
+                title={tr('agent.systemContextTitle')}
+              >
+                <ScrollText className="h-3.5 w-3.5" />
+                {tr('agent.systemContextBtn')}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(36rem,calc(100vw-2rem))] p-0">
+              {systemContext && <div className="max-h-[60vh] overflow-y-auto p-3 space-y-3">
+                <p className="text-sm font-medium">{tr('agent.systemContextTitle')}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={contextView === 'current' ? 'default' : 'outline'} onClick={() => setContextView('current')}>{tr('agent.systemContextCurrent')}</Button>
+                  <Button size="sm" variant={contextView === 'request' ? 'default' : 'outline'} onClick={() => setContextView('request')}>{tr('agent.systemContextRequest')}</Button>
+                  <Button size="sm" variant="ghost" className="ml-auto" disabled={contextView === 'request' && !agent.lastRequest} onClick={() => {
+                    const text = contextView === 'request' ? agent.lastRequest?.body : [systemContext.instructions, ...systemContext.messages.map(message => `${message.role}: ${message.text}`)].join('\n\n');
+                    if (text) void navigator.clipboard.writeText(text).catch(() => {});
+                  }}>{tr('common.copy')}</Button>
+                </div>
+                {contextView === 'current' ? <>
+                  <p className="text-xs text-muted-foreground">{tr('agent.systemContextStats', { count: systemContext.messages.length, images: systemContext.images, tokens: systemContext.tokens })}</p>
+                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{systemContext.instructions}</pre>
+                  <p className="text-xs font-medium">{tr('agent.systemContextRecent')}</p>
+                  {systemContext.messages.length === 0 && <p className="text-xs text-muted-foreground">{tr('agent.systemContextEmpty')}</p>}
+                  {systemContext.messages.map(message => <div key={message.id} className="rounded-lg border p-2 text-xs">
+                    <p className="mb-1 font-medium">{message.role === 'user' ? tr('agent.roleUser') : tr('agent.roleAssistant')}</p>
+                    <p className="whitespace-pre-wrap break-words">{message.text}</p>
+                  </div>)}
+                </> : agent.lastRequest ? <>
+                  <p className="break-words text-xs text-muted-foreground">{agent.lastRequest.model} · {agent.lastRequest.protocol} · ~{agent.lastRequest.tokens} tokens</p>
+                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.instructions}</pre>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.body}</pre>
+                </> : <p className="text-xs text-muted-foreground">{tr('agent.systemContextNoRequest')}</p>}
+              </div>}
+            </PopoverContent>
+          </Popover>
+
           <Button
             variant="ghost"
             size="xs"
@@ -1244,7 +1304,7 @@ export function AgentChatWorkspace({
       {agent.messages.map(message => {
         const task = message.workbench;
         const open = message.id === openTaskId;
-        if (!task || (!open && (task.intent !== 'gif' || !['pending', 'running', 'review'].includes(task.status)))) return null;
+        if (!task || (!open && (!(task.intent === 'gif' || (task.intent === 'prompt-gallery' && task.action !== 'save' && task.query)) || !['pending', 'running', 'review'].includes(task.status)))) return null;
         return <AgentWorkbenchDialog
           key={message.id}
           open={open}

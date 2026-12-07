@@ -1,7 +1,7 @@
 'use client';
 
 import { getLocale } from '@/lib/i18n';
-import { normalizeReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { AGENT_REASONING_EFFORTS, getAgentReasoningEfforts, normalizeReasoningEfforts, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import {
   getTextProviderDescription,
   isTextProviderProtocol,
@@ -91,7 +91,7 @@ export interface DefaultModels {
    */
   sliceImageEdit: string;
   /** 各文本任务单独的思考程度；未设置的沿用各客户端内置的默认档位 */
-  reasoningEfforts?: Partial<Record<'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct', 'low' | 'medium' | 'high' | 'xhigh' | 'max'>>;
+  reasoningEfforts?: Partial<Record<TextDefaultTask, AgentReasoningEffort>>;
 }
 
 /** 文本类默认模型的 task key。 */
@@ -100,7 +100,7 @@ export type TextDefaultTask = keyof Pick<
   'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct'
 >;
 
-const REASONING_EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const REASONING_EFFORT_VALUES = AGENT_REASONING_EFFORTS;
 
 /** 只保留合法任务键与合法档位；空对象视为未设置 */
 function sanitizeReasoningEfforts(raw: unknown): NonNullable<DefaultModels['reasoningEfforts']> | undefined {
@@ -425,7 +425,7 @@ function normalizeTextModelConfig(raw: Partial<TextModelConfig>): TextModelConfi
     apiKey: String(raw.apiKey || '').trim(),
     baseUrl: String(raw.baseUrl || template.baseUrl).trim(),
     note: typeof raw.note === 'string' ? raw.note : (template.note || getTextProviderDescription(protocol)),
-    reasoningEfforts: normalizeReasoningEfforts(raw.reasoningEfforts),
+    reasoningEfforts: [...getAgentReasoningEfforts(protocol, String(raw.modelId || ''), Array.isArray(raw.reasoningEfforts) ? normalizeReasoningEfforts(raw.reasoningEfforts) : undefined)],
   };
 }
 
@@ -634,7 +634,7 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
           apiKey,
           baseUrl,
           note: getTextProviderDescription(protocol),
-          reasoningEfforts: normalizeReasoningEfforts(entry.reasoningEfforts),
+          reasoningEfforts: [...getAgentReasoningEfforts(protocol, entry.modelId, entry.reasoningEfforts)],
         });
         textProviderNames.push(provider.name);
       }
@@ -675,17 +675,17 @@ export function loadRegistry(): NovaModelRegistry {
   }
 
   const raw = localStorage.getItem(REGISTRY_KEY);
-  if (!raw) {
-    return getInitialRegistry();
-  }
-
-  return hydrateRegistry(JSON.parse(raw) as Partial<NovaModelRegistry>);
+  const registry = raw ? hydrateRegistry(JSON.parse(raw) as Partial<NovaModelRegistry>) : getInitialRegistry();
+  const legacy = AGENT_REASONING_EFFORTS.find(effort => effort === localStorage.getItem('nova-agent-reasoning-effort'));
+  if (legacy && !registry.defaults.reasoningEfforts?.agent) registry.defaults = { ...registry.defaults, reasoningEfforts: { ...registry.defaults.reasoningEfforts, agent: legacy } };
+  return registry;
 }
 
 export function saveRegistry(registry: NovaModelRegistry): void {
   if (typeof window === 'undefined') return;
   const normalized = hydrateRegistry(registry);
   localStorage.setItem(REGISTRY_KEY, JSON.stringify(normalized));
+  localStorage.removeItem('nova-agent-reasoning-effort');
   // 广播注册表更新：外部组件（useModelRegistrySync）据此重渲染，保存后无需刷新浏览器
   window.dispatchEvent(new Event(MODEL_REGISTRY_UPDATED_EVENT));
 }

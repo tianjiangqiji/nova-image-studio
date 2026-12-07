@@ -413,6 +413,17 @@ describe('agent-context-store session databases', () => {
     unsubscribe();
   });
 
+  it('persists complete prompt gallery recommendations with their source', async () => {
+    const taskMessage = {
+      ...message('recommendations', 1), role: 'assistant' as const,
+      workbench: { id: 'search-task', intent: 'prompt-gallery' as const, prompt: 'Cat', imageIds: [], status: 'running' as const },
+    };
+    const recommendations = [{ id: 'cat', uniqueKey: 'source-cat', title: 'Cat', content: 'A detailed cat prompt', images: [], tags: [], contributor: '', notes: '', source: 'test' }];
+    await store.putMessage(taskMessage, 'search-session');
+    await store.updateAgentWorkbenchMessage('search-session', taskMessage.id, { status: 'completed', recommendations, recommendationSource: 'ai', result: recommendations[0].content });
+    expect((await store.loadAgentSession('search-session')).messages[0].workbench).toMatchObject({ status: 'completed', recommendations, recommendationSource: 'ai' });
+  });
+
   it('does not reopen cancelled workbench tasks with delayed updates', async () => {
     const taskMessage = {
       ...message('cancelled-task', 1), role: 'assistant' as const,

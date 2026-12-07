@@ -21,6 +21,7 @@ import {
   getImageModelById,
   getTextModelById,
   loadRegistry,
+  saveRegistry,
   type TextModelConfig,
 } from '@/lib/nova-models';
 import {
@@ -28,6 +29,7 @@ import {
   describeImage,
   type AgentReasoningEffort,
   type StreamAgentHandle,
+  type AgentRequestSnapshot,
 } from '@/lib/agent-chat-client';
 import { executeAgentCdpTool, purgeCdpProductImages } from '@/lib/agent-cdp-tools';
 import {
@@ -74,8 +76,8 @@ import { applyPixelOps, extractCompletePixelOps } from '@/lib/draw-agent/pixel-c
 import type { DrawArtifact, DrawTurnRequest, PixelDocument } from '@/lib/draw-agent/types';
 import { supportsAgentNativeWebSearch } from '@/lib/nova-text-protocol';
 import { routeAgentIntent } from '@/lib/agent-router';
-import { agentMessageText, buildAgentIntentContext, createAgentWorkbenchTask } from '@/lib/agent-router/turn';
-import { AGENT_REASONING_EFFORTS, resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { buildAgentIntentContext, createAgentWorkbenchTask, prepareChatContext, sliceActiveContext } from '@/lib/agent-router/turn';
+import { resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import { getPluginJobsSnapshot, subscribePluginJobs, primaryAsset } from '@/lib/plugin-job-store';
 
 export type AgentPhase = 'idle' | 'loading' | 'describing' | 'routing' | 'streaming' | 'proposal' | 'generating';
@@ -195,28 +197,6 @@ function parseImgSeq(imgId: string): number {
  * 按最后一个上下文分隔点切片：分隔点之前的对话和图片对模型不可见。
  * 界面仍展示全部消息，这里只影响喂给模型的上下文。
  */
-function sliceActiveContext(
-  history: AgentMessage[],
-  catalog: AgentImageRecord[],
-): { history: AgentMessage[]; catalog: AgentImageRecord[] } {
-  let dividerIndex = -1;
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (history[i].role === 'context-divider') { dividerIndex = i; break; }
-  }
-  if (dividerIndex === -1) return { history, catalog };
-
-  const dividerAt = history[dividerIndex].createdAt;
-  return {
-    history: history.slice(dividerIndex + 1),
-    catalog: catalog.filter(img => img.createdAt > dividerAt),
-  };
-}
-
-function prepareChatContext(history: AgentMessage[], catalog: AgentImageRecord[]) {
-  const active = sliceActiveContext(history, catalog);
-  return { history: active.history.map(message => message.workbench ? { ...message, text: agentMessageText(message) } : message), catalog: active.catalog };
-}
-
 async function resultImageToBlob(ref: string): Promise<Blob> {
   if (ref.startsWith('URL:')) return fetchImageAsBlob(ref.slice(4));
   if (ref.startsWith('MULTI_URL:')) return fetchImageAsBlob(ref.slice(10).split('|||')[0]);
@@ -227,6 +207,8 @@ async function resultImageToBlob(ref: string): Promise<Blob> {
   }
   return base64ToBlob(ref, 'image/png');
 }
+
+const sessionRequestSnapshots = new Map<string, AgentRequestSnapshot>();
 
 export function useAgentChat(sessionId = 'default') {
   const sessionIdRef = useRef(sessionId);
@@ -249,6 +231,7 @@ export function useAgentChat(sessionId = 'default') {
   const phaseRef = useRef<AgentPhase>(phase);
   const [streamingText, setStreamingText] = useState('');
   const [streamingReasoning, setStreamingReasoning] = useState('');
+  const [lastRequest, setLastRequest] = useState(() => sessionRequestSnapshots.get(sessionId));
   const [imageModel, setImageModelState] = useState<ModelId>(() => resolveValidAgentImageModel());
   /** 文本模型选择：空串表示跟随「设置 → 默认模型」里的 agent 任务默认值 */
   const [textModels, setTextModels] = useState<TextModelConfig[]>(() => getCompleteTextModels(loadRegistry()));
@@ -257,8 +240,7 @@ export function useAgentChat(sessionId = 'default') {
       ? localStorage.getItem('nova-agent-text-model') || '' : ''
   );
   const [reasoningEffort, setReasoningEffortState] = useState<AgentReasoningEffort>(() => {
-    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-reasoning-effort') : null;
-    return AGENT_REASONING_EFFORTS.find(effort => effort === stored) ?? 'medium';
+    return loadRegistry().defaults.reasoningEfforts?.agent ?? 'medium';
   });
   const [error, setError] = useState<string | null>(null);
   const [generatingTaskId, setGeneratingTaskId] = useState<string | null>(null);
@@ -339,6 +321,9 @@ export function useAgentChat(sessionId = 'default') {
         setImageModelState(resolved);
       }
       const registry = loadRegistry();
+      const effort = registry.defaults.reasoningEfforts?.agent ?? 'medium';
+      reasoningEffortRef.current = effort;
+      setReasoningEffortState(effort);
       const complete = getCompleteTextModels(registry);
       setTextModels(complete);
       if (textModelIdRef.current && !complete.some(model => model.id === textModelIdRef.current)) {
@@ -578,6 +563,7 @@ export function useAgentChat(sessionId = 'default') {
           previewDataUrl,
           describeSignal,
           configured.baseUrl,
+          configured.reasoningEfforts,
         );
         if (!isSessionCurrent(sessionGeneration)) throw new Error('已停止');
         return description || t('agent.noDesc');
@@ -723,6 +709,7 @@ export function useAgentChat(sessionId = 'default') {
       record.thumbnail,
       undefined,
       configured.baseUrl,
+      configured.reasoningEfforts,
     );
     const description = newDescription || t('agent.noDesc');
     if (!isSessionCurrent(sessionGeneration)) return description;
@@ -843,6 +830,11 @@ export function useAgentChat(sessionId = 'default') {
           if (!isStreamCurrent()) return;
           reasoningBuf += token;
           appendStreamingToken('reasoning', token);
+        },
+        onRequest: snapshot => {
+          if (!isStreamCurrent()) return;
+          sessionRequestSnapshots.set(sessionIdRef.current, snapshot);
+          setLastRequest(snapshot);
         },
         onToolActivity: text => {
           if (!isStreamCurrent()) return;
@@ -1822,18 +1814,9 @@ export function useAgentChat(sessionId = 'default') {
   const setReasoningEffort = useCallback((effort: AgentReasoningEffort) => {
     reasoningEffortRef.current = effort;
     setReasoningEffortState(effort);
-    try { localStorage.setItem('nova-agent-reasoning-effort', effort); } catch { /* ignore */ }
+    const registry = loadRegistry();
+    saveRegistry({ ...registry, defaults: { ...registry.defaults, reasoningEfforts: { ...registry.defaults.reasoningEfforts, agent: effort } } });
   }, []);
-
-  // 设置弹层「默认模型」页修改默认思考程度时同步到当前会话。
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const effort = (event as CustomEvent<AgentReasoningEffort>).detail;
-      if (AGENT_REASONING_EFFORTS.includes(effort)) setReasoningEffort(effort);
-    };
-    window.addEventListener('nova-agent-reasoning-effort-changed', handler);
-    return () => window.removeEventListener('nova-agent-reasoning-effort-changed', handler);
-  }, [setReasoningEffort]);
 
   const toggleIntentRecognition = useCallback(() => {
     setIntentRecognition(prev => {
@@ -1896,6 +1879,8 @@ export function useAgentChat(sessionId = 'default') {
       await purgeCdpProductImages(cdpFiles);
     }
     if (!isSessionCurrent(sessionGeneration)) return;
+    sessionRequestSnapshots.delete(sessionIdRef.current);
+    setLastRequest(undefined);
     setMessages([]);
     setImages([]);
     setProposal(null);
@@ -2106,6 +2091,7 @@ export function useAgentChat(sessionId = 'default') {
     proposal,
     streamingText,
     streamingReasoning,
+    lastRequest,
     imageModel,
     error,
     generatingTaskId,

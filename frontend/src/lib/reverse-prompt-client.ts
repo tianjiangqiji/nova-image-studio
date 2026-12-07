@@ -10,8 +10,8 @@ import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-
 import {
   buildSimpleProxyTextRequestBody,
   handleSimpleTextStreamEvent,
-  toSimpleReasoningEffort,
 } from '@/lib/nova-proxy-text';
+import type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { getLocale, t } from '@/lib/i18n';
 import { readSseStream } from '@/lib/sse-stream-parser';
@@ -48,7 +48,7 @@ export function streamReversePrompt(
       const protocol = (configuredModel?.protocol || 'openai-responses') as TextProviderProtocol;
       const resolvedBaseUrl = configuredModel?.baseUrl || baseUrl;
       const resolvedModelId = configuredModel?.modelId || input.model;
-      await streamTextProtocol(protocol, resolvedBaseUrl, { ...input, model: resolvedModelId }, callbacks, controller.signal);
+      await streamTextProtocol(protocol, resolvedBaseUrl, { ...input, model: resolvedModelId }, callbacks, controller.signal, configuredModel?.reasoningEfforts);
     } catch (err) {
       if (controller.signal.aborted) return;
       callbacks.onError(normalizeStreamError(err));
@@ -67,6 +67,7 @@ async function streamTextProtocol(
   input: StreamReverseInput,
   callbacks: StreamReverseCallbacks,
   signal: AbortSignal,
+  reasoningEfforts?: readonly AgentReasoningEffort[],
 ): Promise<void> {
   const body = buildSimpleProxyTextRequestBody(
     protocol,
@@ -75,7 +76,7 @@ async function streamTextProtocol(
       { type: 'text', text: getReversePromptTemplate(input.mode, getLocale()) },
       { type: 'image', imageDataUrl: input.imageDataUrl, mimeType: input.mimeType },
     ],
-    { stream: true, reasoningEffort: toSimpleReasoningEffort(resolveTaskReasoningEffort('reversePrompt', protocol, input.model)) }
+    { stream: true, reasoningEffort: resolveTaskReasoningEffort('reversePrompt', protocol, input.model, reasoningEfforts), reasoningEfforts }
   );
 
   const response = await fetch('/api/nova/proxy/text', {

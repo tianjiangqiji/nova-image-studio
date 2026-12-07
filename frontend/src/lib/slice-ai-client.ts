@@ -7,6 +7,7 @@
 //   2. 请求一律经后端代理转发（/api/nova/proxy/text 与 /api/nova/proxy/image-edit），
 //      前端不直连上游 —— 多数上游不给浏览器发 CORS 头。
 
+import { resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildNovaAgentRequestBody,
   getNovaAgentIncompleteReason,
@@ -29,15 +30,6 @@ import { t } from './i18n';
 /** 图片编辑代理端点。凭据走自定义头，body 是原样透传的 multipart。 */
 const NOVA_PROXY_IMAGE_EDIT_ENDPOINT = '/api/nova/proxy/image-edit';
 
-/**
- * 切图各处的默认思考强度。
- *
- * 开源版的 registry 没有「思考等级」这一维（模型由用户自建，各家档位也不统一），
- * 所以这里给一个固定值，由 buildNovaAgentRequestBody 按协议自动降级：
- * Responses 走 reasoning.effort、Gemini 折算成 thinkingBudget、其余协议忽略。
- */
-import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
-const SLICE_REASONING_EFFORT = 'medium';
 
 /** 发起一次图片编辑请求。表单内容由调用方决定（是否带 mask、是否要透明背景）。 */
 async function postImageEdit(
@@ -271,7 +263,8 @@ export async function requestSliceDecomposition(params: {
         protocol,
         model: textModel.modelId,
         stream: true,
-        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, getConfiguredTextModel(textModel.modelId)?.reasoningEfforts) ?? SLICE_REASONING_EFFORT,
+        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, textModel.reasoningEfforts),
+        reasoningEfforts: textModel.reasoningEfforts,
         maxOutputTokens: DECOMPOSITION_MAX_OUTPUT_TOKENS,
         messages: input,
       }),
@@ -728,7 +721,8 @@ export async function requestAiSvg(params: {
         protocol,
         model: textModel.modelId,
         stream: true,
-        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, getConfiguredTextModel(textModel.modelId)?.reasoningEfforts) ?? SLICE_REASONING_EFFORT,
+        effort: resolveTaskReasoningEffort('sliceDecomposition', protocol, textModel.modelId, textModel.reasoningEfforts),
+        reasoningEfforts: textModel.reasoningEfforts,
         maxOutputTokens: AI_SVG_MAX_OUTPUT_TOKENS,
         messages: [
           {

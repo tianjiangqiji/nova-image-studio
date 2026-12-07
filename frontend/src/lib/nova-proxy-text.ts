@@ -1,18 +1,12 @@
 'use client';
 
-import type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
+import { agentReasoningRequestFields, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { t } from '@/lib/i18n';
 
 export type TextContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; imageDataUrl: string; mimeType?: string };
-
-/** 简易文本代理只认 low/medium/high，更高档位按 high 发送 */
-export function toSimpleReasoningEffort(effort: AgentReasoningEffort | undefined): 'low' | 'medium' | 'high' | undefined {
-  if (!effort) return undefined;
-  return effort === 'xhigh' || effort === 'max' ? 'high' : effort;
-}
 
 export function buildSimpleProxyTextRequestBody(
   protocol: TextProviderProtocol,
@@ -21,15 +15,19 @@ export function buildSimpleProxyTextRequestBody(
   options: {
     stream?: boolean;
     systemInstruction?: string;
-    reasoningEffort?: 'low' | 'medium' | 'high';
+    reasoningEffort?: AgentReasoningEffort;
+    reasoningEfforts?: readonly AgentReasoningEffort[];
     maxTokens?: number;
   } = {},
 ) {
   const { stream = false, systemInstruction, reasoningEffort, maxTokens } = options;
 
+  const reasoning = reasoningEffort ? agentReasoningRequestFields(protocol, model, reasoningEffort, false, options.reasoningEfforts) : {};
+
   if (protocol === 'openai-chat-completions') {
     return {
       model,
+      ...reasoning,
       ...(stream ? { stream: true } : {}),
       messages: [
         ...(systemInstruction ? [{ role: 'system' as const, content: systemInstruction }] : []),
@@ -44,8 +42,9 @@ export function buildSimpleProxyTextRequestBody(
   if (protocol === 'anthropic-messages') {
     return {
       model,
+      ...reasoning,
       ...(stream ? { stream: true } : {}),
-      max_tokens: maxTokens || 2048,
+      max_tokens: Math.max(maxTokens || 2048, reasoning.thinking?.budget_tokens ? reasoning.thinking.budget_tokens + 2048 : 0),
       ...(systemInstruction ? { system: systemInstruction } : {}),
       messages: [
         {
@@ -68,14 +67,14 @@ export function buildSimpleProxyTextRequestBody(
           ]),
         },
       ],
-      ...(reasoningEffort ? { generationConfig: buildGeminiGenerationConfig(reasoningEffort) } : {}),
+      ...(Object.keys(reasoning).length ? { generationConfig: reasoning } : {}),
     };
   }
 
   return {
     model,
     ...(stream ? { stream: true } : {}),
-    ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+    ...reasoning,
     ...(systemInstruction ? { instructions: systemInstruction } : {}),
     input: [
       {
@@ -312,14 +311,4 @@ function buildGeminiParts(parts: TextContentPart[]) {
     const parsed = parseDataUrl(part.imageDataUrl, part.mimeType || 'image/png');
     return { inline_data: { mime_type: parsed.mimeType, data: parsed.base64 } };
   });
-}
-
-function buildGeminiGenerationConfig(effort: 'low' | 'medium' | 'high') {
-  const budget = effort === 'high' ? -1 : effort === 'medium' ? 4096 : 1024;
-  return {
-    thinkingConfig: {
-      thinkingBudget: budget,
-      includeThoughts: false,
-    },
-  };
 }

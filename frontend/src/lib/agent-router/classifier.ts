@@ -4,7 +4,6 @@ import type { TextModelConfig } from '@/lib/nova-models';
 import { isAgentIntent, type AgentIntentContext, type AgentIntentResult } from './types';
 import { detectDrawMode, detectDrawMotion, extractGalleryQuery } from './heuristics';
 import type { AgentWorkbenchAction } from '@/lib/agent-workbench';
-import { agentReasoningRequestFields } from '@/lib/agent-model-capabilities';
 
 const CLASSIFIER_TIMEOUT_MS = 7000;
 
@@ -84,18 +83,14 @@ export async function classifyIntentWithModel(
       protocol: model.protocol,
       model: model.modelId,
       stream: false,
+      effort: 'low',
+      reasoningEfforts: model.reasoningEfforts,
       maxOutputTokens: 1024,
       messages: [
         { role: 'system', content: [{ type: 'text', text: SYSTEM_PROMPT }] },
         { role: 'user', content: [{ type: 'text', text: JSON.stringify({ context, request: prompt.slice(0, 16000) }) }] },
       ],
     });
-    const reasoning = agentReasoningRequestFields(model.protocol, model.modelId, 'low', false, model.reasoningEfforts);
-    if (model.protocol === 'google-gemini') {
-      body.generationConfig = { maxOutputTokens: 1024, ...reasoning };
-    } else if (model.protocol !== 'anthropic-messages') {
-      Object.assign(body, reasoning);
-    }
     const response = await postNovaProxyText({
       protocol: model.protocol,
       baseUrl: model.baseUrl,

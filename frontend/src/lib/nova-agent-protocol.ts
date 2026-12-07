@@ -15,6 +15,7 @@
 
 import { readSseStream } from '@/lib/sse-stream-parser';
 import { t } from '@/lib/i18n';
+import { agentReasoningRequestFields, type AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 
 /** 后端文本代理端点。四种协议共用，由后端按 protocol 决定上游 URL 与鉴权头。 */
@@ -417,30 +418,13 @@ function buildToolsPayload(
   };
 }
 
-/** 思考预算：Gemini 用 token 数，其余协议用 effort 档位。 */
-function geminiThinkingBudget(effort: string | undefined): number {
-  if (effort === 'high' || effort === 'xhigh' || effort === 'max') return -1; // 动态，由模型决定
-  if (effort === 'low') return 1024;
-  return 4096;
-}
-
-/** Responses / Chat 的 effort 只认三档，把更高档位收敛到 high。 */
-function clampEffortToThreeLevels(effort: string | undefined): 'low' | 'medium' | 'high' {
-  if (effort === 'low') return 'low';
-  if (effort === 'high' || effort === 'xhigh' || effort === 'max') return 'high';
-  return 'medium';
-}
-
-/**
- * 统一消息结构 → 供应商协议请求体。
- * 切图与网页复刻共用此入口，避免只有某一条协议路径支持图片、工具或输出预算。
- */
 export function buildNovaAgentRequestBody(params: {
   protocol: TextProviderProtocol;
   model: string;
   stream: boolean;
   messages: NovaAgentRequestMessage[];
-  effort?: string;
+  effort?: AgentReasoningEffort;
+  reasoningEfforts?: readonly AgentReasoningEffort[];
   maxOutputTokens?: number;
   tools?: NovaAgentToolDef[];
   /**
@@ -451,6 +435,7 @@ export function buildNovaAgentRequestBody(params: {
   reasoningSummary?: boolean;
 }): Record<string, unknown> {
   const { protocol, model, stream, messages, effort, maxOutputTokens, reasoningSummary } = params;
+  const reasoning = effort ? agentReasoningRequestFields(protocol, model, effort, Boolean(reasoningSummary), params.reasoningEfforts) : {};
   const tools = params.tools ?? [];
   const toolsPayload = buildToolsPayload(protocol, tools);
 
@@ -459,6 +444,7 @@ export function buildNovaAgentRequestBody(params: {
       model,
       stream,
       ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
+      ...reasoning,
       ...toolsPayload,
       messages: buildChatCompletionsMessages(messages),
     };
@@ -469,8 +455,9 @@ export function buildNovaAgentRequestBody(params: {
     return {
       model,
       stream,
-      max_tokens: maxOutputTokens || 4096,
+      max_tokens: Math.max(maxOutputTokens || 4096, reasoning.thinking?.budget_tokens ? reasoning.thinking.budget_tokens + 2048 : 0),
       ...(system ? { system } : {}),
+      ...reasoning,
       ...toolsPayload,
       messages: buildAnthropicMessages(messages),
     };
@@ -485,10 +472,7 @@ export function buildNovaAgentRequestBody(params: {
       contents: buildGeminiContents(messages),
       generationConfig: {
         ...(maxOutputTokens ? { maxOutputTokens } : {}),
-        thinkingConfig: {
-          thinkingBudget: geminiThinkingBudget(effort),
-          includeThoughts: false,
-        },
+        ...reasoning,
       },
     };
   }
@@ -496,14 +480,7 @@ export function buildNovaAgentRequestBody(params: {
   return {
     model,
     stream,
-    ...(effort
-      ? {
-          reasoning: {
-            effort: clampEffortToThreeLevels(effort),
-            ...(reasoningSummary ? { summary: 'detailed' } : {}),
-          },
-        }
-      : {}),
+    ...reasoning,
     ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
     ...toolsPayload,
     input: buildResponsesInput(messages),

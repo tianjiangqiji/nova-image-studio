@@ -81,7 +81,8 @@ vi.mock('@/lib/nova-models', () => ({
   getTextModelById: vi.fn(() => undefined),
   getDefaultImageModel: vi.fn(() => undefined),
   getImageModelById: vi.fn(() => undefined),
-  loadRegistry: vi.fn(() => ({})),
+  loadRegistry: vi.fn(() => ({ defaults: {} })),
+  saveRegistry: vi.fn(),
 }));
 vi.mock('@/lib/agent-chat-client', () => client);
 vi.mock('@/lib/ccode-task-client', () => taskClient);

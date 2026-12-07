@@ -20,6 +20,7 @@ import {
   loadRegistry,
   type ImageModelConfig,
 } from '@/lib/nova-models';
+import type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { t } from './i18n';
 
@@ -32,6 +33,7 @@ export interface SliceTextModel {
   baseUrl: string;
   /** registry 条目的展示名，用于错误文案 */
   displayName: string;
+  reasoningEfforts?: readonly AgentReasoningEffort[];
 }
 
 /** 切图用到的图片编辑模型（AI 透明化 / 背景补齐）。 */
@@ -66,6 +68,7 @@ export function requireSliceTextModel(task: SliceTextTask): SliceTextModel {
     apiKey: configured.apiKey,
     baseUrl: normalizeTextModelBaseUrl(configured.protocol, configured.baseUrl),
     displayName: configured.name || configured.modelId,
+    reasoningEfforts: configured.reasoningEfforts,
   };
 }
 
