@@ -184,7 +184,8 @@ describe('plugin i18n localization', () => {
     expect(enPlugin.credential.label).toBe('Video API Key');
     expect(enPlugin.sponsor?.badge).toBe('Nova Official');
     expect(enPlugin.sponsor?.links?.map((l) => l.label)).toEqual(['Ccode Console', 'API Token']);
-    expect(enPlugin.models[0]?.description).toContain('30 imgs / 10 videos / 10 audios');
+    expect(enPlugin.models.find(model => model.id === 'seedance-2.5')?.description).toContain('30 images / 10 videos / 10 audio');
+    expect(enPlugin.models.find(model => model.id === 'wan-4')?.description).toContain('First/last frames');
     expect(enPlugin.uiSchema?.modelSelector.facets[0]?.label).toBe('Tier');
     expect(enPlugin.uiSchema?.fields.find((f) => f.key === 'seconds')?.suffix).toBe('s');
     expect(enPlugin.uiSchema?.fields.find((f) => f.key === 'prompt')?.presets?.[0]).toContain('4K ultra HD');

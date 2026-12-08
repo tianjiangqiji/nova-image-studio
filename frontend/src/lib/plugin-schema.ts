@@ -835,6 +835,14 @@ export function checkSubmittable(
     const label = field.label || field.key;
     const required = isFieldRequired(field, scope);
 
+    if (field.type === 'select' || field.type === 'select-grid') {
+      const option = (field.options ?? []).find(item => String(item.value) === String(fields[field.key]));
+      if (!option || !isOptionAvailable(option, scope)) {
+        return { ok: false, reason: `${label} · ${translate(locale, 'plugins.optionUnavailable')}` };
+      }
+      continue;
+    }
+
     if (field.type === 'media') {
       const maxCount = resolveMaxCount(field, facets);
       const count = mediaCounts[field.key] || 0;

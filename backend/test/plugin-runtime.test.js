@@ -759,11 +759,16 @@ test('文本/图像插件缺少 defaultBaseUrl、主机未申报或 modelRules �
   assert.match(badRule.message, /正则表达式/);
 });
 
-test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 25 个视频模型', () => {
+test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 7 个视频模型', () => {
   const plugin = registry.getPlugin('ccode');
   assert.ok(plugin, `ccode 应加载成功: ${JSON.stringify(registry.listFailures())}`);
   assert.deepEqual(plugin.capabilities, ['text', 'image', 'video']);
-  assert.equal(plugin.manifest.models.length, 25);
+  assert.deepEqual(plugin.manifest.models.map(model => model.id).sort(), [
+    'seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'wan-3', 'wan-4',
+  ]);
+  assert.ok(plugin.manifest.models.every(model => model.price == null));
+  const durations = plugin.uiSchema.fields.filter(field => field.durationLimit).map(field => field.kind);
+  assert.deepEqual(durations, ['videos', 'audios']);
 
   const desc = registry.describeForClient(plugin);
   assert.equal(desc.name, 'Ccode API');
@@ -853,7 +858,7 @@ test('内置 ccode 与 orcarouter 插件加载 locales/en.json 并下发给前�
   const ccode = registry.getPlugin('ccode');
   assert.ok(ccode.locales?.en, 'ccode 应加载 locales/en.json');
   assert.equal(ccode.locales.en.sponsor?.badge, 'Nova Official');
-  assert.ok(ccode.locales.en.models?.['seedance-2.5-pro-480p']);
+  assert.ok(ccode.locales.en.models?.['wan-4']);
   const ccodeDesc = registry.describeForClient(ccode);
   assert.equal(ccodeDesc.locales?.en?.credential?.label, 'Video API Key');
   assert.equal(ccodeDesc.locales?.en?.uiSchema?.fields?.seconds?.suffix, 's');

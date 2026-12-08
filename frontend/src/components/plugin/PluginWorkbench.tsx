@@ -189,7 +189,7 @@ function PluginForm({
     const requestedModel = agentTask?.task.parameters?.model;
     const fromJob = initialJob ? facetsFromModel(schema, initialJob.model) : typeof requestedModel === 'string' ? facetsFromModel(schema, requestedModel) : null;
     const requestedFacets = Object.fromEntries(Object.entries(agentTask?.task.parameters ?? {}).filter(([, value]) => typeof value === 'string' || typeof value === 'number')) as FacetValues;
-    return coerceFacets(schema, { ...defaultFacets(schema), ...requestedFacets, ...fromJob });
+    return coerceFacets(schema, { ...defaultFacets(schema), ...fromJob, ...requestedFacets, ...initialJob?.facets });
   });
   const [fields, setFields] = useState<FieldValues>(() => {
     const base = defaultFieldValues(schema, facets);
@@ -271,7 +271,7 @@ function PluginForm({
   // 写法，而不是 effect —— 避免多渲染一帧再级联更新。
   const [appliedJobId, setAppliedJobId] = useState<string | null>(initialJob?.id ?? null);
   if (initialJob && initialJob.id !== appliedJobId) {
-    const nextFacets = coerceFacets(schema, facetsFromModel(schema, initialJob.model) ?? facets);
+    const nextFacets = coerceFacets(schema, { ...facets, ...facetsFromModel(schema, initialJob.model), ...initialJob.facets });
     setAppliedJobId(initialJob.id);
     setFacets(nextFacets);
     setFields(coerceFieldValues(schema, nextFacets, {

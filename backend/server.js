@@ -18,7 +18,7 @@ const { buildDashScopeImageUrl, buildDashScopeImagePayload, extractDashScopeImag
 // JSON 里，这里只负责调度与生命周期，与内置图片任务共用同一套队列。见 docs/plugins/。
 const pluginRegistry = require('./plugin-runtime/registry');
 const pluginExecutor = require('./plugin-runtime/executor');
-const { validateAndNormalizeInput, InputError } = require('./plugin-runtime/input');
+const { validateAndNormalizeInput, matchCondition, InputError } = require('./plugin-runtime/input');
 const { createMediaStore } = require('./plugin-runtime/media');
 
 const ENV_FILE_PATH = path.join(process.cwd(), '.env');
@@ -2167,7 +2167,7 @@ function sleep(ms) {
  * 创建插件任务。以 queued 落库后进队列，由 drainQueue 按并发名额调度；
  * 上游创建挪到 runPluginTask 里，这样名额从「开始跑」一直持有到「轮询出终态」。
  */
-function createPluginTask(body, req) {
+async function createPluginTask(body, req) {
   if (!body || typeof body !== 'object') throw new Error('请求体不能为空');
   if (typeof body.apiKey !== 'string' || body.apiKey.trim().length === 0) throw new Error('缺少 API 密钥');
 
@@ -2213,6 +2213,16 @@ function createPluginTask(body, req) {
   }
   const source = enforceRateLimit(req, body, limitConfig);
   enforceQueueCapacity(source, limitConfig);
+
+  const scope = { ...normalized.facets, ...normalized.fields };
+  const limitedMedia = plugin.uiSchema.fields.filter(field =>
+    field.durationLimit && normalized.media[field.key]?.length && matchCondition(field.durationLimit.when, scope));
+  if (limitedMedia.length) {
+    for (const field of limitedMedia) {
+      await pluginMedia.validateDuration(normalized.media[field.key], field.kind, field.label || field.key, field.durationLimit);
+    }
+    enforceQueueCapacity(source, limitConfig);
+  }
 
   const taskId = randomUUID();
   const now = new Date().toISOString();
@@ -3562,7 +3572,7 @@ async function handleApi(req, res, pathname, searchParams) {
 
     if (req.method === 'POST' && apiPathname === '/api/nova/plugin-tasks') {
       const body = await readJsonBody(req);
-      const taskId = createPluginTask(body, req);
+      const taskId = await createPluginTask(body, req);
       sendJson(res, 202, { taskId });
       return true;
     }

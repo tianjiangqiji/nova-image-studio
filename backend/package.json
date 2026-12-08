@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
+    "mediabunny": "^1.66.5",
     "undici": "^8.2.0",
     "ws": "^8.20.0"
   },

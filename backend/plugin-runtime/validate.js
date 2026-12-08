@@ -435,6 +435,17 @@ function validateUiSchema(schema, manifest, errors) {
       if (!MEDIA_KINDS.includes(field.kind)) {
         errors.add(`${at}.kind 必须是 ${MEDIA_KINDS.join(' / ')} 之一`);
       }
+      if (field.durationLimit !== undefined) {
+        const limit = field.durationLimit;
+        if (!isPlainObject(limit) || !['videos', 'audios'].includes(field.kind)
+          || !Number.isFinite(limit.minSeconds) || limit.minSeconds <= 0
+          || !Number.isFinite(limit.maxSeconds) || limit.maxSeconds < limit.minSeconds
+          || !Number.isFinite(limit.maxTotalSeconds) || limit.maxTotalSeconds < limit.maxSeconds) {
+          errors.add(`${at}.durationLimit 必须为视频或音频指定有效的单段和总时长`);
+        } else if (limit.when !== undefined) {
+          validateCondition(limit.when, `${at}.durationLimit.when`, errors);
+        }
+      }
       const max = field.maxCount;
       if (Number.isInteger(max)) {
         if (max < 0) errors.add(`${at}.maxCount 不能为负`);

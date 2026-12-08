@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const { createHash, randomUUID } = require('crypto');
+const { readMediaDuration } = require('../media-duration');
 
 const MEDIA_EXT_BY_MIME = {
   'image/png': 'png',
@@ -164,6 +165,23 @@ function createMediaStore({ db, getRuntimeEnv, parseIntegerEnv, createHttpError,
     const match = url.match(/\/api\/nova\/plugin-media\/([A-Za-z0-9][A-Za-z0-9._-]*)$/);
     if (!match) return null;
     return match[1].includes('..') ? null : match[1];
+  }
+
+  async function validateDuration(urls, kind, label, limit) {
+    let total = 0;
+    const find = db.prepare('SELECT file_name FROM plugin_media WHERE file_name = ? AND kind = ?');
+    for (const url of urls) {
+      const file = find.get(extractFileName(url), kind);
+      if (!file) throw createHttpError(400, 'MEDIA_NOT_FOUND', `请先上传有效的${label}素材`);
+      const seconds = await readMediaDuration(path.join(MEDIA_DIR, file.file_name)).catch(() => NaN);
+      if (!Number.isFinite(seconds) || seconds < limit.minSeconds || seconds > limit.maxSeconds) {
+        throw createHttpError(400, 'INVALID_MEDIA_DURATION', `${label}单段时长必须为 ${limit.minSeconds}–${limit.maxSeconds} 秒`);
+      }
+      total += seconds;
+      if (total > limit.maxTotalSeconds) {
+        throw createHttpError(400, 'INVALID_MEDIA_DURATION', `${label}总时长不能超过 ${limit.maxTotalSeconds} 秒`);
+      }
+    }
   }
 
   /**
@@ -325,6 +343,7 @@ function createMediaStore({ db, getRuntimeEnv, parseIntegerEnv, createHttpError,
     getKindRules,
     getLimitsForClient,
     handleUpload,
+    validateDuration,
     serveFile,
     bindToTask,
     deleteTaskMedia,

@@ -111,6 +111,6 @@ localStorage，提交任务时随请求转发，只在发上游请求那一瞬�
 
 ## 参考实现
 
-- `backend/plugins/ccode/` 是随仓库分发的完整三合一示例（Ccode API）：包含文本/图像模型预设与正则分类规则，Seedance 2 / Seedance 2.5 / MiniMax H3 共 25 个视频模型、自定义 `ui.schema.json`、JS 驱动 `index.js`、`fixtures/`，以及完整英文语言包 `locales/en.json`。
+- 官方合集的 `ccode/` 是完整三合一示例（Ccode API），包含文本和图像模型预设，以及 Seedance 2.0 / 2.5 和 Wan 3 / 4 共 7 个视频模型。`ui.schema.json` 声明分辨率与素材限制，`index.js` 映射视频请求，`fixtures/` 和 `locales/en.json` 提供契约用例及英文文案。
 - `backend/plugins/orcarouter/` 演示了纯文本/图像单文件供应商包如何搭配 `locales/en.json` 提供多语言展示。
 - 纯声明式三 JSON 模板可参阅 [nova-studio-plugins/_example-video](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_example-video)。
