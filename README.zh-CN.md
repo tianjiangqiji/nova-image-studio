@@ -46,25 +46,47 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 | 搞清楚任务从提交到出片经过什么 | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
 | 配置 GPT Image 2.6 原生 GIF / SVG 输出 | [原生输出说明](docs/2026-11-11-gpt-image-2.6-native-output.md) |
 
-## ❤️ 赞助商
+## ❤️ 赞助与支持
 
 > 想出现在这里？[提交 Issue 联系我们](https://github.com/tianjiangqiji/nova-image-studio/issues)
 
 <table width="100%">
   <tr>
-    <td width="58%" valign="middle">
-      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="100%"></a>
+    <td width="180" align="center" valign="middle">
+      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>88API<br>Token聚合平台</b></a>
     </td>
-    <td width="42%" valign="middle">
-      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio × Infistar 无限星河AI</b></a><br><br>
-      Claude、GPT、Gemini、Grok、DeepSeek 等全家桶，一个 Key，官方价的零头<br><br>
-      💥 低至官方 0.1 折，省 99%<br>
-      🧩 200+ 个模型、16 个品牌<br>
-      ⚡ 上千线路安全冗余自动切换<br><br>
-      🎁 Nova Studio 用户注册送 ¥5 — <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>立即体验 →</b></a>
+    <td valign="middle">
+      香港企业运营的一站式多模型 API 平台，统一接入文本、图片、语音与视频模型，提供高质量 DeepSeek 算力。<br>
+      <a href="https://88api.net" target="_blank" rel="noopener noreferrer">官网</a> · <a href="https://api.88api.net" target="_blank" rel="noopener noreferrer">API 请求地址</a> · <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>专属注册赠送额度 →</b></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="160"></a>
+    </td>
+    <td valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Infistar 无限星河AI</b></a><br>
+      一个 Key 调用 Claude、GPT、Gemini、Grok、DeepSeek 等 200+ 模型，覆盖 16 个品牌，低至官方 0.1 折，上千线路安全冗余自动切换。<br>
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio 用户注册送 ¥5 →</b></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>OrcaRouter</b></a>
+    </td>
+    <td valign="middle">
+      多模型 API 路由网关，聚合 200+ 模型，提供智能路由与免费模型池，支持 OpenAI 兼容接入。通过推荐链接注册可支持项目持续维护。<br>
+      <a href="https://www.orcarouter.ai/models" target="_blank" rel="noopener noreferrer">模型目录</a> · <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>推荐注册 / 获取 Key →</b></a>
     </td>
   </tr>
 </table>
+
+<details>
+<summary>88API 平台介绍</summary>
+
+感谢 **88API Token聚合平台** 赞助了本项目！88API 是一家由香港企业运营并且主要面向开发者、创作者与 AI 应用用户的一站式多模型 API 平台，通过统一接口接入文本、图片、语音和视频模型，覆盖 AI 编程、智能翻译、内容创作、配音、图像生成、视频生成等常见工作流。提供高质量 DeepSeek 算力，支持国际主流付款方式，可提供发票，提供企业级稳定服务。通过[专属链接注册](https://88api.net/register?aff=90gU)可以获取赠送额度！
+
+</details>
 
 ---
 

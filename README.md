@@ -46,25 +46,47 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
 | Copy a known-good pattern | [docs/plugins/cookbook.md](docs/plugins/cookbook.md) |
 | Understand the task lifecycle | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
 
-## ❤️ Sponsors
+## ❤️ Sponsors & Supporters
 
 > Want to appear here? [Open an issue to reach us](https://github.com/tianjiangqiji/nova-image-studio/issues)
 
 <table width="100%">
   <tr>
-    <td width="58%" valign="middle">
-      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="100%"></a>
+    <td width="180" align="center" valign="middle">
+      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>88API<br>Token Aggregation Platform</b></a>
     </td>
-    <td width="42%" valign="middle">
-      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio × Infistar 无限星河AI</b></a><br><br>
-      Claude, GPT, Gemini, Grok, DeepSeek and more — one key for the whole lineup, at a fraction of official prices<br><br>
-      💥 Up to 0.1× of official pricing, save 99%<br>
-      🧩 200+ models across 16 brands<br>
-      ⚡ Thousands of routes with automatic failover<br><br>
-      🎁 Nova Studio users get ¥5 free credit on registration — <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>try it now →</b></a>
+    <td valign="middle">
+      An all-in-one multi-model API platform operated by a Hong Kong company, with unified text, image, speech and video APIs and high-quality DeepSeek compute.<br>
+      <a href="https://88api.net" target="_blank" rel="noopener noreferrer">Website</a> · <a href="https://api.88api.net" target="_blank" rel="noopener noreferrer">API Base URL</a> · <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>Sign up for exclusive bonus credit →</b></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><img src="docs/images/infistar-banner.png" alt="Nova Studio × Infistar 无限星河AI" width="160"></a>
+    </td>
+    <td valign="middle">
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Infistar 无限星河AI</b></a><br>
+      One key for 200+ models across 16 brands, including Claude, GPT, Gemini, Grok and DeepSeek, with pricing as low as 1% of official rates and thousands of routes with automatic failover.<br>
+      <a href="https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link" target="_blank" rel="noopener noreferrer"><b>Nova Studio users get ¥5 free credit on registration →</b></a>
+    </td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>OrcaRouter</b></a>
+    </td>
+    <td valign="middle">
+      A multi-model API gateway with 200+ models, intelligent routing, free model pools and OpenAI-compatible access. Register through the referral link to support continued project maintenance.<br>
+      <a href="https://www.orcarouter.ai/models" target="_blank" rel="noopener noreferrer">Model Catalog</a> · <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>Referral sign-up / Get a Key →</b></a>
     </td>
   </tr>
 </table>
+
+<details>
+<summary>About 88API</summary>
+
+Thank you to **88API Token Aggregation Platform** for sponsoring this project! Operated by a Hong Kong company, 88API is an all-in-one multi-model API platform for developers, creators and AI application users. Its unified interface connects text, image, speech and video models for AI coding, translation, content creation, voiceovers, image generation and video generation. It provides high-quality DeepSeek compute, supports major international payment methods, offers invoices and delivers enterprise-grade service stability. [Register through the exclusive link](https://88api.net/register?aff=90gU) to receive bonus credit!
+
+</details>
 
 ---
 
