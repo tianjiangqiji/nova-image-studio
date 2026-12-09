@@ -7,8 +7,16 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Segmented } from "@/components/ui/toggle-group";
 import { GenerationParamsBar, type GenerationParamsValue } from "@/components/GenerationParamsBar";
+import { Banana3Controls } from "@/components/Banana3Controls";
 import { cn } from "@/lib/utils";
-import { normalizeModel } from "@/lib/model-capabilities";
+import {
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
+  normalizeModel,
+  supportsBanana3Features,
+  supportsNativeSvgOutput,
+  type Banana3Feature,
+} from "@/lib/model-capabilities";
 import { CanvasMentionEditor } from "./canvas-mention-editor";
 import { Spinner } from "./canvas-ui";
 import {
@@ -109,6 +117,16 @@ export function CanvasConfigNodePanel({
 }) {
   // —— 视频模式兜底：上层未接线时按图片模式渲染 ——
   const isVideoMode = (generationMode ?? "image") === "video";
+  const normalizedImageModel = normalizeModel(config.model);
+  const activeOutputFormat = supportsNativeSvgOutput(normalizedImageModel) && config.gptImageOutputFormat === "svg" ? "svg" : "png";
+  const banana3Supported = supportsBanana3Features(normalizedImageModel);
+  const activeBanana3Feature: Banana3Feature = banana3Supported && activeOutputFormat !== "svg"
+    ? normalizeBanana3Feature(config.banana3Feature)
+    : "standard";
+  const isBanana3Upscale = !isVideoMode && banana3Supported && activeBanana3Feature === "upscale";
+  const upscaleNeedsRef = isBanana3Upscale && referenceLimit.imageCount === 0;
+  const svgRefsBlocked = !isVideoMode && activeOutputFormat === "svg" && !banana3Supported && referenceLimit.imageCount > 0;
+  const effectiveOutputSize = isBanana3Upscale ? normalizeBanana3UpscaleSize(config.outputSize) : config.outputSize;
 
   // 内存素材：面板统一订阅（useSyncExternalStore），视频配置区与状态计算共享同一份快照
   const mediaKey = videoConfig?.configNodeId ?? "";
@@ -136,27 +154,37 @@ export function CanvasConfigNodePanel({
   }, [isVideoMode, pendingMedia, prompt, videoConfig]);
 
   const value: GenerationParamsValue = {
-    model: normalizeModel(config.model),
-    outputSize: config.outputSize,
+    model: normalizedImageModel,
+    outputSize: effectiveOutputSize,
     customSize: config.customSize,
     aspectRatio: config.aspectRatio,
     temperature: config.temperature,
     parallelCount: config.count,
     gptImageAdvancedParams: { quality: config.gptImageQuality, style: config.gptImageStyle, background: config.gptImageBackground },
+    banana3Feature: activeBanana3Feature,
   };
 
   const handleParamsChange = (patch: Partial<GenerationParamsValue>) => {
     const next: Partial<CanvasGenerationConfig> = {};
+    const targetModel = patch.model ?? normalizedImageModel;
     if (patch.model !== undefined) next.model = patch.model;
     if (patch.outputSize !== undefined) next.outputSize = patch.outputSize;
     if ("customSize" in patch) next.customSize = patch.customSize;
     if (patch.aspectRatio !== undefined) next.aspectRatio = patch.aspectRatio;
     if (patch.temperature !== undefined) next.temperature = patch.temperature;
     if (patch.parallelCount !== undefined) next.count = patch.parallelCount;
+    if (patch.banana3Feature !== undefined) next.banana3Feature = patch.banana3Feature;
     if (patch.gptImageAdvancedParams) {
       next.gptImageQuality = patch.gptImageAdvancedParams.quality;
       next.gptImageStyle = patch.gptImageAdvancedParams.style;
       next.gptImageBackground = patch.gptImageAdvancedParams.background;
+      if (supportsBanana3Features(targetModel)) {
+        if (patch.gptImageAdvancedParams.background === "transparent" && activeBanana3Feature === "standard" && activeOutputFormat === "png") {
+          next.banana3Feature = "transparent";
+        } else if (patch.gptImageAdvancedParams.background !== "transparent" && activeBanana3Feature === "transparent") {
+          next.banana3Feature = "standard";
+        }
+      }
     }
     onConfigChange(next);
   };
@@ -165,10 +193,16 @@ export function CanvasConfigNodePanel({
   // 视频模式的生成按钮：busy 或阻断原因存在时禁用，title 提示原因
   const generateDisabled = isVideoMode
     ? busy || Boolean(videoBlockedReason) || !videoConfig?.plugin
-    : busy || routeInvalid || referenceLimit.exceeded;
+    : busy || routeInvalid || referenceLimit.exceeded || upscaleNeedsRef || svgRefsBlocked;
   const generateTitle = isVideoMode
     ? (busy ? t("canvas.generating") : !videoConfig?.plugin ? t("canvas.noVideoPlugin") : videoBlockedReason ?? undefined)
-    : routeInvalid ? t("canvas.routeInvalidToast") : undefined;
+    : routeInvalid
+      ? t("canvas.routeInvalidToast")
+      : upscaleNeedsRef
+        ? t("canvas.banana3UpscaleNeedRef")
+        : svgRefsBlocked
+          ? t("imageGen.svgI2iBlockedNotice")
+          : undefined;
 
   return (
     <div className="flex h-full flex-col gap-2 p-2 text-xs" onPointerDown={() => onSelect()}>
@@ -206,7 +240,14 @@ export function CanvasConfigNodePanel({
             isVideoMode ? "shrink-0" : "min-h-0 flex-1 overflow-auto",
           )}
         >
-          <CanvasMentionEditor value={prompt} references={references} onChange={onPromptChange} placeholder={t("canvas.configPromptPlaceholder")} className="min-h-[56px] text-xs" />
+          <CanvasMentionEditor
+            value={prompt}
+            references={references}
+            onChange={onPromptChange}
+            disabled={isBanana3Upscale}
+            placeholder={isBanana3Upscale ? t("imageGen.banana3UpscalePlaceholder") : t("canvas.configPromptPlaceholder")}
+            className="min-h-[56px] text-xs"
+          />
         </div>
         {isVideoMode && (
           videoConfig?.plugin ? (
@@ -244,11 +285,30 @@ export function CanvasConfigNodePanel({
 
       <div className="shrink-0 space-y-2">
         {!isVideoMode && (
-          <GenerationParamsBar
-            value={value}
-            onChange={handleParamsChange}
-            size="xs"
-          />
+          <div className="space-y-1.5">
+            <GenerationParamsBar
+              value={value}
+              onChange={handleParamsChange}
+              size="xs"
+            />
+            <Banana3Controls
+              compact
+              model={normalizedImageModel}
+              outputFormat={activeOutputFormat}
+              banana3Feature={activeBanana3Feature}
+              gptImageBackground={config.gptImageBackground}
+              hasReferenceImages={referenceLimit.imageCount > 0}
+              onOutputFormatChange={(fmt) => onConfigChange({ gptImageOutputFormat: fmt })}
+              onBanana3FeatureChange={(feature) => onConfigChange({ banana3Feature: feature })}
+              onBackgroundChange={(bg) => onConfigChange({ gptImageBackground: bg })}
+              onResetOutputSizeForUpscale={() => onConfigChange({ outputSize: normalizeBanana3UpscaleSize(config.outputSize), customSize: undefined })}
+            />
+            {svgRefsBlocked && (
+              <p role="alert" className="text-[11px] text-destructive">
+                {t("imageGen.svgI2iBlockedNotice")}
+              </p>
+            )}
+          </div>
         )}
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="xs" onClick={onPreview} className="shrink-0" title={t("canvas.previewFinalPrompt")} aria-label={t("canvas.previewFinalPrompt")}>
@@ -258,7 +318,7 @@ export function CanvasConfigNodePanel({
             variant="outline"
             size="xs"
             onClick={onOptimizePrompt}
-            disabled={busy || optimizing || !prompt.trim()}
+            disabled={busy || optimizing || isBanana3Upscale || !prompt.trim()}
             className="shrink-0 gap-1"
             title={t("canvas.optimizePromptCtx")}
             aria-label={t("imageGen.optimizePromptTitle")}

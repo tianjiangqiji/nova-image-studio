@@ -7,11 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MODEL_OPTIONS, isGptImageModel } from "@/lib/gemini-config";
 import {
+  composeBanana3Prompt,
   getGptImageBackgroundOptions,
   getGptImageQualityOptions,
   getOutputSizeLabel,
   getSupportsTemperature,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   normalizeModel,
+  supportsBanana3Features,
+  supportsGptImageAdvancedParams,
+  supportsNativeSvgOutput,
 } from "@/lib/model-capabilities";
 import {
   estimateCost,
@@ -67,6 +73,17 @@ export function CanvasGenerationPreviewDialog({
   const videoChips = plugin ? summarizeSchemaParams(plugin, video?.facets ?? {}, video?.fields ?? {}) : [];
   const videoCost = plugin && videoModel ? estimateCost(plugin, videoModel, video?.fields ?? {}) : null;
   const currency = videoModelInfo?.price?.currency || "CNY";
+  const imageModel = config ? normalizeModel(config.model) : null;
+  const imageOutputFormat = imageModel && supportsNativeSvgOutput(imageModel) && config?.gptImageOutputFormat === "svg" ? "svg" : "png";
+  const imageBanana3Feature = imageModel && supportsBanana3Features(imageModel) && imageOutputFormat !== "svg"
+    ? normalizeBanana3Feature(config?.banana3Feature)
+    : "standard";
+  const isImageUpscale = Boolean(imageModel && supportsBanana3Features(imageModel) && imageBanana3Feature === "upscale");
+  const effectiveImagePrompt = !isVideo && context
+    ? (imageModel && supportsBanana3Features(imageModel)
+      ? composeBanana3Prompt(isImageUpscale ? "" : context.prompt, imageBanana3Feature, imageOutputFormat)
+      : context.prompt)
+    : "";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -129,12 +146,18 @@ export function CanvasGenerationPreviewDialog({
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="text-sm font-medium">{t("canvas.finalPromptNodeTitle", { title: node.title })}</span>
-                <Button variant="outline" size="xs" onClick={() => onCopy(context.prompt)}>
+                <Button variant="outline" size="xs" disabled={!isVideo && !effectiveImagePrompt} onClick={() => onCopy(isVideo ? context.prompt : effectiveImagePrompt)}>
                   <Copy className="size-3.5" />
                   {t("canvas.copy")}
                 </Button>
               </div>
-              <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed">{context.prompt || t("canvas.emptyPromptParen")}</pre>
+              <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed">
+                {isVideo
+                  ? (context.prompt || t("canvas.emptyPromptParen"))
+                  : isImageUpscale
+                    ? t("canvas.banana3UpscalePromptIgnored")
+                    : (effectiveImagePrompt || t("canvas.emptyPromptParen"))}
+              </pre>
               {isVideo && video?.promptFieldLabel && (
                 <p className="mt-1 text-[11px] text-muted-foreground">{t("canvas.writeToPluginField", { field: video.promptFieldLabel })}</p>
               )}
@@ -151,9 +174,13 @@ function describeImageParams(config: CanvasGenerationConfig) {
   const model = normalizeModel(config.model);
   const modelLabel = MODEL_OPTIONS.find((option) => option.value === model)?.label || config.model;
   const parts = [modelLabel];
+  const isUpscale = supportsBanana3Features(model) && config.gptImageOutputFormat !== "svg" && normalizeBanana3Feature(config.banana3Feature) === "upscale";
   // gpt-image 系列不提供分辨率档位，展示它只会误导
-  if (!isGptImageModel(model)) parts.push(config.customSize || getOutputSizeLabel(config.outputSize));
-  parts.push(config.aspectRatio === "auto" ? translate("canvas.autoAspect") : config.aspectRatio);
+  if (!isGptImageModel(model)) {
+    const size = isUpscale ? normalizeBanana3UpscaleSize(config.outputSize) : config.outputSize;
+    parts.push((!isUpscale && config.customSize) || getOutputSizeLabel(size));
+  }
+  parts.push(isUpscale ? translate("params.upscaleLockedRatio") : (config.aspectRatio === "auto" ? translate("canvas.autoAspect") : config.aspectRatio));
   parts.push(translate("canvas.countImages", { count: config.count }));
   return parts.join(" · ");
 }
@@ -162,7 +189,21 @@ function describeImageParams(config: CanvasGenerationConfig) {
 function describeImageExtras(config: CanvasGenerationConfig): string[] {
   const model = normalizeModel(config.model);
   const chips: string[] = [];
-  if (isGptImageModel(model)) {
+  if (supportsNativeSvgOutput(model) && config.gptImageOutputFormat === "svg") {
+    chips.push(translate("canvas.svgFormatChip"));
+  }
+  if (supportsBanana3Features(model) && config.gptImageOutputFormat !== "svg") {
+    const feature = normalizeBanana3Feature(config.banana3Feature);
+    if (feature !== "standard") {
+      const featureLabel = feature === "upscale"
+        ? translate("imageGen.banana3Upscale")
+        : feature === "transparent"
+          ? translate("imageGen.banana3Transparent")
+          : translate("imageGen.banana3MultiLayer");
+      chips.push(translate("canvas.banana3ModeChip", { mode: featureLabel }));
+    }
+  }
+  if (supportsGptImageAdvancedParams(model)) {
     const quality = getGptImageQualityOptions(model).find((option) => option.value === config.gptImageQuality)?.label || config.gptImageQuality;
     const background = getGptImageBackgroundOptions().find((option) => option.value === config.gptImageBackground)?.label || config.gptImageBackground;
     chips.push(translate("canvas.qualityChip", { quality }), translate("canvas.bgChip", { background }));

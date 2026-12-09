@@ -2,7 +2,7 @@
 // 文本对话模型从 nova-models 注册表动态读取，支持 Google 和 OpenAI 两种协议
 // 开源版：不再硬编码模型，由用户在设置中配置
 
-import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
+import type { Banana3Feature, GptImageBackground, GptImageOutputFormat, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 import { t, type Locale } from '@/lib/i18n';
 import type { DrawArtifact, DrawTurnRequest } from '@/lib/draw-agent/types';
 import type { AgentWorkbenchTask } from '@/lib/agent-workbench';
@@ -100,6 +100,10 @@ export interface AgentProposal {
   gptImageStyle?: GptImageStyle;
   /** GPT Image 2 背景参数 */
   gptImageBackground?: GptImageBackground;
+  /** 输出格式（SVG 矢量图支持 GPT Image 2.6 与 Banana 3 系列） */
+  gptImageOutputFormat?: GptImageOutputFormat;
+  /** Banana 3 专属特性：标准 / 透明背景 / 无损超分 / 多图层 */
+  banana3Feature?: Banana3Feature;
   /** Agent 根据用户语言匹配的模型 id（来自可用模型列表）；未指定则 undefined */
   requestedModelId?: string;
 }
@@ -120,6 +124,8 @@ export interface AgentProposalData {
   gptImageQuality?: GptImageQuality;
   gptImageStyle?: GptImageStyle;
   gptImageBackground?: GptImageBackground;
+  gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   parallelCount: number;
   productKey?: string;
   productName?: string;
@@ -251,12 +257,14 @@ export const AGENT_SYSTEM_INSTRUCTIONS = `你是一个图像生成与编辑助�
 关于生图参数（你只给「语义建议」，系统会按用户当前选择的图像模型自动合法化，你不用关心具体像素或某个模型支不支持）：
 - requested_aspect_ratio：只有当用户用语言明确表达了画面比例或方向时才填，否则给 null。横屏类填 "16:9"，竖屏/手机屏填 "9:16"，正方形填 "1:1"，可用 "w:h" 形式（如 "3:2"、"4:5"）。这是最高优先级。
 - suggested_aspect_ratio：无论用户是否说过，都给一个你认为最合适的比例（如肖像给 "2:3"、风景给 "16:9"、图标给 "1:1"）。当用户没明确指定、也没有可参考的上传图时作为兜底。
-- requested_output_size：只有当用户明确要求清晰度/分辨率档位时才填，取值 "512"/"1K"/"2K"/"4K"/"auto" 之一，否则给 null。
+- requested_output_size：只有当用户明确要求清晰度/分辨率档位时才填，取值 "512"/"1K"/"2K"/"4K"/"8K"/"auto" 之一（8K 仅 Banana 3 支持），否则给 null。
 - temperature：用户表达「更随机/更有创意」给偏高值（接近 2），「更精确/更稳定」给偏低值（接近 0），无明确倾向给 1 或 null。
 - parallel_count：用户要「多出几张/多个方案」时给 2-8，否则给 1 或 null。它表示「同一提示词、同一组参考图」重复出几份变体，不代表「分别处理几张图」。
-- gpt_image_quality：当用户明确要求质量档位时填 "high"/"medium"/"low"；GPT Image 2.5/2.6 还支持 "xhigh"/"max"，其他版本不能使用这两档。无明确需求给 "auto" 或 null。
+- gpt_image_quality：当用户明确要求质量档位时填 "high"/"medium"/"low"（GPT Image 与 Banana 3 均支持）；GPT Image 2.5/2.6 还支持 "xhigh"/"max"，其他版本不能使用这两档。无明确需求给 "auto" 或 null。
 - 用户指定鲜明、夸张、自然、写实等风格时，直接写进 prompt。
 - gpt_image_background：用户明确要求透明背景、抠图、无背景时填 "transparent"；明确要求实底/不透明时填 "opaque"；否则给 "auto" 或 null。
+- output_format：当用户明确要求 SVG / 矢量图输出时填 "svg"（仅 GPT Image 2.6 与 Banana 3 支持），否则给 "png" 或 null。
+- banana3_feature：当用户使用透明抠图、无损超分/高清放大参考图、或多图层拆解输出时，分别填 "transparent" / "upscale" / "multi-layer"；其中 "upscale" 会只基于参考图高清放大而不发送提示词，"multi-layer" 会输出 Z 轴像素对齐的多图层 PNG。其余情况给 "standard" 或 null。
 - 不要假设具体像素尺寸，也不要因为某个比例「可能不被支持」而回避；系统会自动贴合到最近的合法比例与档位。
 
 关于模型选择：
@@ -331,8 +339,8 @@ export const PROPOSE_IMAGE_ACTION_TOOL = {
       },
       requested_output_size: {
         type: ['string', 'null'],
-        enum: ['512', '1K', '2K', '4K', 'auto', null],
-        description: '用户明确要求的清晰度档位，否则 null',
+        enum: ['512', '1K', '2K', '4K', '8K', 'auto', null],
+        description: '用户明确要求的清晰度档位（8K 为 Banana 3 专属），否则 null',
       },
       temperature: {
         type: ['number', 'null'],
@@ -345,12 +353,22 @@ export const PROPOSE_IMAGE_ACTION_TOOL = {
       gpt_image_quality: {
         type: ['string', 'null'],
         enum: ['auto', 'max', 'xhigh', 'high', 'medium', 'low', null],
-        description: 'GPT Image 质量参数；max/xhigh 仅限 2.5/2.6，无明确需求给 auto 或 null',
+        description: '图像质量参数（GPT Image 与 Banana 3 支持 low/medium/high；max/xhigh 仅限 GPT 2.5/2.6），无明确需求给 auto 或 null',
       },
       gpt_image_background: {
         type: ['string', 'null'],
         enum: ['auto', 'transparent', 'opaque', null],
-        description: 'GPT Image 2 背景参数；无明确需求给 auto 或 null',
+        description: '背景参数（transparent=透明背景，opaque=不透明）；无明确需求给 auto 或 null',
+      },
+      output_format: {
+        type: ['string', 'null'],
+        enum: ['png', 'svg', null],
+        description: '输出格式；用户要求 SVG 矢量图时填 "svg"（GPT Image 2.6 与 Banana 3 支持），否则填 "png" 或 null',
+      },
+      banana3_feature: {
+        type: ['string', 'null'],
+        enum: ['standard', 'transparent', 'upscale', 'multi-layer', null],
+        description: 'Banana 3 专属功能：透明背景填 "transparent"，无损超分放大填 "upscale"，多图层分层输出填 "multi-layer"，普通模式填 "standard" 或 null',
       },
       requested_model_id: {
         type: ['string', 'null'],
@@ -371,6 +389,8 @@ export const PROPOSE_IMAGE_ACTION_TOOL = {
       'parallel_count',
       'gpt_image_quality',
       'gpt_image_background',
+      'output_format',
+      'banana3_feature',
       'requested_model_id',
     ],
     additionalProperties: false,
@@ -411,11 +431,13 @@ Rules for calling \`propose_image_action\`:
 Generation parameters (semantic hints only — the system normalizes them to the active model):
 - \`requested_aspect_ratio\`: fill only when explicitly specified (landscape="16:9", portrait="9:16", square="1:1", or "w:h"), else null. Highest priority.
 - \`suggested_aspect_ratio\`: always suggest an appropriate ratio when possible (e.g. "2:3", "16:9", "1:1"), or null.
-- \`requested_output_size\`: fill only when explicitly requested ("512" | "1K" | "2K" | "4K" | "auto"), else null.
+- \`requested_output_size\`: fill only when explicitly requested ("512" | "1K" | "2K" | "4K" | "8K" | "auto"; 8K requires Banana 3), else null.
 - \`temperature\`: higher (~2) for more creative/random, lower (~0) for more faithful, else 1 or null.
 - \`parallel_count\`: 2-8 only for multiple variants of the same prompt/reference set; else 1 or null.
-- \`gpt_image_quality\`: "high" | "medium" | "low" (or "xhigh" | "max" for GPT Image 2.5/2.6 only) when specified, else "auto" or null.
+- \`gpt_image_quality\`: "high" | "medium" | "low" (GPT Image and Banana 3; or "xhigh" | "max" for GPT Image 2.5/2.6 only) when specified, else "auto" or null.
 - \`gpt_image_background\`: "transparent" | "opaque" when requested, else "auto" or null.
+- \`output_format\`: "svg" when user requests vector SVG output (GPT Image 2.6 or Banana 3), else "png" or null.
+- \`banana3_feature\`: "transparent" (cutout/alpha), "upscale" (lossless reference-image upscaling without prompt), "multi-layer" (Z-order aligned multi-layer PNG decomposition), else "standard" or null.
 - Never guess exact pixel dimensions or skip valid aspect ratios out of concern for model limits.
 
 Model selection:

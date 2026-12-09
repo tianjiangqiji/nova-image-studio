@@ -19,10 +19,67 @@ export type GptImageQuality = 'auto' | 'max' | 'xhigh' | 'high' | 'medium' | 'lo
 export type GptImageStyle = 'auto' | 'vivid' | 'natural';
 export type GptImageBackground = 'auto' | 'transparent' | 'opaque';
 export type GptImageOutputFormat = 'png' | 'svg' | 'gif';
+export type Banana3Feature = 'standard' | 'transparent' | 'upscale' | 'multi-layer';
+
+export const BANANA3_FEATURE_OPTIONS: { value: Banana3Feature; label: string; description: string }[] = [
+  { value: 'standard', label: '标准生图', description: '常规单图输出' },
+  { value: 'transparent', label: '透明背景', description: '原生 RGBA Alpha 透明通道' },
+  { value: 'upscale', label: '无损超分', description: '高分辨率无损直出（不使用文本提示词）' },
+  { value: 'multi-layer', label: '多图层拆解', description: '背景与主体前景分层逐张输出' },
+];
+
+export const BANANA3_TRANSPARENT_PROMPT_CUE = '请生成真正 Alpha 透明背景图（RGBA PNG），主体边缘干净利落、无白边与杂色底纹。';
+export const BANANA3_MULTI_LAYER_PROMPT_PREFIX = '将画面按 Z 轴从底到顶拆解为 3–6 张同画布尺寸、像素坐标严格 1:1 对齐的独立图层依次输出：(1) 第 0 层为移除所有前景主体并智能补全后的干净完整背景底图；(2) 第 1..N 层为各前景主体与文字装饰元素各自独立置于纯透明 RGBA 背景上的图层，严格保持原始精确像素坐标。';
+
+export function supportsBanana3Features(model?: string): boolean {
+  if (!model) return false;
+  const config = getModelConfig(model);
+  if (config) {
+    if (config.protocol !== 'google') return false;
+    return config.builtinPreset === 'gemini-nano-banana-3'
+      || /^(?:gemini-)?nano-banana-3(?:-c|-tokens)?$/i.test(config.modelId || '');
+  }
+  return /^(?:gemini-)?nano-banana-3(?:-c|-tokens)?$/i.test(model);
+}
+
+export function normalizeBanana3Feature(feature?: string): Banana3Feature {
+  return BANANA3_FEATURE_OPTIONS.some((item) => item.value === feature)
+    ? (feature as Banana3Feature)
+    : 'standard';
+}
+
+export function normalizeBanana3UpscaleSize(outputSize: OutputSize): '2K' | '4K' | '8K' {
+  if (outputSize === '8K' || outputSize === '4K' || outputSize === '2K') return outputSize;
+  return '2K';
+}
+
+export function composeBanana3Prompt(
+  prompt: string,
+  feature: Banana3Feature = 'standard',
+  outputFormat: GptImageOutputFormat = 'png',
+): string {
+  const trimmed = prompt.trim();
+  if (outputFormat !== 'svg' && feature === 'upscale') return '';
+  if (outputFormat !== 'svg' && feature === 'multi-layer') {
+    if (/Z\s*轴|z-order|独立.*图层|full-canvas registered layers/i.test(trimmed)) return trimmed;
+    return trimmed ? `${BANANA3_MULTI_LAYER_PROMPT_PREFIX}\n\n${trimmed}` : BANANA3_MULTI_LAYER_PROMPT_PREFIX;
+  }
+  if (outputFormat !== 'svg' && feature === 'transparent') {
+    if (!trimmed) return BANANA3_TRANSPARENT_PROMPT_CUE;
+    if (/透明背景|transparent background|alpha 透明|RGBA/i.test(trimmed)) return trimmed;
+    return `${trimmed}\n\n${BANANA3_TRANSPARENT_PROMPT_CUE}`;
+  }
+  return trimmed;
+}
 
 export function supportsNativeImageOutput(model: string): boolean {
   const config = getModelConfig(model);
   return (!config || config.protocol === 'openai') && /^gpt-image-2\.6(?:-|$)/i.test(config?.modelId || model);
+}
+
+/** 是否支持原生 SVG 矢量图输出（OpenAI GPT Image 2.6 或 Google Banana 3 SVG_LAYERING） */
+export function supportsNativeSvgOutput(model: string): boolean {
+  return supportsNativeImageOutput(model) || supportsBanana3Features(model);
 }
 
 export interface GptImageAdvancedParams {
@@ -72,6 +129,14 @@ export function getGptImageQualityOptions(model?: string): { value: GptImageQual
     { value: 'medium', label: t('modelCapabilities.qualityMedium') },
     { value: 'low', label: t('modelCapabilities.qualityLow') },
   ];
+  if (supportsBanana3Features(model)) {
+    return [
+      { value: 'auto', label: t('modelCapabilities.auto') },
+      { value: 'low', label: t('modelCapabilities.qualityLow') },
+      { value: 'medium', label: t('modelCapabilities.qualityMedium') },
+      { value: 'high', label: t('modelCapabilities.qualityHigh') },
+    ];
+  }
   if (!model || !isGptImage25Or26(model)) return base;
   return [
     { value: 'auto', label: t('modelCapabilities.auto') },
@@ -149,7 +214,7 @@ const BANANA_ASPECT_RATIOS: { value: AspectRatio; label: string; resolution: str
   { value: '21:9', label: '超宽屏', resolution: '1536x672' },
 ];
 
-const BANANA_PRO_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: Record<FixedOutputSize, string> }[] = [
+const BANANA_PRO_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: Partial<Record<FixedOutputSize, string>> }[] = [
   { value: '1:1', label: '正方形', resolutions: { '512': '', '1K': '1024x1024', '2K': '2048x2048', '4K': '4096x4096' } },
   { value: '2:3', label: '竖向', resolutions: { '512': '', '1K': '848x1264', '2K': '1696x2528', '4K': '3392x5056' } },
   { value: '3:2', label: '横向', resolutions: { '512': '', '1K': '1264x848', '2K': '2528x1696', '4K': '5056x3392' } },
@@ -209,7 +274,7 @@ export const CUSTOM_IMAGE_SIZE_LIMITS = {
   maxPixels: 8294400,
 } as const;
 
-const BANANA2_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: Record<FixedOutputSize, string> }[] = [
+const BANANA2_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: Partial<Record<FixedOutputSize, string>> }[] = [
   { value: '1:1', label: '正方形', resolutions: { '512': '512x512', '1K': '1024x1024', '2K': '2048x2048', '4K': '4096x4096' } },
   { value: '1:4', label: '竖向', resolutions: { '512': '256x1024', '1K': '512x2048', '2K': '1024x4096', '4K': '2048x8192' } },
   { value: '1:8', label: '竖向', resolutions: { '512': '192x1536', '1K': '384x3072', '2K': '768x6144', '4K': '1536x12288' } },
@@ -224,6 +289,24 @@ const BANANA2_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: R
   { value: '9:16', label: '竖屏', resolutions: { '512': '384x688', '1K': '768x1376', '2K': '1536x2752', '4K': '3072x5504' } },
   { value: '16:9', label: '宽屏', resolutions: { '512': '688x384', '1K': '1376x768', '2K': '2752x1536', '4K': '5504x3072' } },
   { value: '21:9', label: '超宽屏', resolutions: { '512': '792x168', '1K': '1584x672', '2K': '3168x1344', '4K': '6336x2688' } },
+];
+
+const BANANA3_ASPECT_RATIOS: { value: AspectRatio; label: string; resolutions: Partial<Record<FixedOutputSize, string>> }[] = [
+  { value: 'auto', label: '自动', resolutions: { '1K': '自动', '2K': '自动', '4K': '自动', '8K': '自动' } },
+  { value: '1:1', label: '正方形', resolutions: { '1K': '1024x1024', '2K': '2048x2048', '4K': '4096x4096', '8K': '8192x8192' } },
+  { value: '1:4', label: '竖向', resolutions: { '1K': '512x2048', '2K': '1024x4096', '4K': '2048x8192', '8K': '4096x16384' } },
+  { value: '1:8', label: '竖向', resolutions: { '1K': '384x3072', '2K': '768x6144', '4K': '1536x12288', '8K': '3072x24576' } },
+  { value: '2:3', label: '竖向', resolutions: { '1K': '848x1264', '2K': '1696x2528', '4K': '3392x5056', '8K': '6784x10112' } },
+  { value: '3:2', label: '横向', resolutions: { '1K': '1264x848', '2K': '2528x1696', '4K': '5056x3392', '8K': '10112x6784' } },
+  { value: '3:4', label: '竖向', resolutions: { '1K': '896x1200', '2K': '1792x2400', '4K': '3584x4800', '8K': '7168x9600' } },
+  { value: '4:1', label: '横向', resolutions: { '1K': '2048x512', '2K': '4096x1024', '4K': '8192x2048', '8K': '16384x4096' } },
+  { value: '4:3', label: '横向', resolutions: { '1K': '1200x896', '2K': '2400x1792', '4K': '4800x3584', '8K': '9600x7168' } },
+  { value: '4:5', label: '竖向', resolutions: { '1K': '928x1152', '2K': '1856x2304', '4K': '3712x4608', '8K': '7424x9216' } },
+  { value: '5:4', label: '横向', resolutions: { '1K': '1152x928', '2K': '2304x1856', '4K': '4608x3712', '8K': '9216x7424' } },
+  { value: '8:1', label: '横向', resolutions: { '1K': '3072x384', '2K': '6144x768', '4K': '12288x1536', '8K': '24576x3072' } },
+  { value: '9:16', label: '竖屏', resolutions: { '1K': '768x1376', '2K': '1536x2752', '4K': '3072x5504', '8K': '6144x11008' } },
+  { value: '16:9', label: '宽屏', resolutions: { '1K': '1376x768', '2K': '2752x1536', '4K': '5504x3072', '8K': '11008x6144' } },
+  { value: '21:9', label: '超宽屏', resolutions: { '1K': '1584x672', '2K': '3168x1344', '4K': '6336x2688', '8K': '12672x5376' } },
 ];
 
 export interface AspectRatioOption {
@@ -247,6 +330,7 @@ export interface RetryData {
   refImages?: RefImageData[];
   gptImageMarkup?: GptImageMarkup;
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   /** 原任务的构图规范，恢复时带回构图模式 */
   layoutSpec?: LayoutSpec;
 }
@@ -387,6 +471,7 @@ export function supportsAutoLayout(model: ModelId): boolean {
 }
 
 export function supportsGptImageAdvancedParams(model: string): boolean {
+  if (supportsBanana3Features(model)) return true;
   const modelConfig = getModelConfig(model);
   if (modelConfig) return Boolean(modelConfig.supportsAdvancedParams);
   const preset = getBuiltinPreset(model);
@@ -439,17 +524,27 @@ export function getSizeOptions(model: ModelId): { value: OutputSize; label: stri
         : ['1K'];
       return values.map((value) => ({ value, label: value }));
     }
-    const values: OutputSize[] = modelConfig.maxOutputSize === '4K'
-      ? ['1K', '2K', '4K']
-      : modelConfig.maxOutputSize === '2K'
-        ? ['1K', '2K']
-        : modelConfig.maxOutputSize === '512'
-          ? ['512']
-          : ['1K'];
+    const values: OutputSize[] = modelConfig.maxOutputSize === '8K'
+      ? ['1K', '2K', '4K', '8K']
+      : modelConfig.maxOutputSize === '4K'
+        ? ['1K', '2K', '4K']
+        : modelConfig.maxOutputSize === '2K'
+          ? ['1K', '2K']
+          : modelConfig.maxOutputSize === '512'
+            ? ['512']
+            : ['1K'];
     return values.map((value) => ({ value, label: value === '512' ? '0.5K' : value }));
   }
 
   const presetId = getBuiltinPresetId(model);
+  if (presetId === 'gemini-nano-banana-3') {
+    return [
+      { value: '1K', label: '1K' },
+      { value: '2K', label: '2K' },
+      { value: '4K', label: '4K' },
+      { value: '8K', label: '8K' },
+    ];
+  }
   if (isSeedreamPreset(presetId)) {
     return [
       { value: '2K', label: '2K' },
@@ -521,6 +616,13 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
     return [{ value: 'auto', label: t('modelCapabilities.auto'), resolution: t('modelCapabilities.auto') }];
   }
 
+  if (supportsBanana3Features(model)) {
+    return BANANA3_ASPECT_RATIOS.map(ar => ({
+      value: ar.value,
+      label: ar.label,
+      resolution: ar.resolutions[outputSize as keyof typeof ar.resolutions] || ar.resolutions['1K'] || '自动',
+    }));
+  }
   if (presetId === 'gemini-2.5-flash-image') {
     return BANANA_ASPECT_RATIOS;
   }
@@ -528,7 +630,7 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
     return BANANA_PRO_ASPECT_RATIOS.map(ar => ({
       value: ar.value,
       label: ar.label,
-      resolution: ar.resolutions[outputSize] || ar.resolutions['1K'],
+      resolution: ar.resolutions[outputSize] || ar.resolutions['1K'] || '',
     }));
   }
   if (String(presetId).startsWith('gpt-image-2')) {
@@ -549,7 +651,7 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
     return BANANA2_ASPECT_RATIOS.map(ar => ({
       value: ar.value,
       label: ar.label,
-      resolution: ar.resolutions[outputSize] || ar.resolutions['1K'],
+      resolution: ar.resolutions[outputSize] || ar.resolutions['1K'] || '',
     }));
   }
 
@@ -602,6 +704,9 @@ export function normalizeModel(candidate?: string): ModelId {
 }
 
 export function getDefaultRetryLayout(model: ModelId): { outputSize: OutputSize; aspectRatio: AspectRatio } {
+  if (supportsBanana3Features(model)) {
+    return { outputSize: '1K', aspectRatio: 'auto' };
+  }
   const presetId = getBuiltinPresetId(model);
   if (isSeedreamPreset(presetId)) {
     return { outputSize: '2K', aspectRatio: '1:1' };
@@ -665,7 +770,8 @@ export function sanitizeLayoutForModel(
 
   // 用户显式选择的比例在档位不支持时，降档保比例（如 gpt-image-2 4K 档无 1:1，
   // 用户选 1:1 时应降到 2K/1K，而不是偷偷改成 16:9）。
-  const sizeRank = { '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
+  const sizeRank = { '8K': 4, '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
+  const allowAutoRatio = supportsBanana3Features(model);
   let ratioOptions = getAspectRatioOptions(model, nextSize)
     .map(option => option.value)
     .filter((value): value is Exclude<AspectRatio, 'auto'> => value !== 'auto');
@@ -687,14 +793,22 @@ export function sanitizeLayoutForModel(
         .filter((value): value is Exclude<AspectRatio, 'auto'> => value !== 'auto');
     }
   }
-  const nextRatio: AspectRatio = ratioOptions.some(value => value === aspectRatio)
+  const nextRatio: AspectRatio = (allowAutoRatio && aspectRatio === 'auto') || ratioOptions.some(value => value === aspectRatio)
     ? aspectRatio
-    : (ratioOptions.some(value => value === defaults.aspectRatio) ? defaults.aspectRatio : (ratioOptions[0] || '1:1'));
+    : (ratioOptions.some(value => value === defaults.aspectRatio) || (allowAutoRatio && defaults.aspectRatio === 'auto')
+      ? defaults.aspectRatio
+      : (ratioOptions[0] || '1:1'));
 
   return { outputSize: nextSize, aspectRatio: nextRatio };
 }
 
 export function isRetryLayoutCompatible(model: ModelId, outputSize: OutputSize, aspectRatio: AspectRatio): boolean {
+  if (supportsBanana3Features(model)) {
+    const validSizes = getValidOutputSizes(model);
+    const validRatio = aspectRatio === 'auto' || BANANA3_ASPECT_RATIOS.some(item => item.value === aspectRatio);
+    return validSizes.includes(outputSize) && validRatio;
+  }
+
   const presetId = getBuiltinPresetId(model);
   if (outputSize === 'auto' || aspectRatio === 'auto') {
     return supportsAutoLayout(model) && outputSize === 'auto' && aspectRatio === 'auto';
@@ -819,7 +933,10 @@ export function getCompatibleRetryData(job: StoredJob): RetryData {
     gptImageStyle: advancedParams.style,
     gptImageBackground: advancedParams.background,
     refImages: job.refImages?.slice(0, maxRefs),
-    gptImageOutputFormat: supportsNativeImageOutput(model) ? job.gptImageOutputFormat : undefined,
+    gptImageOutputFormat: supportsNativeSvgOutput(model)
+      ? (job.gptImageOutputFormat === 'gif' && !supportsNativeImageOutput(model) ? undefined : job.gptImageOutputFormat)
+      : undefined,
+    banana3Feature: supportsBanana3Features(model) ? normalizeBanana3Feature(job.banana3Feature) : 'standard',
     gptImageMarkup: supportsGptImageMarkup(model) && maxRefs > 0
       && job.gptImageMarkup?.referenceId === job.refImages?.[0]?.id
       ? job.gptImageMarkup : undefined,
@@ -876,6 +993,8 @@ export interface AgentResolvedLayout {
   gptImageStyle: GptImageStyle;
   gptImageBackground: GptImageBackground;
   parallelCount: ParallelCount;
+  gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
 }
 
 function parseRatioString(value?: string): { width: number; height: number } | undefined {
@@ -893,7 +1012,7 @@ function clampNumber(value: number, min: number, max: number): number {
 
 // ===== Agent 模型自动选择 =====
 
-const OUTPUT_SIZE_RANK: Record<string, number> = { '512': 0, '1K': 1, '2K': 2, '4K': 3 };
+const OUTPUT_SIZE_RANK: Record<string, number> = { '512': 0, '1K': 1, '2K': 2, '4K': 3, '8K': 4 };
 
 function canModelSupportSize(maxOutputSize: string, requestedSize: string): boolean {
   return (OUTPUT_SIZE_RANK[maxOutputSize] ?? 0) >= (OUTPUT_SIZE_RANK[requestedSize] ?? 0);
@@ -910,6 +1029,7 @@ export function resolveAgentModel(
   requestedModelId: string | undefined,
   requestedOutputSize: string | undefined,
   availableModels: AgentModelCatalogEntry[],
+  options?: { banana3Feature?: Banana3Feature; outputFormat?: GptImageOutputFormat },
 ): ModelId {
   // 1) Agent 明确指定了模型 → 验证后使用
   if (requestedModelId) {
@@ -917,7 +1037,20 @@ export function resolveAgentModel(
     if (found) return found.id;
   }
 
-  // 2) 用户要求了分辨率档位，当前模型不支持 → 自动选择支持的模型
+  // 2) 用户明确请求了 Banana 3 专属功能或 SVG 输出且当前模型不支持 → 自动选择支持模型
+  if (availableModels.length > 0) {
+    const feature = normalizeBanana3Feature(options?.banana3Feature);
+    if (feature !== 'standard' && !supportsBanana3Features(currentModel)) {
+      const banana3Match = availableModels.find(m => supportsBanana3Features(m.id));
+      if (banana3Match) return banana3Match.id;
+    }
+    if (options?.outputFormat === 'svg' && !supportsNativeSvgOutput(currentModel)) {
+      const svgMatch = availableModels.find(m => supportsNativeSvgOutput(m.id));
+      if (svgMatch) return svgMatch.id;
+    }
+  }
+
+  // 3) 用户要求了分辨率档位，当前模型不支持 → 自动选择支持的模型
   if (requestedOutputSize && requestedOutputSize !== 'auto' && availableModels.length > 0) {
     const current = availableModels.find(m => m.id === currentModel);
     const currentCanSupport = current
@@ -987,9 +1120,10 @@ export function resolveAgentLayout(
   let ratioOptions = getAspectRatioOptions(model, outputSize).filter(option => option.value !== 'auto');
 
   // 2) 纵横比优先级：用户语言 > 上传图分辨率 > Agent 智能 > 模型默认
-  let aspectRatio: AspectRatio = defaults.aspectRatio === 'auto'
-    ? (ratioOptions[0]?.value || '1:1')
-    : defaults.aspectRatio;
+  let aspectRatio: AspectRatio = defaults.aspectRatio;
+  if (!supportsBanana3Features(model) && aspectRatio === 'auto') {
+    aspectRatio = ratioOptions[0]?.value || '1:1';
+  }
 
   const requestedRatio = explicitRatio;
   const refRatio = refDims && refDims.width && refDims.height
@@ -999,12 +1133,12 @@ export function resolveAgentLayout(
 
   // 用户明确指定了比例（优先级 1）时，比例是第一优先级：当前档位不支持就降档。
   // 例如 gpt-image-2 的 4K 档只支持 16:9/9:16/21:9，用户要 1:1 时应降到 2K/1K
-  // 保住 1:1，而不是静默贴成 9:16。档位按 4K > 2K > 1K > 512 顺序找回。
+  // 保住 1:1，而不是静默贴成 9:16。档位按 8K > 4K > 2K > 1K > 512 顺序找回。
   if (requestedRatio) {
     const requestedRatioLabel = `${requestedRatio.width}:${requestedRatio.height}` as AspectRatio;
     const supported = ratioOptions.some(option => option.value === requestedRatioLabel);
     if (!supported) {
-      const sizeRank = { '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
+      const sizeRank = { '8K': 4, '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
       const currentRank = sizeRank[outputSize] ?? -1;
       const fallback = validSizes
         .filter((size): size is Exclude<OutputSize, 'auto'> => size !== 'auto')
@@ -1025,7 +1159,7 @@ export function resolveAgentLayout(
   const ratioSource = requestedRatio || refRatio || suggestedRatio;
   if (ratioSource && ratioOptions.length > 0) {
     aspectRatio = detectClosestAspectRatio(ratioSource.width, ratioSource.height, ratioOptions);
-  } else if (ratioOptions.length > 0 && !ratioOptions.some(option => option.value === aspectRatio)) {
+  } else if (aspectRatio !== 'auto' && ratioOptions.length > 0 && !ratioOptions.some(option => option.value === aspectRatio)) {
     aspectRatio = ratioOptions[0].value;
   }
 

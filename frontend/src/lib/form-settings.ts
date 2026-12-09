@@ -6,7 +6,7 @@
 
 import type { ModelId } from '@/lib/gemini-config';
 import type { OutputSize, AspectRatio } from '@/lib/job-store';
-import type { GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle, ParallelCount } from '@/lib/model-capabilities';
+import type { Banana3Feature, GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle, ParallelCount } from '@/lib/model-capabilities';
 
 export interface ImageFormSettings {
   model: ModelId;
@@ -18,5 +18,6 @@ export interface ImageFormSettings {
   gptImageStyle: GptImageStyle;
   gptImageBackground: GptImageBackground;
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   parallelCount: ParallelCount;
 }

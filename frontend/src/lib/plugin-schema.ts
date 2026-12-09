@@ -149,7 +149,7 @@ export interface PluginPresetModel {
   textProtocol?: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-gemini';
   imageProtocol?: 'google' | 'openai' | 'grok' | 'doubao' | 'alibaba-dashscope';
   maxRefImages?: number;
-  maxOutputSize?: '512' | '1K' | '2K' | '4K';
+  maxOutputSize?: '512' | '1K' | '2K' | '4K' | '8K';
   supportsAdvancedParams?: boolean;
 }
 

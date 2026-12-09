@@ -9,9 +9,14 @@ import type { ModelId } from '@/lib/gemini-config';
 import type { AspectRatio, OutputSize, StoredJob, GptImageMarkup } from '@/lib/job-store';
 import type { LayoutSpec } from '@/lib/layout-spec';
 import {
+  composeBanana3Prompt,
   getGptImageAdvancedParamsForModel,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   resolveSubmitLayout,
+  supportsBanana3Features,
   supportsGptImageMarkup,
+  type Banana3Feature,
   type GptImageOutputFormat,
   type GptImageBackground,
   type GptImageQuality,
@@ -24,6 +29,7 @@ import { t } from '@/lib/i18n';
 
 export interface TextToImageSubmitInput {
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   prompts: string[];
   outputSize: OutputSize;
   customSize?: string;
@@ -40,6 +46,7 @@ export interface TextToImageSubmitInput {
 
 export interface ImageToImageSubmitInput {
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   prompt: string;
   files: { id: string; name: string; dataUrl: string; mimeType: string }[];
   gptImageMarkup?: GptImageMarkup;
@@ -338,11 +345,18 @@ export async function submitTextToImage(
     return;
   }
 
-  for (const prompt of input.prompts) {
-    const layout = resolveSubmitLayout(input.model as ModelId, input.outputSize, input.aspectRatio, prompt);
+  const isBanana3 = supportsBanana3Features(input.model);
+  const banana3Feature = isBanana3 ? normalizeBanana3Feature(input.banana3Feature) : undefined;
+  const effectiveBackground = banana3Feature === 'transparent' ? 'transparent' : input.gptImageBackground;
+
+  for (const rawPrompt of input.prompts) {
+    const submitPrompt = isBanana3
+      ? composeBanana3Prompt(rawPrompt, banana3Feature, input.gptImageOutputFormat || 'png')
+      : rawPrompt;
+    const layout = resolveSubmitLayout(input.model as ModelId, input.outputSize, input.aspectRatio, rawPrompt);
     const job = createBaseJob(
       'text-to-image',
-      prompt,
+      rawPrompt,
       layout.outputSize,
       input.customSize,
       layout.aspectRatio,
@@ -350,12 +364,13 @@ export async function submitTextToImage(
       input.model,
       input.gptImageQuality,
       input.gptImageStyle,
-      input.gptImageBackground,
+      effectiveBackground,
       input.parallelCount,
       undefined,
       input.layoutSpec
     );
     job.gptImageOutputFormat = input.gptImageOutputFormat;
+    job.banana3Feature = banana3Feature;
     actions.addJob(job);
 
     try {
@@ -364,15 +379,16 @@ export async function submitTextToImage(
         baseUrl: provider.baseUrl,
         protocol: provider.protocol,
         mode: 'text-to-image',
-        prompt,
+        prompt: submitPrompt,
         outputSize: layout.outputSize,
         customSize: input.customSize,
         aspectRatio: layout.aspectRatio,
         temperature: input.temperature,
         model: provider.modelId,
         gptImageQuality: input.gptImageQuality,
-        gptImageBackground: input.gptImageBackground,
+        gptImageBackground: effectiveBackground,
         gptImageOutputFormat: input.gptImageOutputFormat,
+        banana3Feature,
         parallelCount: input.parallelCount,
         images: [],
       });
@@ -393,7 +409,7 @@ export async function submitImageToImage(
   actions: SubmitActions,
   onError: (message: string) => void
 ): Promise<void> {
-  if (input.gptImageOutputFormat === 'svg') {
+  if (input.gptImageOutputFormat === 'svg' && !supportsBanana3Features(input.model)) {
     onError(t('errors.svgTextToImageOnly'));
     return;
   }
@@ -406,6 +422,11 @@ export async function submitImageToImage(
     return;
   }
 
+  const isBanana3 = supportsBanana3Features(input.model);
+  const banana3Feature = isBanana3 ? normalizeBanana3Feature(input.banana3Feature) : undefined;
+  const isUpscale = isBanana3 && banana3Feature === 'upscale' && input.gptImageOutputFormat !== 'svg';
+  const effectiveBackground = banana3Feature === 'transparent' ? 'transparent' : input.gptImageBackground;
+
   const refImages = input.files.map(file => ({
     id: file.id,
     name: file.name,
@@ -416,25 +437,41 @@ export async function submitImageToImage(
   const markup = supportsGptImageMarkup(input.model)
     && input.gptImageMarkup?.referenceId === input.files[0]?.id
     ? input.gptImageMarkup : undefined;
-  const layout = resolveSubmitLayout(input.model as ModelId, input.outputSize, input.aspectRatio, input.prompt);
+  const baseLayout = resolveSubmitLayout(
+    input.model as ModelId,
+    input.outputSize,
+    input.aspectRatio,
+    isUpscale ? '' : input.prompt,
+  );
+  const effectiveOutputSize = isUpscale ? normalizeBanana3UpscaleSize(baseLayout.outputSize) : baseLayout.outputSize;
+  const effectiveAspectRatio = isUpscale ? 'auto' : baseLayout.aspectRatio;
+  const submitPrompt = isBanana3
+    ? composeBanana3Prompt(input.prompt, banana3Feature, input.gptImageOutputFormat || 'png')
+    : input.prompt;
+  const displayPrompt = isUpscale ? (input.prompt.trim() || '无损超分') : input.prompt;
+
   const job = createBaseJob(
     'image-to-image',
-    input.prompt,
-    layout.outputSize,
+    displayPrompt,
+    effectiveOutputSize,
     input.customSize,
-    layout.aspectRatio,
+    effectiveAspectRatio,
     input.temperature,
     input.model,
     input.gptImageQuality,
     input.gptImageStyle,
-    input.gptImageBackground,
+    effectiveBackground,
     input.parallelCount,
     refImages,
     input.layoutSpec
   );
+  if (isUpscale && input.prompt) {
+    job.originalPrompt = input.prompt;
+  }
 
   job.gptImageMarkup = markup;
   job.gptImageOutputFormat = input.gptImageOutputFormat;
+  job.banana3Feature = banana3Feature;
   actions.addJob(job);
 
   try {
@@ -443,15 +480,16 @@ export async function submitImageToImage(
       baseUrl: provider.baseUrl,
       protocol: provider.protocol,
       mode: 'image-to-image',
-      prompt: input.prompt,
-      outputSize: layout.outputSize,
+      prompt: submitPrompt,
+      outputSize: effectiveOutputSize,
       customSize: input.customSize,
-      aspectRatio: layout.aspectRatio,
+      aspectRatio: effectiveAspectRatio,
       temperature: input.temperature,
       model: provider.modelId,
       gptImageQuality: input.gptImageQuality,
-      gptImageBackground: input.gptImageBackground,
+      gptImageBackground: effectiveBackground,
       gptImageOutputFormat: input.gptImageOutputFormat,
+      banana3Feature,
       parallelCount: input.parallelCount,
       images: imageReferences,
       gptImageMarkup: markup ? { data: markup.dataUrl.split(',')[1], mimeType: 'image/png' } : undefined,

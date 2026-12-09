@@ -526,16 +526,17 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
               {/* 模型选择 */}
               <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
                 <PopoverTrigger
-                  className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-                  title={tr('reversePrompt.modelSelectTitle')}
+                  className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'max-w-full min-w-0 gap-1')}
+                  title={modelLabel || tr('reversePrompt.modelSelectTitle')}
                 >
-                  <Sparkles className="h-3 w-3" />
-                  <span className="shrink-0 truncate text-[11px]">{modelLabel}</span>
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span className="min-w-0 truncate text-[11px]">{modelLabel}</span>
                 </PopoverTrigger>
-                <PopoverContent className="w-48 p-1" align="start">
+                <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
                   {reverseModelOptions.map((option) => (
                     <button
                       key={option.value}
+                      title={[option.label, option.description].filter(Boolean).join(' · ')}
                       onClick={() => {
                         setModel(option.value);
                         setTimeout(() => setModelPopoverOpen(false), 0);
@@ -545,8 +546,8 @@ export function ReversePromptForm({ wideMode = false, disabled = false, onConfig
                         model === option.value && 'bg-muted font-medium'
                       )}
                     >
-                      <div>{option.label}</div>
-                      <div className={cn('text-[11px] mt-0.5', model === option.value ? 'opacity-90' : 'opacity-70')}>
+                      <div className="truncate">{option.label}</div>
+                      <div className={cn('mt-0.5 truncate text-[11px]', model === option.value ? 'opacity-90' : 'opacity-70')}>
                         {option.description}
                       </div>
                     </button>

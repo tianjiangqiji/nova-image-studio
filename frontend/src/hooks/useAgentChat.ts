@@ -6,11 +6,18 @@ import { getLocale, t } from '@/lib/i18n';
 import { createNovaTask, getNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
 import { fetchImageAsBlob } from '@/lib/image-downloader';
 import {
+  composeBanana3Prompt,
   getGptImageAdvancedParamsForModel,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   resolveAgentModel,
   resolveSubmitLayout,
+  supportsBanana3Features,
+  supportsNativeSvgOutput,
   type AgentModelCatalogEntry,
   type AgentResolvedLayout,
+  type Banana3Feature,
+  type GptImageOutputFormat,
 } from '@/lib/model-capabilities';
 import type { ModelId } from '@/lib/gemini-config';
 import {
@@ -160,6 +167,10 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 /** 从 Blob 直接生成缩略图 dataUrl，避免全尺寸 base64 转换 */
 async function makePreviewFromBlob(blob: Blob): Promise<{ dataUrl: string; width: number; height: number }> {
+  if (blob.type === 'image/svg+xml') {
+    const svgDataUrl = await blobToDataUrl(blob);
+    return { dataUrl: svgDataUrl, width: 1024, height: 1024 };
+  }
   try {
     const blobUrl = URL.createObjectURL(blob);
     const img = await loadImage(blobUrl);
@@ -891,6 +902,10 @@ export function useAgentChat(sessionId = 'default') {
               parsedProposal.requestedModelId,
               parsedProposal.requestedOutputSize,
               modelCatalog,
+              {
+                banana3Feature: parsedProposal.banana3Feature,
+                outputFormat: parsedProposal.gptImageOutputFormat,
+              },
             ));
             if (resolvedModel !== imageModelRef.current) {
               imageModelRef.current = resolvedModel;
@@ -1376,6 +1391,8 @@ export function useAgentChat(sessionId = 'default') {
     gptImageQuality: data.gptImageQuality,
     gptImageStyle: data.gptImageStyle,
     gptImageBackground: data.gptImageBackground,
+    gptImageOutputFormat: data.gptImageOutputFormat,
+    banana3Feature: data.banana3Feature,
     parallelCount: data.parallelCount,
     productKey: data.proposal.productKey,
     productName: data.proposal.productName,
@@ -1546,6 +1563,8 @@ export function useAgentChat(sessionId = 'default') {
         gptImageQuality: data.gptImageQuality,
         gptImageStyle: data.gptImageStyle,
         gptImageBackground: data.gptImageBackground,
+        gptImageOutputFormat: data.gptImageOutputFormat,
+        banana3Feature: data.banana3Feature,
         parallelCount: data.parallelCount,
       };
       setError(message);
@@ -1598,27 +1617,47 @@ export function useAgentChat(sessionId = 'default') {
     if (phaseRef.current !== 'proposal') return;
     const generationEpoch = generationEpochRef.current;
     const sessionGeneration = sessionGenerationRef.current;
-    const prompt = finalPrompt.trim();
-    if (prompt.length === 0) {
+    const banana3Supported = supportsBanana3Features(model);
+    const outputFormat: GptImageOutputFormat = supportsNativeSvgOutput(model) && params.gptImageOutputFormat === 'svg' ? 'svg' : 'png';
+    const banana3Feature: Banana3Feature = banana3Supported && outputFormat !== 'svg'
+      ? normalizeBanana3Feature(params.banana3Feature)
+      : 'standard';
+    const isBanana3Upscale = banana3Supported && banana3Feature === 'upscale';
+    const effectiveOutputSize = isBanana3Upscale ? normalizeBanana3UpscaleSize(params.outputSize) : params.outputSize;
+    if (outputFormat === 'svg' && !banana3Supported && selectedImageIds.length > 0) {
+      setError(t('agent.errors.svgI2iBlocked'));
+      return;
+    }
+    if (isBanana3Upscale && selectedImageIds.length === 0) {
+      setError(t('agent.errors.banana3UpscaleNeedRef'));
+      return;
+    }
+    const cleanPrompt = isBanana3Upscale ? '' : finalPrompt.trim();
+    if (!isBanana3Upscale && cleanPrompt.length === 0) {
       setError(t('agent.errors.promptEmpty'));
       return;
     }
+    const submissionPrompt = banana3Supported
+      ? composeBanana3Prompt(cleanPrompt, banana3Feature, outputFormat)
+      : cleanPrompt;
     setError(null);
     const startedAt = Date.now();
     const approvedProposal: AgentProposal = {
       action: proposal?.action ?? (selectedImageIds.length > 0 ? 'edit' : 'generate'),
-      prompt,
+      prompt: cleanPrompt,
       referencedImageIds: selectedImageIds,
       reason: proposal?.reason ?? '',
       productKey: proposal?.productKey,
       productName: proposal?.productName,
       requestedAspectRatio: proposal?.requestedAspectRatio,
       suggestedAspectRatio: proposal?.suggestedAspectRatio ?? params.aspectRatio,
-      requestedOutputSize: proposal?.requestedOutputSize ?? params.outputSize,
+      requestedOutputSize: proposal?.requestedOutputSize ?? effectiveOutputSize,
       temperature: params.temperature,
       gptImageQuality: params.gptImageQuality,
       gptImageStyle: params.gptImageStyle,
       gptImageBackground: params.gptImageBackground,
+      gptImageOutputFormat: outputFormat,
+      banana3Feature,
       parallelCount: params.parallelCount,
       requestedModelId: proposal?.requestedModelId,
     };
@@ -1631,7 +1670,7 @@ export function useAgentChat(sessionId = 'default') {
     setGenerationDraft({
       analysis: pendingAnalysisRef.current || approvedProposal.reason || t('agent.defaultGenDesc'),
       reasoning: pendingReasoningRef.current || undefined,
-      prompt,
+      prompt: cleanPrompt || (isBanana3Upscale ? `[${t('imageGen.banana3Upscale')} · ${effectiveOutputSize}]` : ''),
       parallelCount: params.parallelCount,
       startedAt,
     });
@@ -1650,21 +1689,23 @@ export function useAgentChat(sessionId = 'default') {
       }
       const provider = resolveImageTaskProvider(model);
       if (!isSessionCurrent(sessionGeneration) || generationEpochRef.current !== generationEpoch) return;
-      const layout = resolveSubmitLayout(model, params.outputSize, params.aspectRatio, prompt);
+      const layout = resolveSubmitLayout(model, effectiveOutputSize, params.aspectRatio, submissionPrompt);
       const taskId = await createNovaTask({
         apiKey: provider.apiKey,
         baseUrl: provider.baseUrl,
         protocol: provider.protocol,
         mode: references.length > 0 ? 'image-to-image' : 'text-to-image',
-        prompt,
+        prompt: submissionPrompt,
         outputSize: layout.outputSize,
-        customSize: layout.outputSize === 'auto' ? undefined : params.customSize,
+        customSize: layout.outputSize === 'auto' || isBanana3Upscale ? undefined : params.customSize,
         aspectRatio: layout.aspectRatio,
         temperature: params.temperature,
         model: provider.modelId,
         gptImageQuality: params.gptImageQuality,
         gptImageStyle: params.gptImageStyle,
         gptImageBackground: params.gptImageBackground,
+        gptImageOutputFormat: outputFormat,
+        banana3Feature,
         parallelCount: params.parallelCount,
         images: references,
       });
@@ -1680,12 +1721,14 @@ export function useAgentChat(sessionId = 'default') {
         selectedImageIds,
         model,
         outputSize: layout.outputSize,
-        customSize: layout.outputSize === 'auto' ? undefined : params.customSize,
+        customSize: layout.outputSize === 'auto' || isBanana3Upscale ? undefined : params.customSize,
         aspectRatio: layout.aspectRatio,
         temperature: params.temperature,
         gptImageQuality: params.gptImageQuality,
         gptImageStyle: params.gptImageStyle,
         gptImageBackground: params.gptImageBackground,
+        gptImageOutputFormat: outputFormat,
+        banana3Feature,
         parallelCount: params.parallelCount,
         startedAt,
         background: Boolean(nextProposal),
@@ -1930,6 +1973,8 @@ export function useAgentChat(sessionId = 'default') {
       gptImageQuality: advancedParams.quality,
       gptImageStyle: advancedParams.style,
       gptImageBackground: advancedParams.background,
+      gptImageOutputFormat: pd.gptImageOutputFormat,
+      banana3Feature: pd.banana3Feature,
       parallelCount: pd.parallelCount,
       // 重新编辑必须保留商品作用域，否则 scopeAgentProposal 无法过滤，
       // 参考图会混入其他商品的图（串图）
@@ -1944,6 +1989,10 @@ export function useAgentChat(sessionId = 'default') {
       newProposal.requestedModelId,
       newProposal.requestedOutputSize,
       reeditCatalog,
+      {
+        banana3Feature: newProposal.banana3Feature,
+        outputFormat: newProposal.gptImageOutputFormat,
+      },
     ));
     if (resolvedModel !== imageModelRef.current) {
       imageModelRef.current = resolvedModel;

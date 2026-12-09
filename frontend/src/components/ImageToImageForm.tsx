@@ -725,22 +725,23 @@ export function ImageToImageForm({
           {/* 模型选择 */}
           <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
             <PopoverTrigger
-              className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title={t('params.selectModel')}
+              className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'max-w-full min-w-0 gap-1')}
+              title={MODEL_OPTIONS.find(o => o.value === model)?.label || t('params.selectModel')}
             >
-              <Sparkles className="h-3 w-3" />
-              <span className="shrink-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
             </PopoverTrigger>
-            <PopoverContent className="w-48 p-1" align="start">
+            <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
               {MODEL_OPTIONS.map((option) => (
                 <button
                   key={option.value}
+                  title={option.label}
                   onClick={() => {
                     handleModelChange(option.value);
                     setModelPopoverOpen(false);
                   }}
                   className={cn(
-                    'w-full text-left px-2.5 py-1.5 rounded-md text-sm hover:bg-muted',
+                    'w-full truncate rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted',
                     model === option.value && 'bg-muted font-medium'
                   )}
                 >

@@ -66,7 +66,7 @@ test('buildDoubaoImagePayload 图生图走 image 参数且默认去水印', () =
     images: [{ data: 'QUJD', mimeType: 'image/png' }],
   }, '2048x2048');
   assert.equal(payload.model, 'doubao-seedream-5.0-lite');
-  assert.equal(payload.response_format, 'b64_json');
+  assert.equal(payload.response_format, 'url');
   assert.equal(payload.watermark, false);
   assert.equal(payload.size, '2048x2048');
   assert.deepEqual(payload.image, ['data:image/png;base64,QUJD']);

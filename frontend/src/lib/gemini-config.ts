@@ -8,7 +8,7 @@ import {
 } from '@/lib/nova-models';
 import { t } from '@/lib/i18n';
 
-export type OutputSize = 'auto' | '512' | '1K' | '2K' | '4K';
+export type OutputSize = 'auto' | '512' | '1K' | '2K' | '4K' | '8K';
 export type AspectRatio = 'auto' | '1:1' | '1:4' | '1:8' | '2:3' | '3:2' | '3:4' | '4:1' | '4:3' | '4:5' | '5:4' | '8:1' | '9:16' | '16:9' | '21:9';
 export type ModelId = string;
 

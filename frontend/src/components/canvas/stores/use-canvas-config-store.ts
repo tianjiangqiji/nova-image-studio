@@ -15,6 +15,8 @@ export const defaultCanvasConfig: CanvasGenerationConfig = {
   gptImageQuality: "auto",
   gptImageStyle: "auto",
   gptImageBackground: "auto",
+  gptImageOutputFormat: "png",
+  banana3Feature: "standard",
 };
 
 type CanvasConfigStore = {

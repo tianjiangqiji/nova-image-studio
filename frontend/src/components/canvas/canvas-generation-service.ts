@@ -8,7 +8,15 @@
 import { ackNovaTask, createNovaTask, getNovaTask, resolveImageTaskProvider, type NovaTaskResponse, type NovaTaskStatus, type ImageReference } from "@/lib/ccode-task-client";
 import type { ModelId } from "@/lib/gemini-config";
 import { fetchImageAsBlob } from "@/lib/image-downloader";
-import { normalizeModel, resolveSubmitLayout } from "@/lib/model-capabilities";
+import {
+  composeBanana3Prompt,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
+  normalizeModel,
+  resolveSubmitLayout,
+  supportsBanana3Features,
+  supportsNativeSvgOutput,
+} from "@/lib/model-capabilities";
 import { compressReferenceDataUrl } from "./lib/image-utils";
 import { uploadImage } from "./lib/image-storage";
 import type { CanvasGenerationConfig } from "./types";
@@ -52,32 +60,56 @@ function resolveTaskModel(config: CanvasGenerationConfig): string {
   return normalizeModel(config.model);
 }
 
+function prepareCanvasRequest(model: string, prompt: string, config: CanvasGenerationConfig) {
+  const outputFormat: "png" | "svg" = supportsNativeSvgOutput(model) && config.gptImageOutputFormat === "svg" ? "svg" : "png";
+  const banana3Supported = supportsBanana3Features(model);
+  const banana3Feature = banana3Supported && outputFormat !== "svg"
+    ? normalizeBanana3Feature(config.banana3Feature)
+    : "standard";
+  const isUpscale = banana3Supported && banana3Feature === "upscale";
+  const outputSize = isUpscale ? normalizeBanana3UpscaleSize(config.outputSize) : config.outputSize;
+  const effectivePrompt = banana3Supported
+    ? composeBanana3Prompt(isUpscale ? "" : prompt, banana3Feature, outputFormat)
+    : prompt;
+  return {
+    prompt: effectivePrompt,
+    outputSize,
+    customSize: isUpscale ? undefined : config.customSize,
+    gptImageOutputFormat: outputFormat,
+    banana3Feature,
+  };
+}
+
 /** 提交单个节点的生成任务（count=1），返回 taskId。 */
 export async function submitNodeGeneration(args: {
   prompt: string;
   referenceImages: ReferenceImage[];
   config: CanvasGenerationConfig;
 }): Promise<string> {
-  const provider = resolveImageTaskProvider(resolveTaskModel(args.config));
+  const taskModel = resolveTaskModel(args.config);
+  const provider = resolveImageTaskProvider(taskModel);
   const apiKey = provider.apiKey;
   if (!apiKey) throw new CanvasApiKeyMissingError();
 
   const imageRefs = (await Promise.all(args.referenceImages.map(toImageReference))).filter((ref): ref is ImageReference => ref !== null);
-  const layout = resolveSubmitLayout(resolveTaskModel(args.config) as ModelId, args.config.outputSize, args.config.aspectRatio, args.prompt);
+  const prepared = prepareCanvasRequest(taskModel, args.prompt, args.config);
+  const layout = resolveSubmitLayout(taskModel as ModelId, prepared.outputSize, args.config.aspectRatio, prepared.prompt);
   const taskId = await createNovaTask({
     apiKey,
     baseUrl: provider.baseUrl,
     protocol: provider.protocol,
     mode: imageRefs.length > 0 ? "image-to-image" : "text-to-image",
-    prompt: args.prompt,
+    prompt: prepared.prompt,
     outputSize: layout.outputSize,
-    customSize: layout.outputSize === "auto" ? undefined : args.config.customSize,
+    customSize: layout.outputSize === "auto" ? undefined : prepared.customSize,
     aspectRatio: layout.aspectRatio,
     temperature: args.config.temperature,
     model: provider.modelId,
     gptImageQuality: args.config.gptImageQuality,
     gptImageStyle: args.config.gptImageStyle,
     gptImageBackground: args.config.gptImageBackground,
+    gptImageOutputFormat: prepared.gptImageOutputFormat,
+    banana3Feature: prepared.banana3Feature,
     parallelCount: 1,
     images: imageRefs,
   });
@@ -134,26 +166,30 @@ export async function generateCanvasImages(args: {
   onStatus?: (status: NovaTaskStatus) => void;
   signal?: AbortSignal;
 }): Promise<CanvasGeneratedImage[]> {
-  const provider = resolveImageTaskProvider(resolveTaskModel(args.config));
+  const taskModel = resolveTaskModel(args.config);
+  const provider = resolveImageTaskProvider(taskModel);
   const apiKey = provider.apiKey;
   if (!apiKey) throw new CanvasApiKeyMissingError();
 
   const imageRefs = (await Promise.all(args.referenceImages.map(toImageReference))).filter((ref): ref is ImageReference => ref !== null);
-  const layout = resolveSubmitLayout(resolveTaskModel(args.config) as ModelId, args.config.outputSize, args.config.aspectRatio, args.prompt);
+  const prepared = prepareCanvasRequest(taskModel, args.prompt, args.config);
+  const layout = resolveSubmitLayout(taskModel as ModelId, prepared.outputSize, args.config.aspectRatio, prepared.prompt);
   const taskId = await createNovaTask({
     apiKey,
     baseUrl: provider.baseUrl,
     protocol: provider.protocol,
     mode: imageRefs.length > 0 ? "image-to-image" : "text-to-image",
-    prompt: args.prompt,
+    prompt: prepared.prompt,
     outputSize: layout.outputSize,
-    customSize: layout.outputSize === "auto" ? undefined : args.config.customSize,
+    customSize: layout.outputSize === "auto" ? undefined : prepared.customSize,
     aspectRatio: layout.aspectRatio,
     temperature: args.config.temperature,
     model: provider.modelId,
     gptImageQuality: args.config.gptImageQuality,
     gptImageStyle: args.config.gptImageStyle,
     gptImageBackground: args.config.gptImageBackground,
+    gptImageOutputFormat: prepared.gptImageOutputFormat,
+    banana3Feature: prepared.banana3Feature,
     parallelCount: args.config.count,
     images: imageRefs,
   });

@@ -182,23 +182,24 @@ export function GifParametersPanel(props: GifParametersPanelProps) {
         <div role="group" aria-label={t('gif.toolbarAria')} className="flex flex-wrap items-center gap-1.5">
           <Popover open={props.modelPopoverOpen} onOpenChange={props.onModelPopoverOpenChange}>
             <PopoverTrigger
-              className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
-              title={t('gif.modelTitle')}
+              className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'max-w-full min-w-0 gap-1')}
+              title={formatModelLabel(props.model, props.modelOptions) || t('gif.modelTitle')}
             >
-              <Sparkles className="h-3 w-3" />
-              <span className="shrink-0 truncate text-[11px]">{formatModelLabel(props.model, props.modelOptions)}</span>
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span className="min-w-0 truncate text-[11px]">{formatModelLabel(props.model, props.modelOptions)}</span>
             </PopoverTrigger>
-            <PopoverContent className="w-48 p-1" align="start">
+            <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
               {props.modelOptions.map(option => (
                 <button
                   key={option.value}
                   type="button"
+                  title={option.label}
                   onClick={() => {
                     props.onModelChange(option.value);
                     props.onModelPopoverOpenChange(false);
                   }}
                   className={cn(
-                    'w-full text-left px-2.5 py-1.5 rounded-md text-sm hover:bg-muted',
+                    'w-full truncate rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted',
                     props.model === option.value && 'bg-muted font-medium',
                   )}
                 >

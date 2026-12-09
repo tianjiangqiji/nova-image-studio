@@ -1,5 +1,5 @@
 import type { AspectRatio, OutputSize } from '@/lib/gemini-config';
-import type { GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
+import type { Banana3Feature, GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 import {
   getCompleteImageModels,
   getCompleteTextModels,
@@ -49,6 +49,7 @@ export interface CreateNovaTaskInput {
   gptImageStyle?: GptImageStyle;
   gptImageBackground?: GptImageBackground;
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   gifFrameCount?: number;
   gifFrameDurationMs?: number;
   gptImageMarkup?: ImageReference;

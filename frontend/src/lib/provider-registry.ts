@@ -133,6 +133,9 @@ export const TEXT_PROTOCOL_OPTIONS: { value: TextProviderProtocol; label: string
 
 export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinImagePresetId {
   const id = String(modelId || '').toLowerCase();
+  if (/^(?:gemini-)?nano-banana-3(?:-c|-tokens)?$/.test(id)) {
+    return 'gemini-nano-banana-3';
+  }
   if (kind === 'google' || (id.includes('gemini') && id.includes('image'))) {
     if (kind === 'openai-compatible' || kind === 'grok' || kind === 'doubao' || kind === 'alibaba-dashscope') {
       return 'antigravity-gemini-image';

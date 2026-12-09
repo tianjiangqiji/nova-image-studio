@@ -18,6 +18,7 @@ type Props = {
   onSubmit?: () => void;
   placeholder?: string;
   className?: string;
+  disabled?: boolean;
 };
 
 const CHIP_CLASS =
@@ -128,7 +129,7 @@ function getTextInputContext(root: HTMLElement): { textNode: Text; offset: numbe
  * 编排节点的 @ 提及编辑器：contentEditable + 原子 chip（带 ✕，退格整体删除），无 overlay 故无光标错位。
  * value 以 @[node:<id>] token 存储，与 buildComposerGenerationContext 解析一致。
  */
-export function CanvasMentionEditor({ value, references, onChange, onSubmit, placeholder, className }: Props) {
+export function CanvasMentionEditor({ value, references, onChange, onSubmit, placeholder, className, disabled = false }: Props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const lastValueRef = useRef<string>("__canvas_init__");
   const labelByNodeIdRef = useRef<Map<string, string>>(new Map());
@@ -313,20 +314,23 @@ export function CanvasMentionEditor({ value, references, onChange, onSubmit, pla
       {!value && <div className="pointer-events-none absolute inset-0 select-none text-muted-foreground">{placeholder}</div>}
       <div
         ref={editorRef}
-        contentEditable
+        contentEditable={!disabled}
         suppressContentEditableWarning
         role="textbox"
         aria-multiline="true"
+        aria-disabled={disabled || undefined}
         spellCheck={false}
-        className={cn("h-full w-full cursor-text whitespace-pre-wrap break-words outline-none", className)}
+        className={cn("h-full w-full whitespace-pre-wrap break-words outline-none", disabled ? "cursor-not-allowed opacity-60" : "cursor-text", className)}
         onInput={() => {
+          if (disabled) return;
           emitChange();
           refreshMention();
         }}
-        onKeyUp={refreshMention}
-        onMouseUp={refreshMention}
-        onKeyDown={handleKeyDown}
+        onKeyUp={disabled ? undefined : refreshMention}
+        onMouseUp={disabled ? undefined : refreshMention}
+        onKeyDown={disabled ? undefined : handleKeyDown}
         onClick={(event) => {
+          if (disabled) return;
           const target = (event.target as HTMLElement).closest("[data-mention-remove]") as HTMLElement | null;
           if (target?.dataset.mentionRemove) {
             event.preventDefault();
@@ -335,7 +339,7 @@ export function CanvasMentionEditor({ value, references, onChange, onSubmit, pla
         }}
         onBlur={() => window.setTimeout(closeMention, 120)}
       />
-      {mention && candidates.length > 0 && <MentionMenu rect={mention.rect} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} onSelect={insertReference} />}
+      {!disabled && mention && candidates.length > 0 && <MentionMenu rect={mention.rect} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} onSelect={insertReference} />}
     </div>
   );
 }

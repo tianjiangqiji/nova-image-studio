@@ -3,7 +3,9 @@ const net = require('net');
 const { createHash, randomUUID, timingSafeEqual } = require('crypto');
 const { spawn } = require('child_process');
 const { validateGptImageMarkup } = require('./gpt-image-markup');
-const { detectImageMime, decodeImagePayload, getImageExtension, isSvgText, validateImageOutput, buildImageOutputPrompt, extractChatImagePayload } = require('./image-output');
+const { detectImageMime, decodeImagePayload, getImageExtension, validateImageOutput } = require('./image-output');
+const { Banana3Provider } = require('./providers/banana3-provider');
+const { createImageRouter } = require('./providers/image-router');
 const fs = require('fs');
 const path = require('path');
 const next = process.env.NODE_ENV !== 'production' ? require('next') : null;
@@ -11,8 +13,6 @@ const Database = require('better-sqlite3');
 const { WebSocketServer } = require('ws');
 const { CdpError, getCdpStatus, listPageTargets, evaluateInPage, capturePageScreenshot, fetchResourceInPage, openTarget, normalizeCdpHost } = require('./cdp');
 const { TAOBAO_EXTRACT_EXPRESSION } = require('./taobao-extract');
-const { buildDoubaoImagesUrl, resolveDoubaoImageSize, buildDoubaoImagePayload, DEFAULT_ARK_BASE_URL } = require('./doubao');
-const { buildDashScopeImageUrl, buildDashScopeImagePayload, extractDashScopeImageUrl, DEFAULT_DASHSCOPE_BASE_URL } = require('./alibaba-dashscope');
 
 // 视频插件系统。协议细节（发什么请求、怎么轮询、结果在哪）全在 backend/plugins/<id>/ 的
 // JSON 里，这里只负责调度与生命周期，与内置图片任务共用同一套队列。见 docs/plugins/。
@@ -156,7 +156,6 @@ const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const IMAGE_STREAM_ENABLED = String(process.env.NOVA_IMAGE_STREAM ?? 'true').toLowerCase() !== 'false';
 const IMAGE_STREAM_PARTIAL_IMAGES = Math.min(3, Math.max(0, Number.parseInt(process.env.NOVA_IMAGE_PARTIAL_IMAGES || '1', 10) || 1));
-const IMAGE_STREAM_UNSUPPORTED_PATTERN = /(?:(?:stream|partial_images).*(?:unsupported|not supported|unknown|unrecognized|invalid)|(?:unsupported|not supported|unknown|unrecognized|invalid).*(?:stream|partial_images)|(?:stream|partial_images).*(?:不支持|未知|无效)|(?:不支持|未知|无效).*(?:stream|partial_images))/i;
 // 开源版：不再硬编码模型列表，由前端通过 protocol 字段指定协议类型
 const VALID_PROTOCOLS = new Set(['google', 'openai', 'grok', 'doubao', 'alibaba-dashscope']);
 const GPT_IMAGE_QUALITIES = new Set(['auto', 'max', 'xhigh', 'high', 'medium', 'low']);
@@ -792,7 +791,8 @@ function saveImageToDisk(taskId, itemIndex, subIndex, imageBuffer, mimeType) {
   const fileName = `${taskId}-${itemIndex}-${subIndex}.${ext}`;
   const filePath = path.join(IMAGE_DIR, fileName);
   fs.writeFileSync(filePath, imageBuffer);
-  return { filePath, httpUrl: `/api/nova/images/${taskId}/${itemIndex}`, mimeType: actualMimeType };
+  const suffix = subIndex > 0 ? `/${subIndex}` : '';
+  return { filePath, httpUrl: `/api/nova/images/${taskId}/${itemIndex}${suffix}`, mimeType: actualMimeType };
 }
 
 async function downloadUrlToDisk(taskId, itemIndex, subIndex, imageUrl) {
@@ -1141,13 +1141,14 @@ function normalizeGptImageAdvancedParams(params = {}) {
   };
 }
 
+const BANANA3_ALLOWED_QUALITIES = new Set(['auto', 'low', 'medium', 'high']);
+
 function validateCreatePayload(body) {
   if (!body || typeof body !== 'object') throw new Error('请求体不能为空');
   if (typeof body.apiKey !== 'string' || body.apiKey.trim().length === 0) throw new Error('缺少 API 密钥');
   if (typeof body.baseUrl !== 'string' || body.baseUrl.trim().length === 0) throw new Error('缺少 API 基础地址');
   if (!VALID_PROTOCOLS.has(body.protocol)) throw new Error(`协议类型无效，必须为 ${[...VALID_PROTOCOLS].join('、')}`);
   if (body.mode !== 'text-to-image' && body.mode !== 'image-to-image') throw new Error('任务模式无效');
-  if (typeof body.prompt !== 'string' || body.prompt.trim().length === 0) throw new Error('提示词不能为空');
   if (typeof body.model !== 'string' || body.model.trim().length === 0) throw new Error('模型名称不能为空');
   if (!Number.isInteger(body.parallelCount) || body.parallelCount < 1 || body.parallelCount > 8) throw new Error('并发数量无效');
 
@@ -1155,9 +1156,25 @@ function validateCreatePayload(body) {
   body.baseUrl = normalizeProtocolBaseUrl(body.protocol, body.baseUrl);
   if (!body.baseUrl) throw new Error('缺少 API 基础地址');
   assertProviderUrlAllowed(body.baseUrl, 'image');
+
+  const isBanana3 = body.protocol === 'google' && Banana3Provider.matches(body.model);
+  body.banana3Feature = isBanana3 ? Banana3Provider.normalizeFeature(body.banana3Feature) : 'standard';
+  if (isBanana3 && body.gptImageQuality !== undefined && body.gptImageQuality !== null && body.gptImageQuality !== '' && !BANANA3_ALLOWED_QUALITIES.has(body.gptImageQuality)) {
+    throw new Error('quality 参数无效');
+  }
+
   validateGptImageMarkup(body);
   body.gptImageOutputFormat = validateImageOutput(body);
-  // 开源版：不做模型级参数规范化，前端负责传递正确的参数，后端无条件透传
+
+  const isBanana3Upscale = isBanana3 && body.banana3Feature === 'upscale' && body.gptImageOutputFormat !== 'svg';
+  if (isBanana3Upscale) {
+    if (body.images.length === 0) throw new Error('Banana 3 无损超分模式至少需要 1 张参考图');
+    // 无损超分模式下严禁下发文本提示词，保留前端输入框原值但后端不透传 prompt
+    body.prompt = '';
+    return;
+  }
+
+  if (typeof body.prompt !== 'string' || body.prompt.trim().length === 0) throw new Error('提示词不能为空');
 }
 
 function createTask(body, req) {
@@ -1182,6 +1199,7 @@ function createTask(body, req) {
     aspectRatio: body.aspectRatio,
     temperature: body.temperature,
     model: body.model,
+    banana3Feature: body.banana3Feature,
     gptImageQuality: body.gptImageQuality,
     gptImageBackground: body.gptImageBackground,
     gptImageOutputFormat: body.gptImageOutputFormat,
@@ -1308,167 +1326,6 @@ function resolveGptImageRequestSize(request) {
   return getSupportedGptImageSize(request.model, request.outputSize, request.aspectRatio);
 }
 
-function isAntigravityGeminiImageModel(model) {
-  const id = String(model || '').toLowerCase();
-  return id.includes('gemini') && id.includes('image');
-}
-
-function getAntigravityGeminiImageSize(outputSize) {
-  const normalized = String(outputSize || '').trim().toUpperCase();
-  if (normalized === '4K') return '4K';
-  if (normalized === '2K') return '2K';
-  return '1K';
-}
-
-function getAntigravityGeminiQuality(outputSize) {
-  const imageSize = getAntigravityGeminiImageSize(outputSize);
-  if (imageSize === '4K') return 'hd';
-  if (imageSize === '2K') return 'medium';
-  if (imageSize === '1K') return 'standard';
-  return undefined;
-}
-
-function resolveOpenAiImageRequestSize(request) {
-  if (isAntigravityGeminiImageModel(request.model)) {
-    return resolveGeminiAspectRatio(request);
-  }
-  return resolveGptImageRequestSize(request);
-}
-
-function getGptImageRequestAdvancedParams(request) {
-  return normalizeGptImageAdvancedParams(request);
-}
-
-function createGptImageRequestInit(apiKey, request, resolvedSize, options = {}) {
-  const prompt = buildImageOutputPrompt(request);
-  const antigravityGemini = isAntigravityGeminiImageModel(request.model);
-  const advancedParams = antigravityGemini ? null : getGptImageRequestAdvancedParams(request);
-  const nativeOutput = request.gptImageOutputFormat === 'svg' || request.gptImageOutputFormat === 'gif';
-  const stream = !antigravityGemini && !nativeOutput && Boolean(options.stream);
-  const partialImages = antigravityGemini || nativeOutput
-    ? 0
-    : Math.min(3, Math.max(0, Number(options.partialImages) || 0));
-  const antigravityImageSize = antigravityGemini
-    ? getAntigravityGeminiImageSize(request.outputSize)
-    : undefined;
-  const antigravityQuality = antigravityGemini
-    ? getAntigravityGeminiQuality(request.outputSize)
-    : undefined;
-
-  if (request.mode === 'image-to-image') {
-    // 实测结论（2026-08-30，birdsun 网关）：
-    //   · OpenAI Images 网关（gpt-image-2）：只认 multipart/form-data 的 image 字段，
-    //     多张参考图可多次 append 'image'（每张都生效，input_tokens 递增），
-    //     JSON images[] 反而会 400（"images[].image_url is required"）。
-    //   · antigravity Geminj 网关：认 image1/image2... 字段。
-    //   · grok 网关：走 JSON images[{type,url}]（见 createGrokImageRequestInit）。
-    // 因此这里按网关类型区分，绝不统一成 JSON images[]。
-    if (antigravityGemini) {
-      const formData = new FormData();
-      formData.append('model', request.model);
-      formData.append('prompt', prompt);
-      formData.append('n', '1');
-      if (resolvedSize) {
-        formData.append('size', resolvedSize);
-        formData.append('aspect_ratio', resolvedSize);
-      }
-      if (antigravityQuality) formData.append('quality', antigravityQuality);
-      if (antigravityImageSize) {
-        formData.append('image_size', antigravityImageSize);
-        formData.append('imageSize', antigravityImageSize);
-      }
-      request.images.forEach((img, index) => {
-        const mimeType = img.mimeType || 'image/png';
-        const extension = mimeType.split('/')[1] || 'png';
-        const bytes = Buffer.from(img.data, 'base64');
-        const blob = new Blob([bytes], { type: mimeType });
-        const filename = `image-${index}.${extension}`;
-        // 第一张同时作为通用 image 字段（兼容只认 image 的网关）
-        if (index === 0) formData.append('image', blob, filename);
-        formData.append(`image${index + 1}`, blob, filename);
-      });
-      return {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-        },
-        body: formData,
-      };
-    }
-
-    // OpenAI Images（gpt-image-2）：form-data 多 image 字段保序。
-    // 前端 prompt 里「图1/图2/图3」按 referencedImageIds 顺序在 request.images 中一一对应。
-    const formData = new FormData();
-    formData.append('model', request.model);
-    formData.append('prompt', prompt);
-    formData.append('n', '1');
-    if (stream) {
-      formData.append('stream', 'true');
-      if (partialImages > 0) formData.append('partial_images', String(partialImages));
-    }
-    if (advancedParams) {
-      formData.append('quality', advancedParams.quality);
-      formData.append('background', advancedParams.background);
-      formData.append('output_format', 'png');
-    }
-    if (resolvedSize) formData.append('size', resolvedSize);
-    request.images.forEach((img, index) => {
-      const mimeType = img.mimeType || 'image/png';
-      const extension = mimeType.split('/')[1] || 'png';
-      const bytes = Buffer.from(img.data, 'base64');
-      const blob = new Blob([bytes], { type: mimeType });
-      const filename = `image-${index}.${extension}`;
-      formData.append('image', blob, filename);
-    });
-    if (request.gptImageMarkup) {
-      formData.append('markup', new Blob([
-        Buffer.from(request.gptImageMarkup.data, 'base64'),
-      ], { type: 'image/png' }), 'markup.png');
-    }
-
-    return {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: formData,
-    };
-  }
-
-  const payload = {
-    prompt,
-    model: request.model,
-    ...(stream ? { stream: true, ...(partialImages > 0 ? { partial_images: partialImages } : {}) } : {}),
-    ...(resolvedSize ? { size: resolvedSize } : {}),
-    ...(advancedParams ? {
-      quality: advancedParams.quality,
-      background: advancedParams.background,
-      output_format: request.gptImageOutputFormat || 'png',
-    } : {}),
-    ...(antigravityGemini ? {
-      ...(resolvedSize ? { aspect_ratio: resolvedSize } : {}),
-      ...(antigravityQuality ? { quality: antigravityQuality } : {}),
-      ...(antigravityImageSize ? { imageSize: antigravityImageSize, image_size: antigravityImageSize } : {}),
-      response_format: 'b64_json',
-    } : {}),
-    ...(nativeOutput ? { n: 1, stream: false } : {}),
-    ...(request.gptImageOutputFormat === 'gif' ? {
-      frame_count: request.gifFrameCount ?? 9,
-      frame_duration_ms: request.gifFrameDurationMs ?? 200,
-    } : {}),
-    ...(request.images.length > 0 ? { image: request.images.map(img => `data:${img.mimeType};base64,${img.data}`) } : {}),
-  };
-
-  return {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  };
-}
-
 function parseJsonSafely(text) {
   try {
     return JSON.parse(text);
@@ -1477,365 +1334,8 @@ function parseJsonSafely(text) {
   }
 }
 
-function isLikelyHtmlResponse(text) {
-  const trimmed = String(text || '').trim().toLowerCase();
-  return trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html') || trimmed.startsWith('<head') || trimmed.startsWith('<body');
-}
-
-function summarizeUnexpectedResponse(text) {
-  const trimmed = String(text || '').trim();
-  if (!trimmed) return '';
-  if (isLikelyHtmlResponse(trimmed)) {
-    return '上游返回了 HTML 页面而不是 JSON。通常是 baseUrl 配置错误、请求被站点网关拦截，或该地址并非兼容的图片 API。';
-  }
-  return trimmed.length > 200 ? `${trimmed.slice(0, 200)}…` : trimmed;
-}
-
-function getMessageFromPayload(payload) {
-  if (!payload || typeof payload !== 'object') return '';
-  if (typeof payload.message === 'string' && payload.message.trim()) return payload.message.trim();
-
-  const error = payload.error;
-  if (typeof error === 'string' && error.trim()) return error.trim();
-  if (error && typeof error === 'object') {
-    if (typeof error.message === 'string' && error.message.trim()) return error.message.trim();
-    if (typeof error.code === 'string' && error.code.trim()) return error.code.trim();
-  }
-
-  return '';
-}
-
-function getErrorMessageFromPayload(payload) {
-  if (!payload || typeof payload !== 'object') return '';
-  if (payload.error) return getMessageFromPayload(payload);
-
-  const type = typeof payload.type === 'string' ? payload.type.toLowerCase() : '';
-  if (type === 'error' || type === 'upstream_error') return getMessageFromPayload(payload);
-
-  // DashScope 风格：顶层 {code, message}，没有 error 字段
-  if (typeof payload.code === 'string' && payload.code.trim()) {
-    return getMessageFromPayload(payload);
-  }
-
-  return '';
-}
-
-function getUpstreamErrorText(text, status) {
-  const trimmed = String(text || '').trim();
-  const data = parseJsonSafely(trimmed);
-  const message = getErrorMessageFromPayload(data) || getMessageFromPayload(data);
-  if (message) return message;
-
-  const lower = trimmed.toLowerCase();
-  const looksLikeGatewayHtml = isLikelyHtmlResponse(trimmed) && (
-    Number(status) === 504 ||
-    Number(status) === 502 ||
-    Number(status) === 503 ||
-    lower.includes('gateway time-out') ||
-    lower.includes('gateway timeout') ||
-    lower.includes('openresty')
-  );
-  if (looksLikeGatewayHtml) {
-    return '上游网关超时。这是 endpoint 反向代理超时，不是本地请求超时；请更换 endpoint 或稍后重试。';
-  }
-
-  if (isLikelyHtmlResponse(trimmed)) {
-    return '上游返回了 HTML 页面而不是 JSON。通常是 baseUrl 配置错误、请求被站点网关拦截，或该地址并非兼容的图片 API。';
-  }
-
-  return trimmed.length > 500 ? `${trimmed.slice(0, 500)}…` : trimmed;
-}
-
-function normalizeImagePayloadValue(imageData) {
-  if (!imageData || typeof imageData !== 'string') return undefined;
-  if (imageData.startsWith('data:image')) return imageData;
-  if (/^https?:\/\//i.test(imageData)) return `URL:${imageData}`;
-  return imageData;
-}
-
-function getImagePayloadValue(data, depth = 0) {
-  if (!data || depth > 3) return undefined;
-  if (Array.isArray(data)) {
-    for (const item of data) {
-      const value = getImagePayloadValue(item, depth + 1);
-      if (value) return value;
-    }
-    return undefined;
-  }
-  if (typeof data !== 'object') return undefined;
-
-  const firstImage = Array.isArray(data.data)
-    ? data.data.find(item => item && typeof item === 'object' && (item.b64_json || item.url || item.image_url || item.svg))
-    : undefined;
-  const imageData = firstImage?.b64_json || firstImage?.url || firstImage?.image_url || firstImage?.svg
-    || data.b64_json || data.url || data.image_url || data.svg;
-  if (imageData) return imageData;
-
-  const chatImage = extractChatImagePayload(data);
-  if (chatImage) return chatImage;
-
-  return getImagePayloadValue(data.result, depth + 1)
-    || getImagePayloadValue(data.response, depth + 1)
-    || getImagePayloadValue(data.output, depth + 1);
-}
-
-function extractImagePayload(data) {
-  const imageData = normalizeImagePayloadValue(getImagePayloadValue(data));
-  if (!imageData) throw new Error('响应中无图片数据');
-  return imageData;
-}
-
-function parseImageEventStream(text) {
-  const payloads = [];
-  let dataLines = [];
-
-  const flush = () => {
-    if (dataLines.length === 0) return;
-    const raw = dataLines.join('\n').trim();
-    dataLines = [];
-    if (!raw || raw === '[DONE]') return;
-    const parsed = parseJsonSafely(raw);
-    if (parsed) payloads.push(parsed);
-  };
-
-  for (const rawLine of String(text || '').split(/\r?\n/)) {
-    const line = rawLine.trimEnd();
-    if (line === '') {
-      flush();
-      continue;
-    }
-    if (line.startsWith(':')) continue;
-    if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).trimStart());
-    }
-  }
-  flush();
-
-  return payloads;
-}
-
-function isPartialImageEvent(payload) {
-  const type = typeof payload?.type === 'string' ? payload.type.toLowerCase() : '';
-  return type.includes('partial');
-}
-
-function extractImagePayloadFromEventStream(text) {
-  const payloads = parseImageEventStream(text);
-  const errorMessage = payloads.map(getErrorMessageFromPayload).find(Boolean);
-
-  for (const payload of [...payloads].reverse()) {
-    if (isPartialImageEvent(payload)) continue;
-    try {
-      return extractImagePayload(payload);
-    } catch {
-      // Keep scanning earlier events.
-    }
-  }
-
-  if (errorMessage) throw new Error(errorMessage);
-  throw new Error('响应中无图片数据');
-}
-
-async function parseGptImageResponse(response) {
-  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-  if (response.ok && contentType.startsWith('image/') && !contentType.includes('svg')) {
-    return `data:${contentType.split(';')[0]};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`;
-  }
-  const responseText = await response.text();
-
-  if (!response.ok) {
-    const errorText = getUpstreamErrorText(responseText, response.status);
-    throw new Error(`API 请求失败: ${response.status}${errorText ? ` ${errorText}` : ''}`);
-  }
-
-  if (contentType.includes('text/event-stream')) {
-    return extractImagePayloadFromEventStream(responseText);
-  }
-
-  if (isSvgText(responseText)) return responseText;
-
-  if (isLikelyHtmlResponse(responseText)) {
-    throw new Error('上游返回了 HTML 页面而不是 JSON。通常是 baseUrl 配置错误、请求被站点网关拦截，或该地址并非兼容的图片 API。');
-  }
-
-  const data = parseJsonSafely(responseText);
-  if (!data) {
-    const summary = summarizeUnexpectedResponse(responseText);
-    throw new Error(summary ? `响应 JSON 格式无效: ${summary}` : '响应 JSON 格式无效');
-  }
-
-  const errorMessage = getErrorMessageFromPayload(data);
-  if (errorMessage) throw new Error(errorMessage);
-
-  return extractImagePayload(data);
-}
-
-function isImageStreamUnsupportedError(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return IMAGE_STREAM_UNSUPPORTED_PATTERN.test(message);
-}
-
-async function requestGptImage(apiKey, request, resolvedSize, options = {}) {
-  const baseUrl = options.baseUrl || resolveNovaApiBaseUrl();
-  const endpoint = request.mode === 'image-to-image'
-    ? '/v1/images/edits'
-    : '/v1/images/generations';
-  const response = await fetchWithTimeout(
-    `${baseUrl}${endpoint}`,
-    createGptImageRequestInit(apiKey, request, resolvedSize, options)
-  );
-  try {
-    return await parseGptImageResponse(response);
-  } catch (error) {
-    throw withImageErrorContext(error, '生成请求', response);
-  }
-}
-
-function getGrokResolution(outputSize) {
-  if (outputSize === '2K' || outputSize === '2k') return '2k';
-  if (outputSize === '1K' || outputSize === '1k') return '1k';
-  return undefined;
-}
-
-function getGrokAspectRatio(aspectRatio) {
-  if (!aspectRatio || aspectRatio === 'auto') return undefined;
-  return String(aspectRatio);
-}
-
-function toGrokImageDataUrl(img) {
-  if (!img || typeof img !== 'object') return '';
-  if (typeof img.dataUrl === 'string' && img.dataUrl.startsWith('data:')) return img.dataUrl;
-  const mimeType = img.mimeType || 'image/png';
-  const data = typeof img.data === 'string' ? img.data : '';
-  if (!data) return '';
-  if (data.startsWith('data:')) return data;
-  return `data:${mimeType};base64,${data}`;
-}
-
-function createGrokImageRequestInit(apiKey, request, options = {}) {
-  const prompt = request.prompt;
-  const stream = Boolean(options.stream);
-  const aspectRatio = getGrokAspectRatio(request.aspectRatio);
-  const resolution = getGrokResolution(request.outputSize);
-  const images = Array.isArray(request.images) ? request.images : [];
-
-  if (request.mode === 'image-to-image') {
-    if (images.length === 0) {
-      throw new Error('图生图模式需要至少一张参考图');
-    }
-    const dataUrls = images.map(toGrokImageDataUrl).filter(Boolean);
-    if (dataUrls.length === 0) {
-      throw new Error('参考图数据无效');
-    }
-    const maxGrokRefs = String(request.model || '').toLowerCase() === 'grok-imagine-image-2.0' ? 5 : 3;
-    if (dataUrls.length > maxGrokRefs) {
-      throw new Error(`Grok 图生图最多支持 ${maxGrokRefs} 张参考图`);
-    }
-    const payload = {
-      model: request.model,
-      prompt,
-      response_format: 'url',
-      ...(stream ? { stream: true } : {}),
-      ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
-      ...(resolution ? { resolution } : {}),
-      images: dataUrls.map(url => ({ type: 'image_url', url })),
-    };
-    return {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-    };
-  }
-
-  const payload = {
-    model: request.model,
-    prompt,
-    response_format: 'url',
-    ...(stream ? { stream: true } : {}),
-    ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
-    ...(resolution ? { resolution } : {}),
-  };
-
-  return {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  };
-}
-
-async function requestGrokImage(apiKey, request, options = {}) {
-  const baseUrl = options.baseUrl || resolveNovaApiBaseUrl();
-  const endpoint = request.mode === 'image-to-image'
-    ? '/v1/images/edits'
-    : '/v1/images/generations';
-  const response = await fetchWithTimeout(
-    `${baseUrl}${endpoint}`,
-    createGrokImageRequestInit(apiKey, request, options)
-  );
-  return parseGptImageResponse(response);
-}
-
-// 豆包 Seedream（ark）：文生图/图生图统一走 /v3/images/generations，
-// 参考图以 image 参数（data URL 数组）传入，响应按 b64_json 解析。
-async function requestDoubaoImage(apiKey, request, options = {}) {
-  const baseUrl = options.baseUrl || DEFAULT_ARK_BASE_URL;
-  const url = buildDoubaoImagesUrl(baseUrl);
-  const size = resolveDoubaoImageSize(request, req => resolveGptImageRequestSize(req));
-  const payload = buildDoubaoImagePayload(request, size);
-  const response = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  return parseGptImageResponse(response);
-}
-
-// 阿里云百炼 Token Plan（DashScope multimodal-generation）：
-// 请求体是 { model, input: { messages: [{ role, content: [{text}, {image}] }] }, parameters: { size } }
-// 响应在 output.choices[0].message.content[0].image（URL 字符串）
-async function requestAlibabaDashScopeImage(apiKey, request, options = {}) {
-  const baseUrl = options.baseUrl || DEFAULT_DASHSCOPE_BASE_URL;
-  const url = buildDashScopeImageUrl(baseUrl);
-  const size = resolveGptImageRequestSize(request);
-  const payload = buildDashScopeImagePayload(request, size);
-  const response = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(getErrorMessageFromPayload(parseJsonSafely(text)) || `HTTP ${response.status}: ${text.slice(0, 200)}`);
-  }
-  // 与 openai/google 路径一致：网关拦截或 baseUrl 配错时上游常返回 HTML 错误页，
-  // 直接 response.json() 会抛出难懂的解析错误，先做显式判断。
-  const responseText = await response.text();
-  if (isLikelyHtmlResponse(responseText)) {
-    throw new Error('上游返回了 HTML 页面而不是 JSON。通常是 baseUrl 配置错误、请求被站点网关拦截，或该地址并非兼容的图片 API。');
-  }
-  const data = parseJsonSafely(responseText);
-  if (!data) {
-    const summary = summarizeUnexpectedResponse(responseText);
-    throw new Error(summary ? `响应 JSON 格式无效: ${summary}` : '响应 JSON 格式无效');
-  }
-  const errorMessage = getErrorMessageFromPayload(data);
-  if (errorMessage) throw new Error(errorMessage);
-  const imageUrl = extractDashScopeImageUrl(data);
-  if (!imageUrl) throw new Error('响应中无图片 URL');
-  // 下游约定：http(s) URL 必须带 URL: 前缀，否则会被当成 base64 落盘成乱码
-  return `URL:${imageUrl}`;
+function getGptImageRequestAdvancedParams(request) {
+  return normalizeGptImageAdvancedParams(request);
 }
 
 // ===== 加强网络连接：启用 TCP keepalive，防止 Docker 回环连接被静默断开 =====
@@ -1869,135 +1369,20 @@ async function fetchWithTimeout(url, init) {
   }
 }
 
+const imageRouter = createImageRouter({
+  fetchWithTimeout,
+  withImageErrorContext,
+  resolveGptSize: resolveGptImageRequestSize,
+  resolveBaseSize: resolveGptImageRequestSize,
+  resolveAntigravityAspectRatio: req => imageRouter.google.resolveAspectRatio(req),
+  getRequestAdvancedParams: getGptImageRequestAdvancedParams,
+  streamEnabled: IMAGE_STREAM_ENABLED,
+  partialImages: IMAGE_STREAM_PARTIAL_IMAGES,
+});
+
 async function generateNovaImage(apiKey, request) {
-  // 开源版：根据前端传入的 protocol 字段路由到对应的 API 协议
   const baseUrl = request.baseUrl || resolveNovaApiBaseUrl();
-  if (request.protocol === 'openai') {
-    const resolvedSize = resolveOpenAiImageRequestSize(request);
-    const antigravityGemini = isAntigravityGeminiImageModel(request.model);
-    const nativeOutput = request.gptImageOutputFormat === 'svg' || request.gptImageOutputFormat === 'gif';
-    if (!IMAGE_STREAM_ENABLED || antigravityGemini || nativeOutput) {
-      return requestGptImage(apiKey, request, resolvedSize, { baseUrl });
-    }
-    try {
-      return await requestGptImage(apiKey, request, resolvedSize, {
-        baseUrl,
-        stream: true,
-        partialImages: IMAGE_STREAM_PARTIAL_IMAGES,
-      });
-    } catch (error) {
-      if (!isImageStreamUnsupportedError(error)) throw error;
-      console.warn('[image-stream] 上游不支持图片流式参数，回退非流式请求');
-      return requestGptImage(apiKey, request, resolvedSize, { baseUrl });
-    }
-  }
-  if (request.protocol === 'grok') {
-    return requestGrokImage(apiKey, request, { baseUrl });
-  }
-  if (request.protocol === 'doubao') {
-    return requestDoubaoImage(apiKey, request, { baseUrl });
-  }
-  if (request.protocol === 'alibaba-dashscope') {
-    return requestAlibabaDashScopeImage(apiKey, request, { baseUrl });
-  }
-  // 默认走 Google Gemini 协议
-  return generateNovaGeminiImage(apiKey, request, { baseUrl });
-}
-
-function extractGeminiImagePayload(data) {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (Array.isArray(parts)) {
-    for (const part of parts) {
-      const inlineData = part?.inlineData?.data || part?.inline_data?.data;
-      if (inlineData) return inlineData;
-      // 部分中转上游不回 base64，而是把图片以 URL 形式返回：
-      // fileData.fileUri / file_data.file_uri，甚至直接把 URL 放在 text part 里。
-      const fileUri = part?.fileData?.fileUri || part?.file_data?.file_uri
-        || part?.fileData?.url || part?.file_data?.url;
-      if (typeof fileUri === 'string' && fileUri.trim()) return `URL:${fileUri.trim()}`;
-      const textUrl = typeof part?.text === 'string'
-        ? part.text.trim().match(/https?:\/\/\S+/)?.[0]
-        : undefined;
-      if (textUrl) return `URL:${textUrl}`;
-    }
-  }
-  const reasons = [
-    data?.promptFeedback?.blockReason,
-    data?.candidates?.[0]?.finishReason,
-  ].filter(reason => typeof reason === 'string' && reason.trim());
-  throw new Error(reasons.length ? `响应中无图片数据 (${reasons.join(', ')})` : '响应中无图片数据');
-}
-
-const GEMINI_NATIVE_IMAGE_SIZES = new Set(['1K', '2K', '4K']);
-const GEMINI_NATIVE_ASPECT_RATIOS = new Set([
-  '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
-  '1:4', '1:8', '4:1', '8:1',
-]);
-
-function inferAspectRatioFromPrompt(prompt) {
-  const text = String(prompt || '');
-  const match = text.match(/(\d{1,2})\s*[:：]\s*(\d{1,2})/);
-  if (match) {
-    const ratio = `${Number(match[1])}:${Number(match[2])}`;
-    if (GEMINI_NATIVE_ASPECT_RATIOS.has(ratio)) return ratio;
-  }
-  if (/淘宝主图|天猫主图/.test(text)) return '3:4';
-  return undefined;
-}
-
-function resolveGeminiAspectRatio(request = {}) {
-  const rawRatio = String(request.aspectRatio || '').trim();
-  if (GEMINI_NATIVE_ASPECT_RATIOS.has(rawRatio)) return rawRatio;
-  return inferAspectRatioFromPrompt(request.prompt) || '1:1';
-}
-
-function resolveGeminiImageConfig(request = {}) {
-  const rawSize = String(request.outputSize || '').trim().toUpperCase();
-  return {
-    imageSize: GEMINI_NATIVE_IMAGE_SIZES.has(rawSize) ? rawSize : '1K',
-    aspectRatio: resolveGeminiAspectRatio(request),
-  };
-}
-
-async function generateNovaGeminiImage(apiKey, request, options = {}) {
-  const baseUrl = options.baseUrl || resolveNovaApiBaseUrl();
-  const images = Array.isArray(request.images) ? request.images : [];
-  const parts = [
-    { text: request.prompt },
-    ...images.map(img => ({ inlineData: { data: img.data, mimeType: img.mimeType || 'image/png' } })),
-  ];
-  const imageConfig = resolveGeminiImageConfig(request);
-  const response = await fetchWithTimeout(`${baseUrl}/v1beta/models/${encodeURIComponent(request.model)}:generateContent`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: request.temperature,
-        responseModalities: ['IMAGE'],
-        imageConfig,
-      },
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = getUpstreamErrorText(await response.text(), response.status);
-    throw new Error(`API 请求失败: ${response.status}${errorText ? ` ${errorText}` : ''}`);
-  }
-
-  const responseText = await response.text();
-  if (isLikelyHtmlResponse(responseText)) {
-    throw new Error('上游返回了 HTML 页面而不是 JSON。通常是 baseUrl 配置错误、请求被站点网关拦截，或该地址并非兼容的图片 API。');
-  }
-  const data = parseJsonSafely(responseText);
-  if (!data) {
-    const summary = summarizeUnexpectedResponse(responseText);
-    throw new Error(summary ? `响应 JSON 格式无效: ${summary}` : '响应 JSON 格式无效');
-  }
-  return extractGeminiImagePayload(data);
+  return imageRouter.generate(apiKey, request, { baseUrl });
 }
 
 function drainQueue() {
@@ -2032,8 +1417,13 @@ function drainQueue() {
 async function generateSingleImage(apiKey, request, taskId, index) {
   let stage = '生成请求';
   try {
-    const image = await generateNovaImage(apiKey, request);
-    const expanded = image.startsWith('MULTI_URL:') ? image.substring(10).split('|||').map(url => `URL:${url}`) : [image];
+    const rawResult = await generateNovaImage(apiKey, request);
+    const rawItems = Array.isArray(rawResult) ? rawResult : [rawResult];
+    const expanded = rawItems.flatMap(item =>
+      typeof item === 'string' && item.startsWith('MULTI_URL:')
+        ? item.substring(10).split('|||').map(url => `URL:${url}`)
+        : [item],
+    );
     const diskRefs = [];
     const warnings = [];
     for (let subIdx = 0; subIdx < expanded.length; subIdx++) {
@@ -2926,10 +2316,11 @@ async function handleApi(req, res, pathname, searchParams) {
       return true;
     }
 
-    const imageMatch = apiPathname.match(/^\/api\/nova\/images\/([^/]+)\/(\d+)$/);
+    const imageMatch = apiPathname.match(/^\/api\/nova\/images\/([^/]+)\/(\d+)(?:\/(\d+))?$/);
     if (req.method === 'GET' && imageMatch) {
       const taskId = imageMatch[1];
       const index = Number(imageMatch[2]);
+      const subIndex = imageMatch[3] ? Number(imageMatch[3]) : 0;
       if (!/^[a-zA-Z0-9-]+$/.test(taskId)) {
         sendJson(res, 400, { error: 'Invalid taskId' });
         return true;
@@ -2939,16 +2330,14 @@ async function handleApi(req, res, pathname, searchParams) {
           sendJson(res, 404, { error: 'Not Found' });
           return true;
         }
-        // 常见情况：subIndex=0、扩展名 png/jpg/webp，直接拼路径命中，
-        // 避免对整个 IMAGE_DIR 做同步 readdir 全目录扫描（随图片数线性变慢）。
+        // 常见情况：按扩展名直接拼路径命中，避免全目录扫描。
         let filePath = null;
         for (const ext of ['png', 'jpg', 'webp', 'gif', 'svg', 'avif']) {
-          const candidate = path.join(IMAGE_DIR, `${taskId}-${index}-0.${ext}`);
+          const candidate = path.join(IMAGE_DIR, `${taskId}-${index}-${subIndex}.${ext}`);
           if (fs.existsSync(candidate)) { filePath = candidate; break; }
         }
-        // 兜底：扩展名异常或存在多子图（极少）时才回退到目录扫描。
         if (!filePath) {
-          const prefix = `${taskId}-${index}-`;
+          const prefix = `${taskId}-${index}-${subIndex}.`;
           const files = fs.readdirSync(IMAGE_DIR)
             .filter(name => name.startsWith(prefix))
             .sort();

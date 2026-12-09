@@ -58,12 +58,17 @@ export function SchemaModelPicker({ plugin, facets, onSelectFacet }: SchemaModel
         const previewModel = resolveModel(schema, candidate)
           ?? firstModelForFacet(plugin, primary.key, option.value);
 
+        const displayName = option.fullLabel || option.label;
+        const tooltip = usable
+          ? [displayName, option.description].filter(Boolean).join(' · ')
+          : t('plugins.modelUnavailable', { name: displayName });
+
         return (
           <button
             key={String(option.value)}
             type="button"
             disabled={!usable}
-            title={usable ? option.description : t('plugins.modelUnavailable', { name: option.fullLabel || option.label })}
+            title={tooltip}
             onClick={() => usable && onSelectFacet(primary.key, option.value)}
             className={cn(
               'flex w-full items-start justify-between gap-2 rounded-md px-2.5 py-1.5 text-left',
@@ -71,10 +76,10 @@ export function SchemaModelPicker({ plugin, facets, onSelectFacet }: SchemaModel
               selected && 'bg-muted font-medium',
             )}
           >
-            <span className="min-w-0">
-              <span className="block text-sm">{option.fullLabel || option.label}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm">{displayName}</span>
               {option.description && (
-                <span className="block text-[11px] leading-tight text-muted-foreground">
+                <span className="block truncate text-[11px] leading-tight text-muted-foreground">
                   {option.description}
                 </span>
               )}
@@ -118,10 +123,12 @@ export function SchemaFacetList({
         const option = findFacetOption(schema, facetKey, value);
         const selected = String(facets[facetKey]) === String(value);
         const model = resolveModel(schema, { ...facets, [facetKey]: value });
+        const optionLabel = option?.label ?? String(value);
         return (
           <button
             key={String(value)}
             type="button"
+            title={optionLabel}
             onClick={() => onSelectFacet(facetKey, value)}
             className={cn(
               'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm',
@@ -129,7 +136,7 @@ export function SchemaFacetList({
               selected && 'bg-muted font-medium',
             )}
           >
-            <span>{option?.label ?? String(value)}</span>
+            <span className="min-w-0 truncate">{optionLabel}</span>
             {model && <PluginPriceTag plugin={plugin} modelId={model} />}
           </button>
         );

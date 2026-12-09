@@ -32,6 +32,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Slider } from '@/components/ui/slider';
 import { AttachmentChips } from '@/components/AttachmentChips';
 import { GptImageAdvancedParamsControl } from '@/components/GptImageAdvancedParamsControl';
+import { Banana3Controls } from '@/components/Banana3Controls';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { AgentProposalCard } from '@/components/agent/AgentProposalCard';
@@ -55,13 +56,19 @@ import {
   getSizeOptions,
   getSupportsTemperature,
   getValidOutputSizes,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   normalizeCustomImageSize,
   normalizeModel,
   sanitizeLayoutForModel,
+  supportsBanana3Features,
   supportsCustomSize,
   supportsGptImageAdvancedParams,
+  supportsNativeSvgOutput,
+  type Banana3Feature,
   type GptImageAdvancedParams,
   type GptImageBackground,
+  type GptImageOutputFormat,
   type GptImageQuality,
   type GptImageStyle,
   PARALLEL_COUNT_VALUES,
@@ -98,6 +105,8 @@ interface AgentParamsSettings {
   gptImageQuality: GptImageQuality;
   gptImageStyle: GptImageStyle;
   gptImageBackground: GptImageBackground;
+  gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   parallelCount: ParallelCount;
   customSize?: string;
 }
@@ -220,10 +229,22 @@ export function AgentChatWorkspace({
     PARALLEL_COUNT_VALUES.includes(savedParams.parallelCount as ParallelCount) ? savedParams.parallelCount as ParallelCount : 1
   );
   const [userCustomSize, setUserCustomSize] = useState<string | undefined>(initialUserCustomSize);
+  const [userOutputFormat, setUserOutputFormat] = useState<'png' | 'svg'>(savedParams.gptImageOutputFormat === 'svg' ? 'svg' : 'png');
+  const [userBanana3Feature, setUserBanana3Feature] = useState<Banana3Feature>(() => normalizeBanana3Feature(savedParams.banana3Feature));
   const [customSizeDialogOpen, setCustomSizeDialogOpen] = useState(false);
 
   const supportsTemperature = getSupportsTemperature(userModel);
   const supportsAdvancedParams = supportsGptImageAdvancedParams(userModel);
+  const activeUserOutputFormat: 'png' | 'svg' = supportsNativeSvgOutput(userModel) && userOutputFormat === 'svg' ? 'svg' : 'png';
+  const userBanana3Supported = supportsBanana3Features(userModel);
+  const activeUserBanana3Feature: Banana3Feature = userBanana3Supported && activeUserOutputFormat !== 'svg'
+    ? normalizeBanana3Feature(userBanana3Feature)
+    : 'standard';
+  const isUserBanana3Upscale = userBanana3Supported && activeUserBanana3Feature === 'upscale';
+  const effectiveUserOutputSize: OutputSize = isUserBanana3Upscale ? normalizeBanana3UpscaleSize(userOutputSize) : userOutputSize;
+  const userSizeOptions = isUserBanana3Upscale
+    ? getSizeOptions(userModel).filter(option => option.value === '2K' || option.value === '4K' || option.value === '8K')
+    : getSizeOptions(userModel);
 
   // 参数变化时自动持久化
   useEffect(() => {
@@ -235,10 +256,12 @@ export function AgentChatWorkspace({
       gptImageQuality: userAdvancedParams.quality,
       gptImageStyle: userAdvancedParams.style,
       gptImageBackground: userAdvancedParams.background,
+      gptImageOutputFormat: activeUserOutputFormat,
+      banana3Feature: activeUserBanana3Feature,
       parallelCount: userParallelCount,
       customSize: userCustomSize,
     });
-  }, [userModel, userOutputSize, userAspectRatio, userTemperature, userAdvancedParams, userParallelCount, userCustomSize]);
+  }, [userModel, userOutputSize, userAspectRatio, userTemperature, userAdvancedParams, activeUserOutputFormat, activeUserBanana3Feature, userParallelCount, userCustomSize]);
 
   // Popover 开关状态（用于选择后自动关闭）
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
@@ -261,6 +284,8 @@ export function AgentChatWorkspace({
     setUserOutputSize(nextOutputSize);
     setUserAspectRatio(nextAspectRatio as AspectRatio);
     setUserCustomSize(nextCustomSize);
+    if (!supportsNativeSvgOutput(nextModel)) setUserOutputFormat('png');
+    if (!supportsBanana3Features(nextModel)) setUserBanana3Feature('standard');
     setUserAdvancedParams(prev => getGptImageAdvancedParamsForModel(nextModel, prev));
   }, [userAspectRatio, userCustomSize, userOutputSize]);
 
@@ -840,20 +865,24 @@ export function AgentChatWorkspace({
             imageModel={intentRecognition ? agent.imageModel : userModel}
             hideControls={!intentRecognition}
             failed={Boolean(agent.error)}
+            externalOutputFormat={!intentRecognition ? activeUserOutputFormat : undefined}
+            externalBanana3Feature={!intentRecognition ? activeUserBanana3Feature : undefined}
             onModelChange={agent.setImageModel}
             onApprove={(prompt, ids, _model, _params) => {
               if (intentRecognition) {
                 void agent.approveProposal(prompt, ids, _model, _params);
               } else {
-                const layout = sanitizeLayoutForModel(userModel, userOutputSize, userAspectRatio);
+                const layout = sanitizeLayoutForModel(userModel, effectiveUserOutputSize, userAspectRatio);
                 void agent.approveProposal(prompt, ids, userModel, {
-                  outputSize: layout.outputSize,
-                  customSize: userCustomSize,
+                  outputSize: isUserBanana3Upscale ? normalizeBanana3UpscaleSize(layout.outputSize) : layout.outputSize,
+                  customSize: isUserBanana3Upscale ? undefined : userCustomSize,
                   aspectRatio: layout.aspectRatio,
                   temperature: userTemperature,
                   gptImageQuality: userAdvancedParams.quality,
                   gptImageStyle: userAdvancedParams.style,
                   gptImageBackground: userAdvancedParams.background,
+                  gptImageOutputFormat: activeUserOutputFormat,
+                  banana3Feature: activeUserBanana3Feature,
                   parallelCount: userParallelCount,
                 });
               }
@@ -1125,24 +1154,26 @@ export function AgentChatWorkspace({
               {/* 模型选择 */}
               <Popover open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
                 <PopoverTrigger
-                  className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
+                  className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'max-w-full min-w-0 gap-1')}
+                  title={MODEL_OPTIONS.find(o => o.value === userModel)?.label || userModel}
                 >
-                  <ImagePlus className="h-3 w-3" />
-                  <span className="shrink-0 truncate text-[11px]">
+                  <ImagePlus className="h-3 w-3 shrink-0" />
+                  <span className="min-w-0 truncate text-[11px]">
                     {MODEL_OPTIONS.find(o => o.value === userModel)?.label || userModel}
                   </span>
                 </PopoverTrigger>
-                <PopoverContent className="w-48 p-1" align="start">
+                <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
                   {MODEL_OPTIONS.map(option => (
                     <button
                       key={option.value}
                       type="button"
+                      title={option.label}
                       onClick={() => {
                         applyUserModel(option.value);
                         setModelPopoverOpen(false);
                       }}
                       className={cn(
-                        'w-full text-left px-2.5 py-1.5 rounded-md text-sm hover:bg-muted',
+                        'w-full truncate rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted',
                         userModel === option.value && 'bg-muted font-medium'
                       )}
                     >
@@ -1158,10 +1189,10 @@ export function AgentChatWorkspace({
                   className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span className="text-[11px]">{userCustomSize || (userOutputSize === '512' ? '0.5K' : userOutputSize)}</span>
+                  <span className="text-[11px]">{(!isUserBanana3Upscale && userCustomSize) || (effectiveUserOutputSize === '512' ? '0.5K' : effectiveUserOutputSize)}</span>
                 </PopoverTrigger>
                 <PopoverContent className="w-36 p-1" align="start">
-                  {getSizeOptions(userModel).map(option => (
+                  {userSizeOptions.map(option => (
                     <button
                       key={option.value}
                       type="button"
@@ -1176,14 +1207,14 @@ export function AgentChatWorkspace({
                       }}
                       className={cn(
                         'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm hover:bg-muted',
-                        option.value === userOutputSize && !userCustomSize && 'bg-muted font-medium'
+                        option.value === effectiveUserOutputSize && !userCustomSize && 'bg-muted font-medium'
                       )}
                     >
                       {option.label}
-                      {option.value === userOutputSize && !userCustomSize && <Check className="h-3.5 w-3.5" />}
+                      {option.value === effectiveUserOutputSize && !userCustomSize && <Check className="h-3.5 w-3.5" />}
                     </button>
                   ))}
-                  {supportsCustomSize(userModel) && (
+                  {supportsCustomSize(userModel) && !isUserBanana3Upscale && (
                     <button
                       type="button"
                       onClick={() => { setSizePopoverOpen(false); setCustomSizeDialogOpen(true); }}
@@ -1200,16 +1231,18 @@ export function AgentChatWorkspace({
               </Popover>
 
               {/* 纵横比 */}
-              <Popover open={aspectPopoverOpen} onOpenChange={setAspectPopoverOpen}>
+              <Popover open={aspectPopoverOpen && !isUserBanana3Upscale} onOpenChange={(open) => setAspectPopoverOpen(isUserBanana3Upscale ? false : open)}>
                 <PopoverTrigger
+                  disabled={isUserBanana3Upscale}
+                  title={isUserBanana3Upscale ? tr('params.upscaleLockedRatioTitle') : undefined}
                   className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
                 >
                   <RectangleHorizontal className="h-3 w-3" />
-                  <span className="text-[11px]">{userAspectRatio}</span>
+                  <span className="text-[11px]">{isUserBanana3Upscale ? tr('params.upscaleLockedRatio') : userAspectRatio}</span>
                 </PopoverTrigger>
                 <PopoverContent className="w-52 p-1" align="start">
                   <div className="grid grid-cols-2 gap-1">
-                    {getAspectRatioOptions(userModel, userOutputSize)
+                    {getAspectRatioOptions(userModel, effectiveUserOutputSize)
                       .filter(o => o.value !== 'auto')
                       .map(option => (
                       <button
@@ -1265,7 +1298,16 @@ export function AgentChatWorkspace({
                 <GptImageAdvancedParamsControl
                   model={userModel}
                   value={userAdvancedParams}
-                  onChange={setUserAdvancedParams}
+                  onChange={next => {
+                    setUserAdvancedParams(next);
+                    if (userBanana3Supported) {
+                      if (next.background === 'transparent' && userBanana3Feature === 'standard' && activeUserOutputFormat === 'png') {
+                        setUserBanana3Feature('transparent');
+                      } else if (next.background !== 'transparent' && userBanana3Feature === 'transparent') {
+                        setUserBanana3Feature('standard');
+                      }
+                    }
+                  }}
                   variant="outline"
                   size="xs"
                 />
@@ -1296,6 +1338,20 @@ export function AgentChatWorkspace({
                   ))}
                 </PopoverContent>
               </Popover>
+
+              <Banana3Controls
+                compact
+                showHint={false}
+                model={userModel}
+                outputFormat={activeUserOutputFormat}
+                banana3Feature={activeUserBanana3Feature}
+                gptImageBackground={userAdvancedParams.background}
+                hasReferenceImages={uploads.length > 0}
+                onOutputFormatChange={setUserOutputFormat}
+                onBanana3FeatureChange={setUserBanana3Feature}
+                onBackgroundChange={(bg) => setUserAdvancedParams(prev => ({ ...prev, background: bg }))}
+                onResetOutputSizeForUpscale={() => setUserOutputSize(prev => normalizeBanana3UpscaleSize(prev))}
+              />
             </>
           )}
         </div>

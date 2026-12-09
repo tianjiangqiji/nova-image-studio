@@ -190,7 +190,7 @@ function TriggerShell({
   label,
   size,
   children,
-  width = 'w-60',
+  width = 'w-64 max-w-[calc(100vw-2rem)]',
 }: {
   title: string;
   icon: LucideIcon;
@@ -202,9 +202,9 @@ function TriggerShell({
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={title}>
-        <Icon className="h-3 w-3" />
-        <span className="shrink-0 truncate text-[11px]">{label}</span>
+      <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1')} title={title}>
+        <Icon className="h-3 w-3 shrink-0" />
+        <span className="min-w-0 truncate text-[11px]">{label}</span>
       </PopoverTrigger>
       <PopoverContent
         className={cn(
@@ -236,12 +236,16 @@ function ModelTrigger({
   const primary = schema.modelSelector.facets[0];
   const option = primary ? findFacetOption(schema, primary.key, facets[primary.key]) : undefined;
   const family = schema.modelSelector.familyLabel || plugin.name;
+  const fullLabel = option
+    ? (locale === 'zh-CN' ? `${family}（${option.fullLabel || option.label}）` : `${family} (${option.fullLabel || option.label})`)
+    : (schema.modelSelector.label || t('plugins.modelFallback'));
 
   return (
     <TriggerShell
-      title={schema.modelSelector.label || t('plugins.modelFallback')}
+      title={fullLabel}
       icon={iconFor(primary?.icon)}
       size={size}
+      width="w-80 max-w-[calc(100vw-2rem)]"
       label={
         <>
           {family}
@@ -287,7 +291,7 @@ function FacetTrigger({
       title={facet.label}
       icon={iconFor(facet.icon)}
       size={size}
-      width="w-44"
+      width="w-52 max-w-[calc(100vw-2rem)]"
       label={option?.label ?? String(facets[facetKey] ?? '')}
     >
       <SchemaFacetList

@@ -1,5 +1,5 @@
 import type { AspectRatio, OutputSize } from "@/lib/gemini-config";
-import type { GptImageBackground, GptImageQuality, GptImageStyle, ParallelCount } from "@/lib/model-capabilities";
+import type { Banana3Feature, GptImageBackground, GptImageQuality, GptImageStyle, ParallelCount } from "@/lib/model-capabilities";
 import type { FacetValues, FieldValues } from "@/lib/plugin-schema";
 import type { LayoutSpec } from "@/lib/layout-spec";
 
@@ -42,6 +42,8 @@ export type CanvasGenerationConfig = {
   gptImageQuality: GptImageQuality;
   gptImageStyle: GptImageStyle;
   gptImageBackground: GptImageBackground;
+  gptImageOutputFormat?: "png" | "svg";
+  banana3Feature?: Banana3Feature;
 };
 
 export type CanvasPromptRouteSelection =

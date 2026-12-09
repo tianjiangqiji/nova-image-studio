@@ -17,7 +17,7 @@ import { t } from '@/lib/i18n';
 import { listAgentSessions } from '@/lib/agent-sessions';
 import type { AgentMessage, AgentImageRecord, AgentProposal } from '@/lib/agent-chat-config';
 import { discardAgentWorkbenchTask, type AgentWorkbenchUpdate } from '@/lib/agent-workbench';
-import type { GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
+import type { Banana3Feature, GptImageBackground, GptImageOutputFormat, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 
 const DB_NAME = 'nova-agent-db';
 const DEFAULT_SESSION_ID = 'default';
@@ -596,6 +596,8 @@ export interface PendingGenerationData {
   gptImageQuality?: GptImageQuality;
   gptImageStyle?: GptImageStyle;
   gptImageBackground?: GptImageBackground;
+  gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   parallelCount: number;
   startedAt: number;
   /** 后台任务不占用前台 generating 状态，恢复后独立轮询。 */

@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
 import { CustomSizeDialog } from '@/components/CustomSizeDialog';
 import { GptImageAdvancedParamsControl } from '@/components/GptImageAdvancedParamsControl';
+import { Banana3Controls } from '@/components/Banana3Controls';
 import {
   Popover,
   PopoverContent,
@@ -30,14 +31,20 @@ import {
   getSupportsTemperature,
   getValidOutputSizes,
   getGptImageAdvancedParamsForModel,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   normalizeCustomImageSize,
   resolveAgentLayout,
   sanitizeLayoutForModel,
+  supportsBanana3Features,
   supportsGptImageAdvancedParams,
   supportsAutoLayout,
   supportsCustomSize,
+  supportsNativeSvgOutput,
+  type Banana3Feature,
   type GptImageAdvancedParams,
   type GptImageBackground,
+  type GptImageOutputFormat,
   type GptImageQuality,
   type GptImageStyle,
   PARALLEL_COUNT_VALUES,
@@ -60,6 +67,8 @@ export interface AgentApproveParams {
   gptImageStyle: GptImageStyle;
   gptImageBackground: GptImageBackground;
   parallelCount: ParallelCount;
+  gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
 }
 
 interface AgentProposalCardProps {
@@ -69,6 +78,8 @@ interface AgentProposalCardProps {
   busy?: boolean;
   hideControls?: boolean;
   failed?: boolean;
+  externalOutputFormat?: GptImageOutputFormat;
+  externalBanana3Feature?: Banana3Feature;
   onModelChange: (model: ModelId) => void;
   onApprove: (prompt: string, selectedImageIds: string[], model: ModelId, params: AgentApproveParams) => void;
   onCancel: () => void;
@@ -89,19 +100,26 @@ function resolveCardLayout(
     parallelCount: proposal.parallelCount,
   }, refDims);
   const sanitized = sanitizeLayoutForModel(imageModel, resolved.outputSize, resolved.aspectRatio);
+  const outputFormat: GptImageOutputFormat = supportsNativeSvgOutput(imageModel) && proposal.gptImageOutputFormat === 'svg' ? 'svg' : 'png';
+  const banana3Feature: Banana3Feature = supportsBanana3Features(imageModel) && outputFormat !== 'svg'
+    ? normalizeBanana3Feature(proposal.banana3Feature)
+    : 'standard';
+  const outputSize = banana3Feature === 'upscale' ? normalizeBanana3UpscaleSize(sanitized.outputSize) : sanitized.outputSize;
   const advancedParams = getGptImageAdvancedParamsForModel(imageModel, {
     quality: proposal.gptImageQuality,
     style: proposal.gptImageStyle,
-    background: proposal.gptImageBackground,
+    background: banana3Feature === 'transparent' ? 'transparent' : proposal.gptImageBackground,
   });
   return {
     ...resolved,
-    outputSize: sanitized.outputSize,
-    aspectRatio: sanitized.aspectRatio,
-    customSize: sanitized.outputSize === 'auto' ? undefined : resolved.customSize,
+    outputSize,
+    aspectRatio: outputSize === 'auto' ? 'auto' : sanitized.aspectRatio,
+    customSize: banana3Feature === 'upscale' || outputSize === 'auto' ? undefined : resolved.customSize,
     gptImageQuality: advancedParams.quality,
     gptImageStyle: advancedParams.style,
     gptImageBackground: advancedParams.background,
+    gptImageOutputFormat: outputFormat,
+    banana3Feature,
   };
 }
 
@@ -112,6 +130,8 @@ export function AgentProposalCard({
   busy = false,
   hideControls = false,
   failed = false,
+  externalOutputFormat,
+  externalBanana3Feature,
   onModelChange,
   onApprove,
   onCancel,
@@ -205,19 +225,33 @@ export function AgentProposalCard({
   );
 
   // 各项控件的显示条件（只渲染该模型支持的项）
-  const sizeOptions = getSizeOptions(imageModel);
-  const aspectRatioOptions = getAspectRatioOptions(imageModel, layout.outputSize);
+  const banana3Supported = supportsBanana3Features(imageModel);
+  const rawOutputFormat = hideControls && externalOutputFormat !== undefined ? externalOutputFormat : (layout.gptImageOutputFormat ?? 'png');
+  const activeOutputFormat: 'png' | 'svg' = supportsNativeSvgOutput(imageModel) && rawOutputFormat === 'svg' ? 'svg' : 'png';
+  const rawFeature = hideControls && externalBanana3Feature !== undefined ? externalBanana3Feature : layout.banana3Feature;
+  const activeBanana3Feature: Banana3Feature = banana3Supported && activeOutputFormat !== 'svg' ? normalizeBanana3Feature(rawFeature) : 'standard';
+  const isBanana3Upscale = banana3Supported && activeBanana3Feature === 'upscale';
+  const svgRefsBlocked = activeOutputFormat === 'svg' && !banana3Supported && selectedIds.length > 0;
+  const effectiveOutputSize: OutputSize = isBanana3Upscale ? normalizeBanana3UpscaleSize(layout.outputSize) : layout.outputSize;
+
+  const allSizeOptions = getSizeOptions(imageModel);
+  const sizeOptions = isBanana3Upscale
+    ? allSizeOptions.filter(option => option.value === '2K' || option.value === '4K' || option.value === '8K')
+    : allSizeOptions;
+  const aspectRatioOptions = getAspectRatioOptions(imageModel, effectiveOutputSize);
   const supportsTemp = getSupportsTemperature(imageModel);
   const supportsAdvancedParams = supportsGptImageAdvancedParams(imageModel);
-  const autoLayoutAvailable = supportsAutoLayout(imageModel);
-  const autoLayoutLocked = autoLayoutAvailable && layout.outputSize === 'auto';
+  const autoLayoutAvailable = supportsAutoLayout(imageModel) && !isBanana3Upscale;
+  const autoLayoutLocked = autoLayoutAvailable && effectiveOutputSize === 'auto';
   const showSizeControl = imageModel !== 'gpt-image-2' && (sizeOptions.length > 1 || autoLayoutAvailable);
-  const showAspectControl = !autoLayoutLocked && aspectRatioOptions.length > 0;
-  const customSizeAvailable = supportsCustomSize(imageModel) && !autoLayoutLocked;
+  const showAspectControl = !autoLayoutLocked && !isBanana3Upscale && aspectRatioOptions.length > 0;
+  const customSizeAvailable = supportsCustomSize(imageModel) && !autoLayoutLocked && !isBanana3Upscale;
   const customSizeMaxSide = getCustomSizeMaxSide(imageModel) || 2048;
-  const displaySizeLabel = layout.customSize || getOutputSizeLabel(layout.outputSize);
-  const currentAspectLabel = aspectRatioOptions.find(o => o.value === layout.aspectRatio)?.resolution
-    || (layout.aspectRatio === 'auto' ? t('agent.proposalAutoBtn') : layout.aspectRatio);
+  const displaySizeLabel = (!isBanana3Upscale && layout.customSize) || getOutputSizeLabel(effectiveOutputSize);
+  const currentAspectLabel = isBanana3Upscale
+    ? t('params.upscaleLockedRatio')
+    : (aspectRatioOptions.find(o => o.value === layout.aspectRatio)?.resolution
+      || (layout.aspectRatio === 'auto' ? t('agent.proposalAutoBtn') : layout.aspectRatio));
   const advancedParams: GptImageAdvancedParams = {
     quality: layout.gptImageQuality,
     style: layout.gptImageStyle,
@@ -228,17 +262,22 @@ export function AgentProposalCard({
     onModelChange(next);
     // 重新合法化当前布局：档位 snap、比例 snap、自定义尺寸按支持情况保留/清除
     setLayout((prev) => {
+      const nextOutputFormat: 'png' | 'svg' = supportsNativeSvgOutput(next) && prev.gptImageOutputFormat === 'svg' ? 'svg' : 'png';
+      const nextFeature: Banana3Feature = supportsBanana3Features(next) && nextOutputFormat !== 'svg'
+        ? normalizeBanana3Feature(prev.banana3Feature)
+        : 'standard';
       const sanitized = sanitizeLayoutForModel(next, prev.outputSize, prev.aspectRatio);
+      const nextOutputSize: OutputSize = nextFeature === 'upscale' ? normalizeBanana3UpscaleSize(sanitized.outputSize) : sanitized.outputSize;
       const advanced = getGptImageAdvancedParamsForModel(next, {
         quality: prev.gptImageQuality,
         style: prev.gptImageStyle,
         background: prev.gptImageBackground,
       });
-      const nextCustom = supportsCustomSize(next) && sanitized.outputSize !== 'auto'
+      const nextCustom = supportsCustomSize(next) && nextOutputSize !== 'auto' && nextFeature !== 'upscale'
         ? normalizeCustomImageSize(prev.customSize, getCustomSizeMaxSide(next))
         : undefined;
       return {
-        outputSize: sanitized.outputSize,
+        outputSize: nextOutputSize,
         customSize: nextCustom,
         aspectRatio: sanitized.aspectRatio,
         temperature: getSupportsTemperature(next) ? prev.temperature : 1,
@@ -246,6 +285,8 @@ export function AgentProposalCard({
         gptImageStyle: advanced.style,
         gptImageBackground: advanced.background,
         parallelCount: prev.parallelCount,
+        gptImageOutputFormat: nextOutputFormat,
+        banana3Feature: nextFeature,
       };
     });
   };
@@ -308,9 +349,16 @@ export function AgentProposalCard({
   };
 
   const handleApprove = () => {
-    if (busy || overLimit) return;
+    if (busy || overLimit || svgRefsBlocked) return;
+    if (isBanana3Upscale && selectedIds.length === 0) return;
     if (maxRefs <= 0 && selectedIds.length > 0) return;
-    onApprove(prompt, selectedIds.slice(0, Math.max(0, maxRefs)), imageModel, layout);
+    onApprove(isBanana3Upscale ? '' : prompt, selectedIds.slice(0, Math.max(0, maxRefs)), imageModel, {
+      ...layout,
+      outputSize: effectiveOutputSize,
+      customSize: isBanana3Upscale ? undefined : layout.customSize,
+      gptImageOutputFormat: activeOutputFormat,
+      banana3Feature: activeBanana3Feature,
+    });
   };
 
   return (
@@ -338,9 +386,9 @@ export function AgentProposalCard({
       <Textarea
         value={prompt}
         onChange={e => setPrompt(e.target.value)}
-        disabled={busy}
-        className="mb-3 min-h-24 text-sm"
-        placeholder={t('agent.proposalPromptPlaceholder')}
+        disabled={busy || isBanana3Upscale}
+        className={cn('mb-3 min-h-24 text-sm', isBanana3Upscale && 'cursor-not-allowed opacity-60')}
+        placeholder={isBanana3Upscale ? t('imageGen.banana3UpscalePlaceholder') : t('agent.proposalPromptPlaceholder')}
       />
 
       {orderedImages.length > 0 && (
@@ -405,22 +453,24 @@ export function AgentProposalCard({
         <Popover modal={false} open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
           <PopoverTrigger
             disabled={busy}
-            className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'gap-1')}
+            className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'max-w-full min-w-0 gap-1')}
+            title={modelLabel}
           >
-            <ImagePlus className="h-3 w-3" />
-            <span className="shrink-0 truncate text-[11px]">{modelLabel}</span>
+            <ImagePlus className="h-3 w-3 shrink-0" />
+            <span className="min-w-0 truncate text-[11px]">{modelLabel}</span>
           </PopoverTrigger>
-          <PopoverContent className="w-48 p-1" align="start">
+          <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
             {MODEL_OPTIONS.map(option => (
               <button
                 key={option.value}
                 type="button"
+                title={option.label}
                 onClick={() => {
                   handleModelChange(option.value);
                   setTimeout(() => setModelPopoverOpen(false), 0);
                 }}
                 className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-md text-sm hover:bg-muted',
+                  'w-full truncate rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted',
                   imageModel === option.value && 'bg-muted font-medium'
                 )}
               >
@@ -567,6 +617,11 @@ export function AgentProposalCard({
               gptImageQuality: value.quality,
               gptImageStyle: value.style,
               gptImageBackground: value.background,
+              banana3Feature: banana3Supported
+                ? (value.background === 'transparent' && (prev.banana3Feature ?? 'standard') === 'standard' && activeOutputFormat === 'png'
+                  ? 'transparent'
+                  : (value.background !== 'transparent' && prev.banana3Feature === 'transparent' ? 'standard' : prev.banana3Feature))
+                : prev.banana3Feature,
             }))}
             variant="outline"
             size="xs"
@@ -603,6 +658,29 @@ export function AgentProposalCard({
       </div>
       )}
 
+      {!hideControls && (
+        <div className="mb-3">
+          <Banana3Controls
+            compact
+            model={imageModel}
+            outputFormat={activeOutputFormat}
+            banana3Feature={activeBanana3Feature}
+            gptImageBackground={layout.gptImageBackground}
+            hasReferenceImages={selectedIds.length > 0}
+            disabled={busy}
+            onOutputFormatChange={(fmt) => setLayout(prev => ({ ...prev, gptImageOutputFormat: fmt }))}
+            onBanana3FeatureChange={(feature) => setLayout(prev => ({ ...prev, banana3Feature: feature }))}
+            onBackgroundChange={(bg) => setLayout(prev => ({ ...prev, gptImageBackground: bg }))}
+            onResetOutputSizeForUpscale={() => setLayout(prev => ({ ...prev, outputSize: normalizeBanana3UpscaleSize(prev.outputSize), customSize: undefined }))}
+          />
+          {svgRefsBlocked && (
+            <p role="alert" className="mt-1.5 text-xs text-destructive">
+              {t('imageGen.svgI2iBlockedNotice')}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">
           {autoLayoutLocked ? t('agent.proposalAutoLayout') : `${displaySizeLabel} · ${currentAspectLabel}`}
@@ -617,7 +695,7 @@ export function AgentProposalCard({
             size="sm"
             data-agent-approve=""
             onClick={handleApprove}
-            disabled={busy || overLimit || prompt.trim().length === 0}
+            disabled={busy || overLimit || svgRefsBlocked || (isBanana3Upscale ? selectedIds.length === 0 : prompt.trim().length === 0)}
             className="gap-1"
           >
             <Check className="h-3.5 w-3.5" />

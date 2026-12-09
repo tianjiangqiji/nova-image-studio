@@ -27,6 +27,7 @@ const BACKEND_FILES = [
 // 后端目录列表。视频插件运行时与已安装的插件包都要进部署包——
 // 少了 plugin-runtime 服务直接起不来，少了 plugins 视频 tab 会变成「未安装插件」。
 const BACKEND_DIRS = [
+  { src: path.join(BACKEND_DIR, 'providers'), dest: 'providers' },
   { src: path.join(BACKEND_DIR, 'plugin-runtime'), dest: 'plugin-runtime' },
   { src: path.join(BACKEND_DIR, 'plugins'), dest: 'plugins' },
 ];

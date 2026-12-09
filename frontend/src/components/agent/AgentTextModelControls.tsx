@@ -29,9 +29,9 @@ export function AgentTextModelControls({ models, modelId, effectiveModel, onMode
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <Popover open={modelOpen} onOpenChange={setModelOpen}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-8 min-w-0 max-w-[min(13rem,55vw)] gap-1.5 sm:max-w-[18rem]')} disabled={disabled} title={t('agent.textModelTitle')} aria-label={t('agent.textModelTitle')}>
+        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-8 min-w-0 max-w-[min(15rem,60vw)] gap-1.5 sm:max-w-[20rem]')} disabled={disabled} title={t('agent.textModelTitle')} aria-label={t('agent.textModelTitle')}>
           <Bot className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate text-xs">{modelLabel}</span>
+          <span className="truncate text-xs" title={modelLabel}>{modelLabel}</span>
           <ChevronDown className="size-3 shrink-0 opacity-70" aria-hidden />
         </PopoverTrigger>
         <PopoverContent side="top" align="start" collisionPadding={12} className="max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto p-1.5">

@@ -18,11 +18,15 @@ import {
   getSizeOptions,
   getSupportsTemperature,
   normalizeCustomImageSize,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   sanitizeLayoutForModel,
   supportsAutoLayout,
+  supportsBanana3Features,
   supportsCustomSize,
   supportsGptImageAdvancedParams,
   PARALLEL_COUNT_VALUES,
+  type Banana3Feature,
   type GptImageAdvancedParams,
   type ParallelCount,
 } from '@/lib/model-capabilities';
@@ -37,6 +41,7 @@ export type GenerationParamsValue = {
   temperature: number;
   parallelCount: ParallelCount;
   gptImageAdvancedParams: GptImageAdvancedParams;
+  banana3Feature?: Banana3Feature;
 };
 
 type ButtonSize = 'xs' | 'sm';
@@ -71,28 +76,36 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
   }, []);
 
   const model = value.model;
-  const sizeOptions = getSizeOptions(model);
+  const activeBanana3Feature = supportsBanana3Features(model) ? normalizeBanana3Feature(value.banana3Feature) : 'standard';
+  const isBanana3Upscale = activeBanana3Feature === 'upscale';
+  const allSizeOptions = getSizeOptions(model);
+  const sizeOptions = isBanana3Upscale
+    ? allSizeOptions.filter((option) => option.value === '2K' || option.value === '4K' || option.value === '8K')
+    : allSizeOptions;
   const aspectRatioOptions = getAspectRatioOptions(model, value.outputSize);
   const supportsTemperature = getSupportsTemperature(model);
   const supportsAdvancedParams = supportsGptImageAdvancedParams(model);
-  const autoLayoutAvailable = supportsAutoLayout(model);
+  const autoLayoutAvailable = supportsAutoLayout(model) && !isBanana3Upscale;
   const autoLayoutLocked = autoLayoutAvailable && value.outputSize === 'auto';
   const showSizeControl = model !== 'gpt-image-2';
-  const customSizeAvailable = supportsCustomSize(model) && !autoLayoutLocked;
+  const customSizeAvailable = supportsCustomSize(model) && !autoLayoutLocked && !isBanana3Upscale;
   const customSizeMaxSide = getCustomSizeMaxSide(model) || 2048;
   const displaySizeLabel = value.customSize || getOutputSizeLabel(value.outputSize);
   const handleModelChange = (newModel: ModelId) => {
     const nextGpt = getGptImageAdvancedParamsForModel(newModel, value.gptImageAdvancedParams);
+    const nextFeature = supportsBanana3Features(newModel) ? normalizeBanana3Feature(value.banana3Feature) : 'standard';
     const sanitized = sanitizeLayoutForModel(newModel, value.outputSize, value.aspectRatio);
-    const nextCustomSize = supportsCustomSize(newModel) && sanitized.outputSize !== 'auto'
+    const nextOutputSize = nextFeature === 'upscale' ? normalizeBanana3UpscaleSize(sanitized.outputSize) : sanitized.outputSize;
+    const nextCustomSize = supportsCustomSize(newModel) && nextOutputSize !== 'auto'
       ? normalizeCustomImageSize(value.customSize, getCustomSizeMaxSide(newModel))
       : undefined;
     onChange({
       model: newModel,
-      outputSize: sanitized.outputSize,
+      outputSize: nextOutputSize,
       customSize: nextCustomSize,
       aspectRatio: sanitized.aspectRatio,
       gptImageAdvancedParams: nextGpt,
+      banana3Feature: nextFeature,
     });
   };
 
@@ -127,19 +140,23 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
     <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
       {/* 模型选择 */}
       <Popover modal={false} open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={t('params.selectModel')}>
-          <Sparkles className="h-3 w-3" />
-          <span className="shrink-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
+        <PopoverTrigger
+          className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1')}
+          title={MODEL_OPTIONS.find(o => o.value === model)?.label || t('params.selectModel')}
+        >
+          <Sparkles className="h-3 w-3 shrink-0" />
+          <span className="min-w-0 truncate text-[11px]">{MODEL_OPTIONS.find(o => o.value === model)?.label}</span>
         </PopoverTrigger>
-        <PopoverContent className="w-48 p-1" align="start">
+        <PopoverContent className="max-h-72 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto p-1" align="start">
           {MODEL_OPTIONS.map((option) => (
             <button
               key={option.value}
+              title={option.label}
               onClick={() => {
                 handleModelChange(option.value);
                 setTimeout(() => setModelPopoverOpen(false), 0);
               }}
-              className={cn('w-full text-left px-2.5 py-1.5 rounded-md text-sm hover:bg-muted', model === option.value && 'bg-muted font-medium')}
+              className={cn('w-full truncate rounded-md px-2.5 py-1.5 text-left text-sm hover:bg-muted', model === option.value && 'bg-muted font-medium')}
             >
               {option.label}
             </button>
@@ -191,10 +208,14 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
         </Popover>
       )}
 
-      <Popover open={aspectPopoverOpen && !autoLayoutLocked} onOpenChange={(open) => setAspectPopoverOpen(autoLayoutLocked ? false : open)}>
-        <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')} title={autoLayoutLocked ? t('params.autoLockedRatio') : t('params.aspectRatio')} disabled={autoLayoutLocked}>
+      <Popover open={aspectPopoverOpen && !autoLayoutLocked && !isBanana3Upscale} onOpenChange={(open) => setAspectPopoverOpen(autoLayoutLocked || isBanana3Upscale ? false : open)}>
+        <PopoverTrigger
+          className={cn(buttonVariants({ variant: 'outline', size }), 'gap-1')}
+          title={isBanana3Upscale ? t('params.upscaleLockedRatioTitle') : (autoLayoutLocked ? t('params.autoLockedRatio') : t('params.aspectRatio'))}
+          disabled={autoLayoutLocked || isBanana3Upscale}
+        >
           <RectangleHorizontal className="h-3 w-3" />
-          <span className="text-[11px]">{value.aspectRatio}</span>
+          <span className="text-[11px]">{isBanana3Upscale ? t('params.upscaleLockedRatio') : value.aspectRatio}</span>
         </PopoverTrigger>
         <PopoverContent className="w-52 p-1" align="start">
           <div className="grid grid-cols-2 gap-1">

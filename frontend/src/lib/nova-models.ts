@@ -18,12 +18,13 @@ import {
 } from '@/lib/provider-registry';
 
 export type ProviderProtocol = 'google' | 'openai' | 'grok' | 'doubao' | 'alibaba-dashscope';
-export type ImageOutputSize = '512' | '1K' | '2K' | '4K';
+export type ImageOutputSize = '512' | '1K' | '2K' | '4K' | '8K';
 export type BuiltinImagePresetId =
   | 'gemini-2.5-flash-image'
   | 'gemini-3-pro-image-preview'
   | 'gemini-3.1-flash-image-preview'
   | 'gemini-3.1-flash-lite-image'
+  | 'gemini-nano-banana-3'
   | 'antigravity-gemini-image'
   | 'gpt-image-2'
   | 'gpt-image-2.6'
@@ -177,6 +178,16 @@ export const BUILTIN_IMAGE_PRESETS: Record<BuiltinImagePresetId, BuiltinImagePre
     maxRefImages: 14,
     maxOutputSize: '1K',
     supportsAdvancedParams: false,
+  },
+  'gemini-nano-banana-3': {
+    id: 'gemini-nano-banana-3',
+    protocol: 'google',
+    name: 'Banana 3',
+    modelId: 'gemini-nano-banana-3',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    maxRefImages: 14,
+    maxOutputSize: '8K',
+    supportsAdvancedParams: true,
   },
   'antigravity-gemini-image': {
     id: 'antigravity-gemini-image',
@@ -355,7 +366,7 @@ function isBuiltinImagePresetId(value: unknown): value is BuiltinImagePresetId {
 }
 
 function normalizeImageOutputSize(value: unknown, fallback: ImageOutputSize): ImageOutputSize {
-  return value === '512' || value === '1K' || value === '2K' || value === '4K'
+  return value === '512' || value === '1K' || value === '2K' || value === '4K' || value === '8K'
     ? value
     : fallback;
 }
@@ -363,6 +374,8 @@ function normalizeImageOutputSize(value: unknown, fallback: ImageOutputSize): Im
 function inferBuiltinPresetId(raw: Partial<ImageModelConfig>): BuiltinImagePresetId {
   const candidate = raw.builtinPreset || raw.id || raw.modelId;
   if (isBuiltinImagePresetId(candidate)) return candidate;
+  const rawModelId = String(raw.modelId || '');
+  if (/^(?:gemini-)?nano-banana-3/i.test(rawModelId)) return 'gemini-nano-banana-3';
   const protocol = String(raw.protocol || '').trim();
   if (protocol === 'google') return 'gemini-3-pro-image-preview';
   if (protocol === 'grok') return 'grok-imagine-image';
@@ -406,7 +419,9 @@ function normalizeImageModelConfig(raw: Partial<ImageModelConfig>): ImageModelCo
         : preset.maxRefImages;
     })(),
     maxOutputSize,
-    supportsAdvancedParams: protocol === 'openai'
+    supportsAdvancedParams: (protocol === 'openai'
+      || presetId === 'gemini-nano-banana-3'
+      || /^(?:gemini-)?nano-banana-3/i.test(String(raw.modelId || '')))
       ? (typeof raw.supportsAdvancedParams === 'boolean' ? raw.supportsAdvancedParams : preset.supportsAdvancedParams)
       : false,
   };
@@ -523,7 +538,7 @@ function getInitialRegistry(): NovaModelRegistry {
 
 function isGeminiImageModelId(modelId: string): boolean {
   const id = String(modelId || '').toLowerCase();
-  return id.includes('gemini') && id.includes('image');
+  return (id.includes('gemini') && id.includes('image')) || id.includes('nano-banana');
 }
 
 function isGptImageModelId(modelId: string): boolean {
@@ -552,6 +567,7 @@ export function resolveDerivedImageProtocol(
   explicitProtocol?: ProviderProtocol,
 ): ProviderProtocol {
   if (explicitProtocol) return explicitProtocol;
+  if (presetId === 'gemini-nano-banana-3' || /^(?:gemini-)?nano-banana-3/i.test(modelId)) return 'google';
   if (presetId.startsWith('grok-') || /grok-imagine-image|grok-imagine-edit/.test(modelId.toLowerCase())) return 'grok';
   if (presetId.startsWith('doubao') || modelId.toLowerCase().includes('seedream')) return 'doubao';
   if (presetId.startsWith('alibaba') || /qwen-image|^wan2/.test(modelId.toLowerCase())) return 'alibaba-dashscope';
@@ -613,7 +629,9 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
             ? Math.floor(Number(entry.maxRefImages))
             : defaultMaxRefs,
           maxOutputSize: entry.maxOutputSize || preset.maxOutputSize,
-          supportsAdvancedParams: protocol === 'openai'
+          supportsAdvancedParams: (protocol === 'openai'
+            || presetId === 'gemini-nano-banana-3'
+            || /^(?:gemini-)?nano-banana-3/i.test(entry.modelId))
             ? (typeof entry.supportsAdvancedParams === 'boolean'
               ? entry.supportsAdvancedParams
               : preset.supportsAdvancedParams)
@@ -726,6 +744,8 @@ export function getImageModelOutputSizes(model: ImageModelConfig): ImageOutputSi
   }
 
   switch (model.maxOutputSize) {
+    case '8K':
+      return ['1K', '2K', '4K', '8K'];
     case '4K':
       return ['1K', '2K', '4K'];
     case '2K':

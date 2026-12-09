@@ -1,11 +1,11 @@
 import type { LayoutSpec } from '@/lib/layout-spec';
-import type { GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
+import type { Banana3Feature, GptImageOutputFormat, GptImageBackground, GptImageQuality, GptImageStyle } from '@/lib/model-capabilities';
 import { makeStoredBlobRef, deleteStoredBlobs, type ImageDownloadProgressItem } from '@/lib/image-downloader';
 import { openImageDb, IMG_STORE } from '@/lib/image-db';
 import { decodeSvgSourceValue, isLikelySvgMarkup } from '@/lib/svg-preview';
 
 export type Mode = 'text-to-image' | 'image-to-image' | 'prompt-gallery';
-export type OutputSize = 'auto' | '512' | '1K' | '2K' | '4K';
+export type OutputSize = 'auto' | '512' | '1K' | '2K' | '4K' | '8K';
 export type AspectRatio = 'auto' | '1:1' | '1:4' | '1:8' | '2:3' | '3:2' | '3:4' | '4:1' | '4:3' | '4:5' | '5:4' | '8:1' | '9:16' | '16:9' | '21:9';
 
 export interface RefImageData {
@@ -42,6 +42,7 @@ export interface StoredJob {
   gptImageStyle?: GptImageStyle;
   gptImageBackground?: GptImageBackground;
   gptImageOutputFormat?: GptImageOutputFormat;
+  banana3Feature?: Banana3Feature;
   created_at: string;
   error?: string;
   networkError?: boolean;

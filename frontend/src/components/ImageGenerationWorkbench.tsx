@@ -7,12 +7,12 @@ import { ArrowUp, CloudUpload, FileText, ImagePlus, Info, LayoutTemplate, Loader
 import { AttachmentChips } from './AttachmentChips';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { QuickPromptDialog } from '@/components/QuickPromptDialog';
 import { PromptOptimizeDialog } from '@/components/PromptOptimizeDialog';
 import { AgentAssetPickerDialog, AgentTextAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { GenerationParamsBar, type GenerationParamsValue } from '@/components/GenerationParamsBar';
+import { Banana3Controls } from '@/components/Banana3Controls';
 import { LayoutSpecDialog } from '@/components/layout/LayoutSpecDialog';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { streamPromptOptimize, type StreamPromptOptimizeHandle } from '@/lib/prompt-optimize-client';
@@ -32,11 +32,15 @@ import {
   getValidOutputSizes,
   normalizeCustomImageSize,
   normalizeModel,
+  normalizeBanana3Feature,
+  normalizeBanana3UpscaleSize,
   sanitizeLayoutForModel,
+  supportsBanana3Features,
   supportsCustomSize,
   supportsReferenceImages,
   supportsGptImageMarkup,
-  supportsNativeImageOutput,
+  supportsNativeSvgOutput,
+  type Banana3Feature,
   type GptImageOutputFormat,
   type GptImageAdvancedParams,
   type GptImageBackground,
@@ -104,6 +108,7 @@ interface ImageGenerationWorkbenchProps {
     gptImageStyle?: GptImageStyle;
     gptImageBackground?: GptImageBackground;
     gptImageOutputFormat?: GptImageOutputFormat;
+    banana3Feature?: Banana3Feature;
     parallelCount?: ParallelCount;
     refImages?: RefImageData[];
     gptImageMarkup?: GptImageMarkup;
@@ -167,6 +172,7 @@ export function ImageGenerationWorkbench({
   const [parallelCount, setParallelCount] = useState<ParallelCount>(1);
   const [settingsReady, setSettingsReady] = useState(false);
   const [outputFormat, setOutputFormat] = useState<'png' | 'svg'>('png');
+  const [banana3Feature, setBanana3Feature] = useState<Banana3Feature>('standard');
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -196,9 +202,13 @@ export function ImageGenerationWorkbench({
   const aspectRatioOptions = useMemo(() => getAspectRatioOptions(model, outputSize), [model, outputSize]);
   const currentMode: WorkbenchMode = pendingFiles.length > 0 ? 'image-to-image' : 'text-to-image';
   const autoLayoutLocked = outputSize === 'auto';
-  const nativeOutputSupported = supportsNativeImageOutput(model);
+  const nativeOutputSupported = supportsNativeSvgOutput(model);
   const activeOutputFormat = nativeOutputSupported ? outputFormat : 'png';
-  const svgReferencesUnsupported = activeOutputFormat === 'svg' && pendingFiles.length > 0;
+  const banana3Supported = supportsBanana3Features(model);
+  const activeBanana3Feature: Banana3Feature = banana3Supported && activeOutputFormat !== 'svg' ? normalizeBanana3Feature(banana3Feature) : 'standard';
+  const isBanana3Upscale = banana3Supported && activeBanana3Feature === 'upscale';
+  const effectiveOutputSize: OutputSize = isBanana3Upscale ? normalizeBanana3UpscaleSize(outputSize) : outputSize;
+  const svgReferencesUnsupported = activeOutputFormat === 'svg' && !banana3Supported && pendingFiles.length > 0;
   const markupSupported = supportsGptImageMarkup(model) && activeOutputFormat === 'png';
   const activeMarkup = markupSupported && gptImageMarkup?.referenceId === pendingFiles[0]?.id
     ? gptImageMarkup : undefined;
@@ -212,6 +222,7 @@ export function ImageGenerationWorkbench({
   const disabledMessage = t('imageGen.disabledMessage');
 
   const handleParamsChange = useCallback((patch: Partial<GenerationParamsValue>) => {
+    const nextModel = patch.model ?? model;
     if (patch.model !== undefined) {
       setModel(patch.model);
       if (!supportsReferenceImages(patch.model)) {
@@ -229,8 +240,18 @@ export function ImageGenerationWorkbench({
     if (patch.aspectRatio !== undefined) setAspectRatio(patch.aspectRatio);
     if (patch.temperature !== undefined) setTemperature(patch.temperature);
     if (patch.parallelCount !== undefined) setParallelCount(patch.parallelCount);
-    if (patch.gptImageAdvancedParams !== undefined) setGptImageAdvancedParams(patch.gptImageAdvancedParams);
-  }, []);
+    if (patch.banana3Feature !== undefined) setBanana3Feature(patch.banana3Feature);
+    if (patch.gptImageAdvancedParams !== undefined) {
+      setGptImageAdvancedParams(patch.gptImageAdvancedParams);
+      if (supportsBanana3Features(nextModel)) {
+        if (patch.gptImageAdvancedParams.background === 'transparent' && banana3Feature === 'standard' && activeOutputFormat === 'png') {
+          setBanana3Feature('transparent');
+        } else if (patch.gptImageAdvancedParams.background !== 'transparent' && banana3Feature === 'transparent') {
+          setBanana3Feature('standard');
+        }
+      }
+    }
+  }, [activeOutputFormat, banana3Feature, model]);
 
   useEffect(() => {
     if (!textareaRef.current) return;
@@ -271,14 +292,20 @@ export function ImageGenerationWorkbench({
         ? initialData.parallelCount
         : (saved.parallelCount && PARALLEL_COUNT_VALUES.includes(saved.parallelCount) ? saved.parallelCount : 1);
 
+      const nextOutputFormat = (useInitial ? initialData?.gptImageOutputFormat : saved.gptImageOutputFormat) === 'svg' ? 'svg' : 'png';
+      const nextBanana3Feature: Banana3Feature = nextOutputFormat === 'svg'
+        ? 'standard'
+        : normalizeBanana3Feature(useInitial ? initialData?.banana3Feature : saved.banana3Feature);
+
       setModel(nextModel);
-      setOutputSize(nextOutputSize);
+      setOutputSize(supportsBanana3Features(nextModel) && nextBanana3Feature === 'upscale' ? normalizeBanana3UpscaleSize(nextOutputSize) : nextOutputSize);
       setCustomSize(nextCustomSize);
       setAspectRatio(nextAspectRatio);
       setTemperature(nextTemperature);
       setGptImageAdvancedParams(nextAdvancedParams);
       setParallelCount(nextParallelCount);
-      setOutputFormat((useInitial ? initialData?.gptImageOutputFormat : saved.gptImageOutputFormat) === 'svg' ? 'svg' : 'png');
+      setOutputFormat(nextOutputFormat);
+      setBanana3Feature(nextBanana3Feature);
       if (useInitial) {
         // 任务里存的提示词已含构图段落，恢复时剥掉，避免再次提交时重复拼接
         const restoredPrompt = initialData?.layoutSpec ? stripLayoutSection(initialData.prompt || '') : (initialData?.prompt || '');
@@ -307,6 +334,7 @@ export function ImageGenerationWorkbench({
     if (!settingsReady) return;
     saveJsonToStorage(WORKBENCH_SETTINGS_KEY, {
       gptImageOutputFormat: activeOutputFormat,
+      banana3Feature: activeBanana3Feature,
       model,
       outputSize,
       customSize,
@@ -317,7 +345,7 @@ export function ImageGenerationWorkbench({
       gptImageBackground: gptImageAdvancedParams.background,
       parallelCount,
     });
-  }, [model, outputSize, customSize, aspectRatio, temperature, gptImageAdvancedParams, parallelCount, settingsReady, activeOutputFormat]);
+  }, [model, outputSize, customSize, aspectRatio, temperature, gptImageAdvancedParams, parallelCount, settingsReady, activeOutputFormat, activeBanana3Feature]);
 
   const handleOptimize = useCallback(() => {
     const textModel = requireDefaultConfiguredTextModel('promptOptimize');
@@ -661,18 +689,23 @@ export function ImageGenerationWorkbench({
   }, [currentMode, layoutSpec, prompt]);
 
   const handleSubmit = () => {
-    const finalPrompt = composePromptWithLayout(prompt, layoutSpec);
-    if (!finalPrompt.trim() || disabled || loading || svgReferencesUnsupported) return;
+    const finalPrompt = isBanana3Upscale ? '' : composePromptWithLayout(prompt, layoutSpec);
+    if (disabled || loading || svgReferencesUnsupported) return;
+    if (isBanana3Upscale) {
+      if (pendingFiles.length === 0) return;
+    } else if (!finalPrompt.trim()) {
+      return;
+    }
 
     const modelWithBilling = model;
-    const carriedLayoutSpec = layoutSpec && !isLayoutSpecEmpty(layoutSpec) ? layoutSpec : undefined;
+    const carriedLayoutSpec = !isBanana3Upscale && layoutSpec && !isLayoutSpecEmpty(layoutSpec) ? layoutSpec : undefined;
     if (pendingFiles.length > 0) {
       onSubmitImage({
         prompt: finalPrompt,
         files: pendingFiles,
         gptImageMarkup: activeMarkup,
-        outputSize,
-        customSize,
+        outputSize: effectiveOutputSize,
+        customSize: isBanana3Upscale ? undefined : customSize,
         aspectRatio,
         temperature,
         model: modelWithBilling,
@@ -682,11 +715,12 @@ export function ImageGenerationWorkbench({
         parallelCount,
         layoutSpec: carriedLayoutSpec,
         gptImageOutputFormat: activeOutputFormat,
+        banana3Feature: activeBanana3Feature,
       });
     } else {
       onSubmitText({
         prompts: [finalPrompt],
-        outputSize,
+        outputSize: effectiveOutputSize,
         customSize,
         aspectRatio,
         temperature,
@@ -697,12 +731,13 @@ export function ImageGenerationWorkbench({
         parallelCount,
         layoutSpec: carriedLayoutSpec,
         gptImageOutputFormat: activeOutputFormat,
+        banana3Feature: activeBanana3Feature,
       });
     }
 
     setPendingFiles([]);
     setGptImageMarkup(undefined);
-    setPrompt('');
+    if (!isBanana3Upscale) setPrompt('');
     setUploadError(null);
     setLayoutSpec(null);
     onDraftConsumed?.();
@@ -800,7 +835,7 @@ export function ImageGenerationWorkbench({
   };
 
   const hasLayout = !isLayoutSpecEmpty(layoutSpec);
-  const canSubmit = (prompt.trim().length > 0 || hasLayout) && !disabled && !loading && !svgReferencesUnsupported;
+  const canSubmit = (isBanana3Upscale ? pendingFiles.length > 0 : (prompt.trim().length > 0 || hasLayout)) && !disabled && !loading && !svgReferencesUnsupported;
   const canClear = prompt.trim().length > 0 || pendingFiles.length > 0 || hasLayout;
 
   return (
@@ -911,34 +946,45 @@ export function ImageGenerationWorkbench({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i')}
+              disabled={isBanana3Upscale}
+              placeholder={isBanana3Upscale
+                ? t('imageGen.banana3UpscalePlaceholder')
+                : (pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i'))}
               rows={3}
-              className="resize-none rounded-none border-0 bg-transparent px-3 pt-3 placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0 sm:px-4 sm:pt-4"
+              className={cn(
+                'resize-none rounded-none border-0 bg-transparent px-3 pt-3 placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0 sm:px-4 sm:pt-4',
+                isBanana3Upscale && 'cursor-not-allowed opacity-60',
+              )}
             />
 
-            <div className="px-3 pt-2 pb-2 sm:px-4">
+            <div className="space-y-1.5 px-3 pt-2 pb-2 sm:px-4">
               <GenerationParamsBar
-                value={{ model, outputSize, customSize, aspectRatio, temperature, parallelCount, gptImageAdvancedParams }}
+                value={{ model, outputSize: effectiveOutputSize, customSize, aspectRatio, temperature, parallelCount, gptImageAdvancedParams, banana3Feature: activeBanana3Feature }}
                 onChange={handleParamsChange}
+              />
+              <Banana3Controls
+                model={model}
+                outputFormat={activeOutputFormat}
+                banana3Feature={activeBanana3Feature}
+                gptImageBackground={gptImageAdvancedParams.background}
+                hasReferenceImages={pendingFiles.length > 0}
+                onOutputFormatChange={setOutputFormat}
+                onBanana3FeatureChange={setBanana3Feature}
+                onBackgroundChange={(bg) => setGptImageAdvancedParams((prev) => ({ ...prev, background: bg }))}
+                onResetOutputSizeForUpscale={() => setOutputSize((prev) => normalizeBanana3UpscaleSize(prev))}
               />
             </div>
 
             <div role="group" aria-label={t('imageGen.toolbarAriaLabel')} className="flex w-full flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4">
-              <Button variant="ghost" size="icon" onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
+              <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
                 <Zap className="w-4 h-4" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
+              <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
                 <FileText className="w-4 h-4" />
               </Button>
               <Button variant="ghost" size="icon" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
                 <Save className="w-4 h-4" />
               </Button>
-              {nativeOutputSupported && (
-                <label className="flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap px-1 text-[11px] text-foreground">
-                  <Switch size="sm" variant="neutral" checked={outputFormat === 'svg'} onCheckedChange={checked => setOutputFormat(checked ? 'svg' : 'png')} aria-label={t('imageGen.svgAriaLabel')} />
-                  {t('imageGen.nativeSvgLabel')}
-                </label>
-              )}
               <div
                 className={cn(
                   'flex items-center rounded-md',
@@ -967,7 +1013,7 @@ export function ImageGenerationWorkbench({
                   </Button>
                 )}
               </div>
-              <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim()} title={t('imageGen.optimizePromptTitle')}>
+              <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim() || isBanana3Upscale} title={t('imageGen.optimizePromptTitle')}>
                 <Sparkles className="w-4 h-4" />
               </Button>
               <Button variant="outline" size="icon" onClick={handleClearDraft} disabled={!canClear} title={t('imageGen.clearDraftTitle')}>

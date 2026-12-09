@@ -16,6 +16,7 @@ import {
 import { getLocale, t } from '@/lib/i18n';
 import { AGENT_CDP_TOOLS, isAgentCdpTool, normalizeCdpToolName } from '@/lib/agent-cdp-tools';
 import {
+  normalizeBanana3Feature,
   normalizeGptImageBackground,
   normalizeGptImageQuality,
   normalizeGptImageStyle,
@@ -298,7 +299,9 @@ function parseProposalArguments(raw: string): AgentProposal | null {
     const ids = Array.isArray(parsed.referenced_image_ids)
       ? parsed.referenced_image_ids.filter((id): id is string => typeof id === 'string')
       : [];
-    if (prompt.trim().length === 0) return null;
+    const banana3Feature = normalizeBanana3Feature(typeof parsed.banana3_feature === 'string' ? parsed.banana3_feature : undefined);
+    const gptImageOutputFormat = parsed.output_format === 'svg' ? 'svg' : 'png';
+    if (prompt.trim().length === 0 && !(banana3Feature === 'upscale' && ids.length > 0)) return null;
 
     const requestedAspectRatio = typeof parsed.requested_aspect_ratio === 'string' && parsed.requested_aspect_ratio.trim().length > 0
       ? canonicalizeAspectRatio(parsed.requested_aspect_ratio)
@@ -336,7 +339,7 @@ function parseProposalArguments(raw: string): AgentProposal | null {
 
     return {
       action,
-      prompt,
+      prompt: banana3Feature === 'upscale' ? '' : prompt,
       reason,
       referencedImageIds: ids,
       productKey,
@@ -349,6 +352,8 @@ function parseProposalArguments(raw: string): AgentProposal | null {
       gptImageQuality,
       gptImageStyle,
       gptImageBackground,
+      gptImageOutputFormat,
+      banana3Feature,
       requestedModelId,
     };
   } catch {

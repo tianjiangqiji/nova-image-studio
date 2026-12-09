@@ -83,7 +83,12 @@ import { requireDefaultConfiguredTextModel } from "@/lib/model-endpoints";
 import { buildSimpleProxyTextRequestBody, handleSimpleTextStreamEvent } from "@/lib/nova-proxy-text";
 import { readSseStream } from "@/lib/sse-stream-parser";
 import { MODEL_IMAGE_LIMITS } from "@/lib/gemini-config";
-import { normalizeModel } from "@/lib/model-capabilities";
+import {
+  normalizeBanana3Feature,
+  normalizeModel,
+  supportsBanana3Features,
+  supportsNativeSvgOutput,
+} from "@/lib/model-capabilities";
 import type { PromptWithKey } from "@/lib/prompt-gallery-data";
 import { duplicateCanvasSelection } from "./utils/canvas-clipboard";
 import { arrangeCanvasNodes, layoutCanvasGraph, type CanvasArrangeMode } from "./utils/canvas-layout";
@@ -397,6 +402,12 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     setNodes((current) => current.some((node) => node.id === imported.node.id) ? current : [...current, imported.node]);
   }), [projectId]);
   const [connections, setConnections] = useState<CanvasConnection[]>(() => project?.connections ?? []);
+  const latestNodesRef = useRef(nodes);
+  const latestConnectionsRef = useRef(connections);
+  useEffect(() => {
+    latestNodesRef.current = nodes;
+    latestConnectionsRef.current = connections;
+  }, [connections, nodes]);
   const [viewport, setViewport] = useState<ViewportTransform>(() => project?.viewport ?? { x: 0, y: 0, k: 1 });
   const [backgroundMode, setBackgroundMode] = useState(project?.backgroundMode ?? "lines");
   const [showImageInfo, setShowImageInfo] = useState(project?.showImageInfo ?? false);
@@ -1436,15 +1447,24 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     }
     const limit = getConfigReferenceLimit(node);
     const config = node.metadata?.genConfig ?? defaultConfig;
+    const normalizedModel = normalizeModel(config.model);
+    const outputFormat = supportsNativeSvgOutput(normalizedModel) && config.gptImageOutputFormat === "svg" ? "svg" : "png";
+    const banana3Supported = supportsBanana3Features(normalizedModel);
+    const isUpscale = banana3Supported && outputFormat !== "svg" && normalizeBanana3Feature(config.banana3Feature) === "upscale";
+    const svgRefsBlocked = outputFormat === "svg" && !banana3Supported && context.imageCount > 0;
     const reason = !context.routeValid
       ? tr("canvas.routeInvalid")
-      : !context.prompt.trim()
-        ? tr("canvas.promptEmpty")
-        : limit.exceeded
-          ? tr("canvas.refLimitExceededShort")
-          : busyNodeIds.includes(node.id)
-            ? tr("canvas.generating")
-            : undefined;
+      : svgRefsBlocked
+        ? tr("canvas.svgI2iBlockedToast")
+        : isUpscale && context.imageCount === 0
+          ? tr("canvas.banana3UpscaleNeedRef")
+          : !isUpscale && !context.prompt.trim()
+            ? tr("canvas.promptEmpty")
+            : limit.exceeded
+              ? tr("canvas.refLimitExceededShort")
+              : busyNodeIds.includes(node.id)
+                ? tr("canvas.generating")
+                : undefined;
     return { node, valid: !reason, reason, imageCount: Number(config.count) || 1 };
   }), [busyNodeIds, connections, defaultConfig, effectiveVideoConfig, getConfigReferenceLimit, nodes, selectedConfigNodes, tr, validateVideoSubmission]);
 
@@ -1539,6 +1559,62 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     [busyNodeIds, collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, tr, validateVideoSubmission],
   );
 
+  const applyGeneratedImages = useCallback((nodeId: string, images: CanvasGeneratedImage[], options?: { prompt?: string; sourceNodeId?: string }) => {
+    const first = images[0];
+    if (!first) return;
+    const baseNode = latestNodesRef.current.find((item) => item.id === nodeId);
+    const firstSize = fitNodeSize(first.width, first.height, 360, 360);
+    const upstreamSourceId = options?.sourceNodeId
+      || latestConnectionsRef.current.find((conn) => conn.toNodeId === nodeId)?.fromNodeId
+      || "";
+    const extraNodes: CanvasNodeData[] = [];
+    const extraConnections: CanvasConnection[] = [];
+    if (images.length > 1 && baseNode) {
+      const baseTitle = baseNode.title || "";
+      let offsetY = firstSize.height + 48;
+      images.slice(1).forEach((img, index) => {
+        const layerSize = fitNodeSize(img.width, img.height, 360, 360);
+        const layerNode = createImageNode(
+          { x: baseNode.position.x, y: baseNode.position.y + offsetY },
+          {
+            title: tr("canvas.banana3LayerTitle", { title: baseTitle || nodeId, index: index + 2 }),
+            width: layerSize.width,
+            height: layerSize.height,
+            metadata: {
+              ...storedToMetadata(img, { prompt: options?.prompt ?? baseNode.metadata?.prompt }),
+              generationTaskId: baseNode.metadata?.generationTaskId,
+              generationStartedAt: baseNode.metadata?.generationStartedAt,
+            },
+          },
+        );
+        offsetY += layerSize.height + 48;
+        extraNodes.push(layerNode);
+        if (upstreamSourceId) {
+          extraConnections.push({ id: nanoid(), fromNodeId: upstreamSourceId, toNodeId: layerNode.id });
+        }
+      });
+    }
+    setNodes((prev) => [
+      ...prev.map((node) => (node.id === nodeId
+        ? {
+          ...node,
+          width: firstSize.width,
+          height: firstSize.height,
+          metadata: {
+            ...node.metadata,
+            ...storedToMetadata(first, { prompt: options?.prompt ?? node.metadata?.prompt }),
+            generationTaskId: node.metadata?.generationTaskId,
+            generationStartedAt: node.metadata?.generationStartedAt,
+          },
+        }
+        : node)),
+      ...extraNodes,
+    ]);
+    if (extraConnections.length > 0) {
+      setConnections((prev) => [...prev, ...extraConnections]);
+    }
+  }, [createImageNode, tr]);
+
   // 对单个结果图片节点启动独立生成任务（提交 + 轮询）。
   const startNodeGeneration = useCallback(
     async (nodeId: string, promptText: string, referenceImages: ReferenceImage[], genConfig: CanvasGenerationConfig, sourceNodeId: string) => {
@@ -1562,10 +1638,8 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         }, controller.signal);
 
         if (controller.signal.aborted) return;
-        const image = images[0];
-        if (image) {
-          const size = fitNodeSize(image.width, image.height, 360, 360);
-          setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, width: size.width, height: size.height, metadata: { ...node.metadata, ...storedToMetadata(image, { prompt: promptText }), generationTaskId: node.metadata?.generationTaskId, generationStartedAt: node.metadata?.generationStartedAt } } : node)));
+        if (images.length > 0) {
+          applyGeneratedImages(nodeId, images, { prompt: promptText, sourceNodeId });
         }
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -1588,7 +1662,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         if (!hasActive) setBusy(sourceNodeId, false);
       }
     },
-    [nodes, onRequireApiKey, setBusy, tr],
+    [applyGeneratedImages, nodes, onRequireApiKey, setBusy, tr],
   );
 
   const applyGeneratedImage = useCallback((nodeId: string, image: CanvasGeneratedImage, prompt?: string) => {
@@ -1620,8 +1694,20 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       const count = genConfig.count;
       const context = buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText);
       if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
-      if (!context.prompt.trim()) { showToast(tr("canvas.enterPromptToast"), "info"); return; }
       const model = normalizeModel(genConfig.model);
+      const outputFormat = supportsNativeSvgOutput(model) && genConfig.gptImageOutputFormat === "svg" ? "svg" : "png";
+      const banana3Supported = supportsBanana3Features(model);
+      const isUpscale = banana3Supported && outputFormat !== "svg" && normalizeBanana3Feature(genConfig.banana3Feature) === "upscale";
+      if (outputFormat === "svg" && !banana3Supported && context.imageCount > 0) {
+        showToast(tr("canvas.svgI2iBlockedToast"), "error");
+        return;
+      }
+      if (isUpscale) {
+        if (context.imageCount === 0) { showToast(tr("canvas.banana3UpscaleNeedRef"), "info"); return; }
+      } else if (!context.prompt.trim()) {
+        showToast(tr("canvas.enterPromptToast"), "info");
+        return;
+      }
       const maxReferenceImages = typeof MODEL_IMAGE_LIMITS[model]?.max === "number" ? MODEL_IMAGE_LIMITS[model].max : 1;
 
       if (maxReferenceImages <= 0 && context.imageCount > 0) {
@@ -1718,7 +1804,20 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           ? buildNodeGenerationContext(sourceNode.id, nodes, connections, promptText)
           : { prompt: promptText, referenceImages: [], textCount: 0, imageCount: 0, routeValid: true };
         if (!context.routeValid) { showToast(tr("canvas.routeInvalidToast"), "error"); return; }
-        if (!context.prompt.trim()) { showToast(tr("canvas.cannotGetPrompt"), "info"); return; }
+        const retryModel = normalizeModel(genConfig.model);
+        const retryOutputFormat = supportsNativeSvgOutput(retryModel) && genConfig.gptImageOutputFormat === "svg" ? "svg" : "png";
+        const retryBanana3Supported = supportsBanana3Features(retryModel);
+        const retryUpscale = retryBanana3Supported && retryOutputFormat !== "svg" && normalizeBanana3Feature(genConfig.banana3Feature) === "upscale";
+        if (retryOutputFormat === "svg" && !retryBanana3Supported && context.imageCount > 0) {
+          showToast(tr("canvas.svgI2iBlockedToast"), "error");
+          return;
+        }
+        if (retryUpscale) {
+          if (context.imageCount === 0) { showToast(tr("canvas.banana3UpscaleNeedRef"), "info"); return; }
+        } else if (!context.prompt.trim()) {
+          showToast(tr("canvas.cannotGetPrompt"), "info");
+          return;
+        }
         const hydrated = await hydrateNodeGenerationContext(context);
         void startNodeGeneration(node.id, hydrated.prompt || promptText, hydrated.referenceImages, genConfig, sourceNode?.id ?? "");
       })();
@@ -1760,7 +1859,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           const image = result.images[0];
           activeGenerationsRef.current.get(node.id)?.abort();
           activeGenerationsRef.current.delete(node.id);
-          applyGeneratedImage(node.id, image);
+          applyGeneratedImages(node.id, result.images);
           showToast(image.cacheStatus === "cached" ? tr("canvas.fetchedResultToast") : tr("canvas.origUnavailableRetrying"), image.cacheStatus === "cached" ? "success" : "info");
           return;
         }
@@ -1775,7 +1874,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         showToast(tr("canvas.fetchProgressFailedToast"), "error");
       }
     },
-    [applyGeneratedImage, patchNode, showToast, tr],
+    [applyGeneratedImages, patchNode, showToast, tr],
   );
 
   // 已完成任务的图片缓存失败时，在后台按递增间隔继续取回；刷新页面后 pending 节点也会进入这里。
@@ -1906,8 +2005,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           if (controller.signal.aborted) return;
 
           if (result.status === "completed" && result.images?.length) {
-            const image = result.images[0];
-            applyGeneratedImage(node.id, image);
+            applyGeneratedImages(node.id, result.images);
             return;
           }
           if (result.status === "failed" || result.status === "expired") {
@@ -1923,7 +2021,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           }, controller.signal);
 
           if (controller.signal.aborted) return;
-          if (images[0]) applyGeneratedImage(node.id, images[0]);
+          if (images.length > 0) applyGeneratedImages(node.id, images);
         } catch {
           if (controller.signal.aborted) return;
           patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.recoverStateFailed") } }));

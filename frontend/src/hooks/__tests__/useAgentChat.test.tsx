@@ -58,22 +58,26 @@ vi.mock('@/lib/settings-storage', () => ({
   saveJsonToStorage: vi.fn(),
 }));
 vi.mock('@/lib/uuid', () => ({ generateUUID: vi.fn(() => 'generated-message-id') }));
-vi.mock('@/lib/model-capabilities', () => ({
-  getGptImageAdvancedParamsForModel: vi.fn(() => ({ quality: 'auto', style: 'auto', background: 'auto' })),
-  resolveAgentModel: vi.fn(),
-  getAspectRatioOptions: vi.fn(() => [{ value: '1:1' }]),
-  getCustomSizeMaxSide: vi.fn(() => 2048),
-  getSupportsTemperature: vi.fn(() => false),
-  getValidOutputSizes: vi.fn(() => ['1K']),
-  normalizeCustomImageSize: vi.fn((value: string | undefined) => value),
-  normalizeModel: vi.fn((value: string) => value),
-  sanitizeLayoutForModel: vi.fn(),
-  resolveSubmitLayout: vi.fn((_model: string, outputSize: string, aspectRatio: string) => ({ outputSize, aspectRatio })),
-  supportsCustomSize: vi.fn(() => false),
-  supportsGptImageAdvancedParams: vi.fn(() => false),
-  PARALLEL_COUNT_VALUES: [1, 2, 3, 4],
-  CUSTOM_IMAGE_SIZE_LIMITS: { multiple: 16, maxAspectRatio: 3, minPixels: 655360, maxPixels: 8294400 },
-}));
+vi.mock('@/lib/model-capabilities', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/model-capabilities')>();
+  return {
+    ...actual,
+    getGptImageAdvancedParamsForModel: vi.fn(() => ({ quality: 'auto', style: 'auto', background: 'auto' })),
+    resolveAgentModel: vi.fn(),
+    getAspectRatioOptions: vi.fn(() => [{ value: '1:1' }]),
+    getCustomSizeMaxSide: vi.fn(() => 2048),
+    getSupportsTemperature: vi.fn(() => false),
+    getValidOutputSizes: vi.fn(() => ['1K']),
+    normalizeCustomImageSize: vi.fn((value: string | undefined) => value),
+    normalizeModel: vi.fn((value: string) => value),
+    sanitizeLayoutForModel: vi.fn(),
+    resolveSubmitLayout: vi.fn((_model: string, outputSize: string, aspectRatio: string) => ({ outputSize, aspectRatio })),
+    supportsCustomSize: vi.fn(() => false),
+    supportsGptImageAdvancedParams: vi.fn(() => false),
+    PARALLEL_COUNT_VALUES: [1, 2, 3, 4],
+    CUSTOM_IMAGE_SIZE_LIMITS: { multiple: 16, maxAspectRatio: 3, minPixels: 655360, maxPixels: 8294400 },
+  };
+});
 vi.mock('@/lib/nova-models', () => ({
   MODEL_REGISTRY_UPDATED_EVENT: 'nova-model-registry-updated',
   getCompleteImageModels: vi.fn(() => []),
