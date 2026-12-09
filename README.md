@@ -53,7 +53,7 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
 <table width="100%">
   <tr>
     <td width="180" align="center" valign="middle">
-      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>88API<br>Token Aggregation Platform</b></a>
+      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><img src="docs/images/88api-logo.jpg" alt="88API 聚合平台" width="160"></a>
     </td>
     <td valign="middle">
       An all-in-one multi-model API platform operated by a Hong Kong company, with unified text, image, speech and video APIs and high-quality DeepSeek compute.<br>
@@ -72,21 +72,26 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
   </tr>
   <tr>
     <td width="180" align="center" valign="middle">
-      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>OrcaRouter</b></a>
+      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/orcarouter-logo-wide-dark.png"><img src="docs/images/orcarouter-logo-wide.png" alt="OrcaRouter · 200+ models, one API key" width="160"></picture></a>
     </td>
     <td valign="middle">
       A multi-model API gateway with 200+ models, intelligent routing, free model pools and OpenAI-compatible access. Register through the referral link to support continued project maintenance.<br>
       <a href="https://www.orcarouter.ai/models" target="_blank" rel="noopener noreferrer">Model Catalog</a> · <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>Referral sign-up / Get a Key →</b></a>
     </td>
   </tr>
+  <tr>
+    <td colspan="2"><hr></td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://mozhenzhen.com/go/nova-image-studio" target="_blank" rel="noopener noreferrer"><img src="docs/images/mozhenzhen-logo.png" alt="Mozhenzhen 模真真 · Channel Ratings" width="160"></a>
+    </td>
+    <td valign="middle">
+      Partner Pick · Mozhenzhen — before you buy AI, check price, authenticity and reviews: 2000+ models · 350K+ channels compared, 5000+ relays verified, 1200+ sellers ranked, free credit updated daily. Always free and data-driven; Mozhenzhen sells no AI service.<br>
+      <a href="https://mozhenzhen.com/go/nova-image-studio" target="_blank" rel="noopener noreferrer"><b>Check before you buy →</b></a>
+    </td>
+  </tr>
 </table>
-
-<details>
-<summary>About 88API</summary>
-
-Thank you to **88API Token Aggregation Platform** for sponsoring this project! Operated by a Hong Kong company, 88API is an all-in-one multi-model API platform for developers, creators and AI application users. Its unified interface connects text, image, speech and video models for AI coding, translation, content creation, voiceovers, image generation and video generation. It provides high-quality DeepSeek compute, supports major international payment methods, offers invoices and delivers enterprise-grade service stability. [Register through the exclusive link](https://88api.net/register?aff=90gU) to receive bonus credit!
-
-</details>
 
 ---
 

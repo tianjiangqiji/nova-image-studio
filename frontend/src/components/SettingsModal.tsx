@@ -484,6 +484,14 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
 
           <TabsContent value="models" className="min-h-0 overflow-y-auto p-4 sm:p-6 mt-0 space-y-4">
             <div className="flex flex-wrap items-center justify-end gap-2">
+              <a
+                href="https://mozhenzhen.com/go/nova-image-studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mr-auto max-w-full text-left text-xs font-normal leading-snug text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+              >
+                {t('provider.relayHint')}
+              </a>
               {providersLocked ? (
                 <span className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-700 dark:text-amber-300">
                   <Lock className="w-3.5 h-3.5" />

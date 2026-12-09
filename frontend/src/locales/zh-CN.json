@@ -289,6 +289,7 @@
   "provider": {
     "lockedBadge": "已锁定内置供应商",
     "addCustom": "添加供应商",
+    "relayHint": "不知道如何选中转站？前往「模真真」渠道评分中心，先查真假、比价格、看口碑 →",
     "builtinProviders": "内置供应商",
     "addBuiltin": "添加内置供应商",
     "collapseBuiltin": "收起",

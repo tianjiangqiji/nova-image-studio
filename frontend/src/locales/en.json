@@ -289,6 +289,7 @@
   "provider": {
     "lockedBadge": "Built-in Providers Locked",
     "addCustom": "Add Provider",
+    "relayHint": "Not sure which API relay to choose? Check price, authenticity and reviews at Mozhenzhen first →",
     "builtinProviders": "Built-in Providers",
     "addBuiltin": "Add Built-in Provider",
     "collapseBuiltin": "Collapse",

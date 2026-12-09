@@ -53,7 +53,7 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 <table width="100%">
   <tr>
     <td width="180" align="center" valign="middle">
-      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><b>88API<br>Token聚合平台</b></a>
+      <a href="https://88api.net/register?aff=90gU" target="_blank" rel="noopener noreferrer"><img src="docs/images/88api-logo.jpg" alt="88API 聚合平台" width="160"></a>
     </td>
     <td valign="middle">
       香港企业运营的一站式多模型 API 平台，统一接入文本、图片、语音与视频模型，提供高质量 DeepSeek 算力。<br>
@@ -72,21 +72,26 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
   </tr>
   <tr>
     <td width="180" align="center" valign="middle">
-      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>OrcaRouter</b></a>
+      <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/orcarouter-logo-wide-dark.png"><img src="docs/images/orcarouter-logo-wide.png" alt="OrcaRouter · 200+ 模型统一接入" width="160"></picture></a>
     </td>
     <td valign="middle">
       多模型 API 路由网关，聚合 200+ 模型，提供智能路由与免费模型池，支持 OpenAI 兼容接入。通过推荐链接注册可支持项目持续维护。<br>
       <a href="https://www.orcarouter.ai/models" target="_blank" rel="noopener noreferrer">模型目录</a> · <a href="https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71" target="_blank" rel="noopener noreferrer"><b>推荐注册 / 获取 Key →</b></a>
     </td>
   </tr>
+  <tr>
+    <td colspan="2"><hr></td>
+  </tr>
+  <tr>
+    <td width="180" align="center" valign="middle">
+      <a href="https://mozhenzhen.com/go/nova-image-studio" target="_blank" rel="noopener noreferrer"><img src="docs/images/mozhenzhen-logo.png" alt="模真真 Mozhenzhen · 渠道评分中心" width="160"></a>
+    </td>
+    <td valign="middle">
+      合作推荐 · 模真真 —— 买 AI 别花冤枉钱，买前先查价格、真假与口碑：2000+ 模型 · 35 万+ 渠道同台比价，5000+ 中转站验真，1200+ 号商可查价，免费额度每日更新。全部免费，排名只看数据，模真真自己不卖任何 AI 服务。<br>
+      <a href="https://mozhenzhen.com/go/nova-image-studio" target="_blank" rel="noopener noreferrer"><b>先去模真真查一查 →</b></a>
+    </td>
+  </tr>
 </table>
-
-<details>
-<summary>88API 平台介绍</summary>
-
-感谢 **88API Token聚合平台** 赞助了本项目！88API 是一家由香港企业运营并且主要面向开发者、创作者与 AI 应用用户的一站式多模型 API 平台，通过统一接口接入文本、图片、语音和视频模型，覆盖 AI 编程、智能翻译、内容创作、配音、图像生成、视频生成等常见工作流。提供高质量 DeepSeek 算力，支持国际主流付款方式，可提供发票，提供企业级稳定服务。通过[专属链接注册](https://88api.net/register?aff=90gU)可以获取赠送额度！
-
-</details>
 
 ---
 
