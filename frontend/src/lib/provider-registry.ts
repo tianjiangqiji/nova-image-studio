@@ -131,8 +131,13 @@ export const TEXT_PROTOCOL_OPTIONS: { value: TextProviderProtocol; label: string
   { value: 'google-gemini', label: getTextProviderLabel('google-gemini') },
 ];
 
+export function isMiniMaxH3Image(modelId: string): boolean {
+  return /^minimax-h3-image(?:-highspeed)?$/i.test(modelId);
+}
+
 export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinImagePresetId {
   const id = String(modelId || '').toLowerCase();
+  if (isMiniMaxH3Image(id)) return 'minimax-h3-image';
   if (/^(?:gemini-)?nano-banana-3(?:-c|-tokens)?$/.test(id)) {
     return 'gemini-nano-banana-3';
   }
@@ -167,6 +172,7 @@ export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinIm
 
 export function guessModelUses(modelId: string): ModelUse[] {
   const id = String(modelId || '').toLowerCase();
+  if (isMiniMaxH3Image(id)) return ['image'];
   const uses: ModelUse[] = [];
   const isVideo = /sora|kling|runway|luma|\bveo\b|imagine-video|[-_/]video|seedance|minimax-h3/.test(id);
   const isAudio = /\btts\b|whisper|speech|\baudio\b/.test(id);

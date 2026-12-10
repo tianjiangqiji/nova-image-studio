@@ -1,6 +1,7 @@
 const { GoogleGeminiProvider } = require('./google-gemini-provider');
 const { Banana3Provider } = require('./banana3-provider');
 const { OpenAiImageProvider } = require('./openai-image-provider');
+const { MiniMaxH3ImageProvider } = require('./minimax-h3-image-provider');
 const { GrokImageProvider } = require('./grok-image-provider');
 const { DoubaoImageProvider } = require('./doubao-provider');
 const { AlibabaDashScopeProvider } = require('./alibaba-dashscope-provider');
@@ -12,6 +13,7 @@ function createImageRouter(deps) {
   const google = new GoogleGeminiProvider(deps);
   const banana3 = new Banana3Provider(deps);
   const openai = new OpenAiImageProvider(deps);
+  const minimax = new MiniMaxH3ImageProvider(deps);
   const grok = new GrokImageProvider(deps);
   const doubao = new DoubaoImageProvider(deps);
   const dashscope = new AlibabaDashScopeProvider(deps);
@@ -19,7 +21,7 @@ function createImageRouter(deps) {
   function resolveProvider(request = {}) {
     switch (request.protocol) {
       case 'openai':
-        return openai;
+        return MiniMaxH3ImageProvider.matches(request.model) ? minimax : openai;
       case 'grok':
         return grok;
       case 'doubao':
