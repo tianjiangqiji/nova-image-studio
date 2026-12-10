@@ -24,6 +24,7 @@ Nova Studio is an AI video/image generation workbench for individuals and small 
 
 - **Image models** and text models are configured separately, each with its own API key and base URL
 - You define the model list and endpoints yourself; the backend routes by protocol and passes your parameters through
+- For MiniMax H3 text-to-image, add an image model in Settings with the compatible image protocol, a MiniMax API key, and the regional base URL (`https://api.minimax.io` or `https://api.minimax.cn`). Enter `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` as the model ID.
 - All client configuration lives in the browser's localStorage
 - Text models support Google (`generateContent`) and OpenAI (Responses protocol)
 - **Bilingual UI (English / 简体中文)**: automatically detects system language on first startup (`zh*` → Simplified Chinese, all others → English), with a 1-click switcher directly in the workspace header/sidebar (no Settings menu required) and dedicated dictionaries under `frontend/src/locales/`
