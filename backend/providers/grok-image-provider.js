@@ -36,7 +36,7 @@ class GrokImageProvider extends BaseImageProvider {
     const payload = {
       model: request.model,
       prompt: request.prompt,
-      response_format: 'url',
+      ...(!request.omitResponseFormat ? { response_format: 'url' } : {}),
       ...(stream ? { stream: true } : {}),
       ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
       ...(resolution ? { resolution } : {}),

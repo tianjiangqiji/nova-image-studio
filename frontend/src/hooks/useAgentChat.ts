@@ -1706,6 +1706,7 @@ export function useAgentChat(sessionId = 'default') {
         gptImageBackground: params.gptImageBackground,
         gptImageOutputFormat: outputFormat,
         banana3Feature,
+        ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
         parallelCount: params.parallelCount,
         images: references,
       });

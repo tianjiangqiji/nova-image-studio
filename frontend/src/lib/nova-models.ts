@@ -48,6 +48,7 @@ export interface ImageModelConfig {
   maxRefImages: number;
   maxOutputSize: ImageOutputSize;
   supportsAdvancedParams: boolean;
+  omitResponseFormat?: boolean;
 }
 
 export interface TextModelConfig {
@@ -70,6 +71,7 @@ export interface BuiltinImagePreset {
   maxRefImages: number;
   maxOutputSize: ImageOutputSize;
   supportsAdvancedParams: boolean;
+  omitResponseFormat?: boolean;
 }
 
 export interface DefaultModels {
@@ -424,6 +426,7 @@ function normalizeImageModelConfig(raw: Partial<ImageModelConfig>): ImageModelCo
       || /^(?:gemini-)?nano-banana-3/i.test(String(raw.modelId || '')))
       ? (typeof raw.supportsAdvancedParams === 'boolean' ? raw.supportsAdvancedParams : preset.supportsAdvancedParams)
       : false,
+    ...(raw.omitResponseFormat === true ? { omitResponseFormat: true } : {}),
   };
 }
 
@@ -636,6 +639,7 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
               ? entry.supportsAdvancedParams
               : preset.supportsAdvancedParams)
             : false,
+          ...(entry.omitResponseFormat === true ? { omitResponseFormat: true } : {}),
         });
         imageProviderNames.push(provider.name);
       }

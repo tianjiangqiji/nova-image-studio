@@ -110,6 +110,7 @@ export async function submitNodeGeneration(args: {
     gptImageBackground: args.config.gptImageBackground,
     gptImageOutputFormat: prepared.gptImageOutputFormat,
     banana3Feature: prepared.banana3Feature,
+    ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
     parallelCount: 1,
     images: imageRefs,
   });
@@ -190,6 +191,7 @@ export async function generateCanvasImages(args: {
     gptImageBackground: args.config.gptImageBackground,
     gptImageOutputFormat: prepared.gptImageOutputFormat,
     banana3Feature: prepared.banana3Feature,
+    ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
     parallelCount: args.config.count,
     images: imageRefs,
   });

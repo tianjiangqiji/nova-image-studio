@@ -443,5 +443,52 @@ describe('provider registry', () => {
     expect(next.find((m) => m.modelId === 'qwen/qwen3.8-max')?.name).toBe('千问主力');
     expect(next.find((m) => m.modelId === 'openai/gpt-5.4')?.textProtocol).toBe('openai-responses');
   });
+
+  it('preserves omitResponseFormat across provider derivation and registry persistence', () => {
+    saveRegistry({
+      providers: [{
+        id: 'prov_gpt',
+        name: 'OpenAI',
+        kind: 'openai-compatible',
+        apiKey: 'test-key',
+        baseUrl: 'https://api.openai.com/v1',
+        models: [
+          {
+            id: 'row_1',
+            modelId: 'gpt-image-1',
+            name: 'GPT Image 1',
+            uses: ['image'],
+            omitResponseFormat: true,
+          },
+          {
+            id: 'row_2',
+            modelId: 'gpt-image-2',
+            name: 'GPT Image 2',
+            uses: ['image'],
+          },
+        ],
+      }],
+      imageModels: [],
+      textModels: [],
+      defaults: {
+        textToImage: '',
+        imageToImage: '',
+        reversePrompt: '',
+        agent: '',
+        promptOptimize: '',
+        layoutSpec: '',
+        imageDescribe: '',
+        sliceDecomposition: '',
+        sliceReconstruct: '',
+        sliceImageEdit: '',
+      },
+    });
+
+    const loaded = loadRegistry();
+    expect(loaded.providers?.[0].models[0].omitResponseFormat).toBe(true);
+    expect(loaded.providers?.[0].models[1].omitResponseFormat).toBeUndefined();
+    expect(loaded.imageModels.find((m) => m.modelId === 'gpt-image-1')?.omitResponseFormat).toBe(true);
+    expect(loaded.imageModels.find((m) => m.modelId === 'gpt-image-2')?.omitResponseFormat).toBeUndefined();
+  });
 });
 

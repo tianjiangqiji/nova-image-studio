@@ -8,6 +8,7 @@ const test = require('node:test');
 
 const { Banana3Provider } = require('../providers/banana3-provider');
 const { GoogleGeminiProvider } = require('../providers/google-gemini-provider');
+const { GrokImageProvider } = require('../providers/grok-image-provider');
 const { OpenAiImageProvider } = require('../providers/openai-image-provider');
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
@@ -87,6 +88,42 @@ test('OSS OpenAiImageProvider sets response_format=url for regular GPT models an
     images: [],
   }, '3:4').body);
   assert.equal(antiBody.response_format, 'b64_json');
+
+  const omittedJson = JSON.parse(provider.createRequestInit('key', {
+    model: 'gpt-image-1',
+    mode: 'text-to-image',
+    prompt: 'icon',
+    images: [],
+    omitResponseFormat: true,
+  }, '1024x1024').body);
+  assert.equal('response_format' in omittedJson, false);
+
+  const omittedEditForm = provider.createRequestInit('key', {
+    model: 'gpt-image-1',
+    mode: 'image-to-image',
+    prompt: 'refine',
+    images: [{ data: PNG, mimeType: 'image/png' }],
+    omitResponseFormat: true,
+  }, '1024x1024').body;
+  assert.equal(omittedEditForm.has('response_format'), false);
+
+  const omittedAnti = JSON.parse(provider.createRequestInit('key', {
+    model: 'gemini-3.1-flash-image',
+    mode: 'text-to-image',
+    prompt: 'poster',
+    images: [],
+    omitResponseFormat: true,
+  }, '3:4').body);
+  assert.equal('response_format' in omittedAnti, false);
+
+  const grokProvider = new GrokImageProvider();
+  const grokOmitted = JSON.parse(grokProvider.createRequestInit('key', {
+    model: 'grok-imagine-image',
+    mode: 'text-to-image',
+    prompt: 'icon',
+    omitResponseFormat: true,
+  }).body);
+  assert.equal('response_format' in grokOmitted, false);
 });
 
 test('OSS Banana 3 matches IDs and handles 8K, thinkingLevel, upscale, multi-layer and SVG_LAYERING end-to-end', async t => {

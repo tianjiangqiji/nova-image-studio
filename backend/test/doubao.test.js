@@ -73,4 +73,6 @@ test('buildDoubaoImagePayload 图生图走 image 参数且默认去水印', () =
   const t2i = buildDoubaoImagePayload({ model: 'm', prompt: 'p', images: [] }, undefined);
   assert.equal('image' in t2i, false);
   assert.equal('size' in t2i, false);
+  const omitted = buildDoubaoImagePayload({ model: 'm', prompt: 'p', images: [], omitResponseFormat: true }, undefined);
+  assert.equal('response_format' in omitted, false);
 });

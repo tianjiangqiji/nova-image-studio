@@ -338,7 +338,10 @@
     "textDescChat": "OpenAI 兼容 Chat Completions；不支持原生联网搜索",
     "textDescAnthropic": "Claude Messages；支持原生联网搜索",
     "textDescGemini": "Google Gemini v1beta；支持原生 Google Search",
-    "textDescResponses": "OpenAI Responses；支持原生联网搜索"
+    "textDescResponses": "OpenAI Responses；支持原生联网搜索",
+    "imageModelSettings": "图片模型设置",
+    "omitResponseFormat": "不传 response_format 参数",
+    "omitResponseFormatDesc": "开启后请求生图/图生图接口时不传 response_format，由上游按默认格式返回（适用于官方 GPT Image 或报 Unknown parameter: 'response_format' 的接口）。"
   },
   "backup": {
     "warningTitle": "正在处理数据，请勿关闭页面",

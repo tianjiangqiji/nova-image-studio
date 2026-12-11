@@ -389,6 +389,7 @@ export async function submitTextToImage(
         gptImageBackground: effectiveBackground,
         gptImageOutputFormat: input.gptImageOutputFormat,
         banana3Feature,
+        ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
         parallelCount: input.parallelCount,
         images: [],
       });
@@ -490,6 +491,7 @@ export async function submitImageToImage(
       gptImageBackground: effectiveBackground,
       gptImageOutputFormat: input.gptImageOutputFormat,
       banana3Feature,
+      ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
       parallelCount: input.parallelCount,
       images: imageReferences,
       gptImageMarkup: markup ? { data: markup.dataUrl.split(',')[1], mimeType: 'image/png' } : undefined,

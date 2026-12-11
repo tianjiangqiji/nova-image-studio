@@ -89,7 +89,7 @@ class OpenAiImageProvider extends BaseImageProvider {
       formData.append('model', request.model);
       formData.append('prompt', prompt);
       formData.append('n', '1');
-      if (!nativeOutput) formData.append('response_format', 'url');
+      if (!nativeOutput && !request.omitResponseFormat) formData.append('response_format', 'url');
       if (stream) {
         formData.append('stream', 'true');
         if (partialImages > 0) formData.append('partial_images', String(partialImages));
@@ -132,12 +132,12 @@ class OpenAiImageProvider extends BaseImageProvider {
         background: advancedParams.background,
         output_format: request.gptImageOutputFormat || 'png',
       } : {}),
-      ...(!antigravityGemini && !nativeOutput ? { response_format: 'url' } : {}),
+      ...(!antigravityGemini && !nativeOutput && !request.omitResponseFormat ? { response_format: 'url' } : {}),
       ...(antigravityGemini ? {
         ...(resolvedSize ? { aspect_ratio: resolvedSize } : {}),
         ...(antigravityQuality ? { quality: antigravityQuality } : {}),
         ...(antigravityImageSize ? { imageSize: antigravityImageSize, image_size: antigravityImageSize } : {}),
-        response_format: 'b64_json',
+        ...(!request.omitResponseFormat ? { response_format: 'b64_json' } : {}),
       } : {}),
       ...(nativeOutput ? { n: 1, stream: false } : {}),
       ...(request.gptImageOutputFormat === 'gif' ? {

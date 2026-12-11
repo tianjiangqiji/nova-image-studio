@@ -39,6 +39,7 @@ export interface ProviderModelEntry {
   maxRefImages?: number;
   maxOutputSize?: ImageOutputSize;
   supportsAdvancedParams?: boolean;
+  omitResponseFormat?: boolean;
 }
 
 export interface ProviderConfig {
@@ -432,6 +433,7 @@ export function normalizeProviderModelEntry(raw: Partial<ProviderModelEntry> | n
     maxRefImages: raw?.maxRefImages,
     maxOutputSize: raw?.maxOutputSize,
     supportsAdvancedParams: raw?.supportsAdvancedParams,
+    ...(raw?.omitResponseFormat === true ? { omitResponseFormat: true } : {}),
   };
 }
 
@@ -613,6 +615,7 @@ export function migrateLegacyProviders(
       if (!current.uses.includes('image')) current.uses.push('image');
       current.imageConfigId = model.id;
       current.builtinPreset = model.builtinPreset;
+      if (model.omitResponseFormat) current.omitResponseFormat = true;
       continue;
     }
     provider.models.push({
@@ -625,6 +628,7 @@ export function migrateLegacyProviders(
       maxRefImages: model.maxRefImages,
       maxOutputSize: model.maxOutputSize,
       supportsAdvancedParams: model.supportsAdvancedParams,
+      ...(model.omitResponseFormat ? { omitResponseFormat: true } : {}),
     });
   }
 

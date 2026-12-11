@@ -1165,6 +1165,9 @@ function validateCreatePayload(body) {
 
   validateGptImageMarkup(body);
   body.gptImageOutputFormat = validateImageOutput(body);
+  if (body.omitResponseFormat !== undefined && typeof body.omitResponseFormat !== 'boolean') {
+    throw new Error('omitResponseFormat 参数无效');
+  }
 
   const isBanana3Upscale = isBanana3 && body.banana3Feature === 'upscale' && body.gptImageOutputFormat !== 'svg';
   if (isBanana3Upscale) {
@@ -1205,6 +1208,7 @@ function createTask(body, req) {
     gptImageOutputFormat: body.gptImageOutputFormat,
     gifFrameCount: body.gifFrameCount,
     gifFrameDurationMs: body.gifFrameDurationMs,
+    ...(body.omitResponseFormat ? { omitResponseFormat: true } : {}),
     parallelCount: body.parallelCount,
     images: body.images.map(img => ({ mimeType: img.mimeType })),
   };

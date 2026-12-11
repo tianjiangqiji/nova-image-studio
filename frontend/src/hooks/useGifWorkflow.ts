@@ -463,6 +463,7 @@ export function useGifWorkflow(scope?: string): UseGifWorkflowResult {
           gptImageQuality: advancedParams.quality,
           gptImageStyle: advancedParams.style,
           gptImageBackground: advancedParams.background,
+          ...(provider.omitResponseFormat ? { omitResponseFormat: true } : {}),
           parallelCount: 1,
           images: template ? buildImageReferences(template, refsForSubmit) : [],
         });

@@ -338,7 +338,10 @@
     "textDescChat": "OpenAI-compatible Chat Completions; native web search not supported",
     "textDescAnthropic": "Claude Messages; supports native web search",
     "textDescGemini": "Google Gemini v1beta; supports native Google Search",
-    "textDescResponses": "OpenAI Responses; supports native web search"
+    "textDescResponses": "OpenAI Responses; supports native web search",
+    "imageModelSettings": "Image model settings",
+    "omitResponseFormat": "Omit response_format",
+    "omitResponseFormatDesc": "Omit response_format on image generation/edit requests so the upstream uses its default output format (for official GPT Image or endpoints rejecting response_format)."
   },
   "backup": {
     "warningTitle": "Processing data — do not close this page",

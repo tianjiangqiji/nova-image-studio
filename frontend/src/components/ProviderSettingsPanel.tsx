@@ -691,6 +691,44 @@ export function ProviderSettingsPanel({
                             </PopoverContent>
                           </Popover>
                         )}
+                        {isImage && (
+                          <Popover>
+                            <PopoverTrigger
+                              aria-label={`${entry.name} · ${t('provider.imageModelSettings')}`}
+                              title={t('provider.imageModelSettings')}
+                              className={`mr-2 inline-flex size-8 items-center justify-center rounded-md hover:bg-muted ${
+                                entry.omitResponseFormat ? 'text-primary' : ''
+                              }`}
+                            >
+                              <Settings2 className="size-4" aria-hidden />
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-[min(22rem,calc(100vw-2rem))] space-y-3 p-4 text-left whitespace-normal">
+                              <p className="font-medium">{t('provider.imageModelSettings')}</p>
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="space-y-1">
+                                  <div className="text-sm font-medium">{t('provider.omitResponseFormat')}</div>
+                                  <p className="text-xs leading-relaxed text-muted-foreground">
+                                    {t('provider.omitResponseFormatDesc')}
+                                  </p>
+                                </div>
+                                <Switch
+                                  aria-label={t('provider.omitResponseFormat')}
+                                  checked={Boolean(entry.omitResponseFormat)}
+                                  onCheckedChange={(checked) => {
+                                    updateSelected((current) => ({
+                                      ...current,
+                                      models: current.models.map((item) => (
+                                        providerModelRowId(item) === rowId
+                                          ? { ...item, omitResponseFormat: checked || undefined }
+                                          : item
+                                      )),
+                                    }));
+                                  }}
+                                />
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        )}
                         <button
                           type="button"
                           className="whitespace-nowrap text-xs text-destructive hover:underline"

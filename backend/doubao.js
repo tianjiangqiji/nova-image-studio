@@ -85,7 +85,7 @@ function buildDoubaoImagePayload(request, size) {
   const payload = {
     model: request.model,
     prompt: request.prompt,
-    response_format: 'url',
+    ...(!request.omitResponseFormat ? { response_format: 'url' } : {}),
     watermark: false,
   };
   if (size) payload.size = size;

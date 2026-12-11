@@ -53,6 +53,7 @@ export interface CreateNovaTaskInput {
   gifFrameCount?: number;
   gifFrameDurationMs?: number;
   gptImageMarkup?: ImageReference;
+  omitResponseFormat?: boolean;
   parallelCount: number;
   images: ImageReference[];
 }
@@ -306,7 +307,7 @@ export async function checkModelsAvailability(
   }
 }
 
-export function resolveImageTaskProvider(modelId: string): { apiKey: string; baseUrl: string; protocol: ProviderProtocol; modelId: string } {
+export function resolveImageTaskProvider(modelId: string): { apiKey: string; baseUrl: string; protocol: ProviderProtocol; modelId: string; omitResponseFormat?: boolean } {
   const registry = loadRegistry();
   const model = getImageModelById(registry, modelId);
   if (!model) throw new Error(t('errors.imageModelNotFound', { modelId }));
@@ -316,6 +317,7 @@ export function resolveImageTaskProvider(modelId: string): { apiKey: string; bas
     baseUrl: normalizedBaseUrl,
     protocol: model.protocol,
     modelId: model.modelId,
+    ...(model.omitResponseFormat ? { omitResponseFormat: true } : {}),
   };
 }
 
