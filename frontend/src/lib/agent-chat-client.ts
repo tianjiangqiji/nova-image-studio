@@ -6,6 +6,7 @@ import {
   getAgentSystemInstructions,
   getAgentCdpSystemSuffix,
   getAgentImageDescribePrompt,
+  buildAgentVideoUnderstandingPrompt,
   PROPOSE_IMAGE_ACTION_TOOL,
   extractProductLinks,
   normalizeProductKey,
@@ -35,6 +36,15 @@ import { agentReasoningRequestFields, type AgentReasoningEffort } from '@/lib/ag
 const AGENT_GPT_REQUEST_MAX_ATTEMPTS = 3;
 const AGENT_CHAT_ATTEMPT_TIMEOUT_MS = 45_000;
 const AGENT_IMAGE_DESCRIBE_ATTEMPT_TIMEOUT_MS = 20_000;
+const AGENT_VIDEO_UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60_000;
+const AGENT_VIDEO_DESCRIBE_ATTEMPT_TIMEOUT_MS = 8 * 60_000;
+
+/** 下发给模型的消息文本：附带视频理解隐藏上下文（界面聊天气泡不显示）。 */
+function getAgentModelMessageText(message: AgentMessage): string {
+  const videoContext = message.videoContext?.trim();
+  if (!videoContext) return message.text;
+  return `${message.text}\n\n${videoContext}`;
+}
 
 class AgentRequestTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -157,11 +167,12 @@ export function buildAgentSystemInstructions(catalog: AgentCatalogEntry[], model
 
 function buildInputMessages(history: AgentMessage[]) {
   return history
-    .filter(message => message.role !== 'system-note' && message.role !== 'context-divider' && message.text.trim().length > 0)
-    .map(message => (
+    .map(message => ({ message, text: getAgentModelMessageText(message) }))
+    .filter(({ message, text }) => message.role !== 'system-note' && message.role !== 'context-divider' && text.trim().length > 0)
+    .map(({ message, text }) => (
       message.role === 'user'
-        ? { role: 'user' as const, content: [{ type: 'input_text' as const, text: message.text }] }
-        : { role: 'assistant' as const, content: [{ type: 'output_text' as const, text: message.text }] }
+        ? { role: 'user' as const, content: [{ type: 'input_text' as const, text }] }
+        : { role: 'assistant' as const, content: [{ type: 'output_text' as const, text }] }
     ));
 }
 
@@ -169,20 +180,22 @@ function buildChatMessages(history: AgentMessage[], instructions: string) {
   return [
     { role: 'system' as const, content: instructions },
     ...history
-      .filter(message => message.role !== 'system-note' && message.role !== 'context-divider' && message.text.trim().length > 0)
-      .map(message => ({
+      .map(message => ({ message, text: getAgentModelMessageText(message) }))
+      .filter(({ message, text }) => message.role !== 'system-note' && message.role !== 'context-divider' && text.trim().length > 0)
+      .map(({ message, text }) => ({
         role: message.role === 'user' ? 'user' as const : 'assistant' as const,
-        content: message.text,
+        content: text,
       })),
   ];
 }
 
 function buildAnthropicMessages(history: AgentMessage[]) {
   return history
-    .filter(message => message.role !== 'system-note' && message.role !== 'context-divider' && message.text.trim().length > 0)
-    .map(message => ({
+    .map(message => ({ message, text: getAgentModelMessageText(message) }))
+    .filter(({ message, text }) => message.role !== 'system-note' && message.role !== 'context-divider' && text.trim().length > 0)
+    .map(({ message, text }) => ({
       role: message.role === 'user' ? 'user' as const : 'assistant' as const,
-      content: [{ type: 'text' as const, text: message.text }],
+      content: [{ type: 'text' as const, text }],
     }));
 }
 
@@ -191,10 +204,11 @@ function buildGeminiContents(history: AgentMessage[], instructions: string) {
     { role: 'user', parts: [{ text: instructions }] },
   ];
   for (const message of history) {
-    if (message.role === 'system-note' || message.role === 'context-divider' || message.text.trim().length === 0) continue;
+    const text = getAgentModelMessageText(message);
+    if (message.role === 'system-note' || message.role === 'context-divider' || text.trim().length === 0) continue;
     contents.push({
       role: message.role === 'user' ? 'user' : 'model',
-      parts: [{ text: message.text }],
+      parts: [{ text }],
     });
   }
   return contents;
@@ -1026,6 +1040,93 @@ async function requestImageDescription(
   const data = await response.json().catch(() => null);
   if (!data) return '';
   return extractTextOutput(protocol, data).trim();
+}
+
+/** 上传视频到上游 Files API（purpose=user_data），返回 file_id。 */
+export async function uploadAgentVideoFile(
+  apiKey: string,
+  baseUrl: string,
+  file: File,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!apiKey || !baseUrl) throw new Error(t('agent.errors.needVideoModel'));
+  return runAgentRequestWithRetry(async attemptSignal => {
+    const form = new FormData();
+    form.append('purpose', 'user_data');
+    form.append('file', file, file.name);
+    const response = await fetch('/api/nova/proxy/files', {
+      method: 'POST',
+      headers: {
+        'x-nova-base-url': baseUrl,
+        'x-nova-api-key': apiKey,
+      },
+      body: form,
+      signal: attemptSignal,
+    });
+    if (!response.ok) throw await readHttpError(response);
+    const data = await response.json().catch(() => null) as {
+      id?: unknown;
+      file?: { id?: unknown };
+      error?: { message?: string };
+    } | null;
+    if (data?.error?.message) throw new Error(data.error.message);
+    const fileId = typeof data?.id === 'string'
+      ? data.id
+      : (typeof data?.file?.id === 'string' ? data.file.id : '');
+    if (!fileId) throw new Error(t('agent.errors.videoUploadFailed'));
+    return fileId;
+  }, signal, AGENT_VIDEO_UPLOAD_ATTEMPT_TIMEOUT_MS);
+}
+
+/**
+ * 用独立的视频理解模型（Responses API + server 端 video_read 工具）分析视频。
+ * 一次请求内由上游完成取帧/音频与作答，返回综合理解文本。
+ */
+export async function describeVideo(
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+  fileId: string,
+  question: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!apiKey || !baseUrl || !model) throw new Error(t('agent.errors.needVideoModel'));
+  const body = {
+    model,
+    tools: [{ type: 'video_read', execution: 'server' }],
+    input: [
+      {
+        role: 'user',
+        content: [
+          { type: 'input_video_reference', execution: 'server', file_id: fileId },
+          { type: 'input_text', text: buildAgentVideoUnderstandingPrompt(question, getLocale()) },
+        ],
+      },
+    ],
+  };
+  return runAgentRequestWithRetry(async attemptSignal => {
+    const response = await fetch('/api/nova/proxy/text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        protocol: 'openai-responses',
+        baseUrl,
+        apiKey,
+        model,
+        stream: false,
+        requestBody: body,
+      }),
+      signal: attemptSignal,
+    });
+    if (!response.ok) throw await readHttpError(response);
+    const data = await response.json().catch(() => null);
+    if (!data) return '';
+    if (typeof data === 'object' && 'error' in data) {
+      const err = (data as { error?: { message?: string } }).error;
+      if (err?.message) throw new Error(err.message);
+    }
+    return extractTextOutput('openai-responses', data).trim();
+  }, signal, AGENT_VIDEO_DESCRIBE_ATTEMPT_TIMEOUT_MS);
 }
 
 function buildAgentRequestBody(

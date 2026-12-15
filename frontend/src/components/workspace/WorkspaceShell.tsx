@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { ImageGenerationWorkbench } from '@/components/ImageGenerationWorkbench';
@@ -17,26 +17,17 @@ import { PromptGallery } from '@/components/PromptGallery';
 import { SettingsModal, type SettingsTab } from '@/components/SettingsModal';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { useQueueStatus } from '@/hooks/useQueueStatus';
-import { useWideMode } from '@/hooks/useWideMode';
 import { useServerTaskPolling } from '@/hooks/useServerTaskPolling';
 import { useWorkspaceJobs } from '@/hooks/useWorkspaceJobs';
-import { WorkspaceHeader, type WorkspaceHeaderRef } from '@/components/workspace/WorkspaceHeader';
-import { WorkspaceModeTabs } from '@/components/workspace/WorkspaceModeTabs';
+import { WorkspaceHeader } from '@/components/workspace/WorkspaceHeader';
+import { MoreToolsPanel, type ToolTabValue } from '@/components/workspace/MoreToolsPanel';
 import { HistoryJobList, type GenerationHistoryFilter, type HistoryClearScope } from '@/components/workspace/results/HistoryJobList';
 import { PromptGalleryAccessDialog, usePromptGalleryAccess } from '@/components/workspace/PromptGalleryAccess';
 import { usePromptGalleryConfig } from '@/hooks/usePromptGalleryConfig';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { ThemeToggle } from '@/components/ThemeToggle';
-import { LanguageToggle } from '@/components/LanguageToggle';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { ArrowLeft, Shuffle, Settings, User, Wallpaper, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { ArrowLeft, Bot, Frame, Grid2X2, Images, LibraryBig, Sparkles } from 'lucide-react';
 import { syncLocaleFromBrowser, useI18n } from '@/lib/i18n';
 import { getNovaTask } from '@/lib/ccode-task-client';
 import { finalizeCompletedServerTask } from '@/lib/workspace-task-service';
@@ -50,10 +41,12 @@ import {
   type SubmitActions,
 } from '@/lib/workspace-task-service';
 import { cn } from '@/lib/utils';
-import { BA_RANDOM_URL, BING_WALLPAPER_URL } from '@/lib/constants';
-import { getActiveAgentSessionId, setActiveAgentSessionId } from '@/lib/agent-sessions';
+import { getActiveAgentSessionId, isAgentSessionStored, setActiveAgentSessionId } from '@/lib/agent-sessions';
 import { setAgentSession } from '@/lib/agent-context-store';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
+
+type WorkspaceTab = 'image-generation' | 'video-generation' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery' | 'tools';
+const TOOL_TABS: readonly ToolTabValue[] = ['image-generation', 'video-generation', 'image-to-slice', 'reverse-prompt', 'gif'];
 
 export function WorkspaceShell() {
   const { t } = useI18n();
@@ -61,7 +54,7 @@ export function WorkspaceShell() {
     syncLocaleFromBrowser();
   }, []);
   const queueStatus = useQueueStatus();
-  const { wideMode, setWideMode, toggleWideMode } = useWideMode();
+  const wideMode = true;
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** 设置弹层打开时停在哪一页。插件凭据的提示条要直达插件页，其余入口都回到模型配置。 */
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('models');
@@ -71,11 +64,22 @@ export function WorkspaceShell() {
   }, []);
   const [missingApiKeyDialogOpen, setMissingApiKeyDialogOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'image-generation' | 'video-generation' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery'>('agent');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('agent');
   // Agent 使用「占满高度、内部滚动」的对话布局
   const isChatTab = activeTab === 'agent';
   const [videoInitialJob, setVideoInitialJob] = useState<PluginJob | null>(null);
   const [agentEditorTask, setAgentEditorTask] = useState<AgentWorkbenchBinding | null>(null);
+  /** 所有主导航/Tab 切换都走这里，保持原来“切换 Tab 时清空 Agent 编辑器任务”的行为。 */
+  const navigateTab = useCallback((value: WorkspaceTab) => {
+    if (value !== activeTab) setAgentEditorTask(null);
+    setActiveTab(value);
+  }, [activeTab]);
+  const handleStudioPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--light-x', `${event.clientX - rect.left}px`);
+    el.style.setProperty('--light-y', `${event.clientY - rect.top}px`);
+  }, []);
   const [generationHistoryFilter, setGenerationHistoryFilter] = useState<GenerationHistoryFilter>('all');
   const [generationClearScope, setGenerationClearScope] = useState<HistoryClearScope | null>(null);
   const [referenceDraft, setReferenceDraft] = useState<{ id: number; refImages: RefImageData[]; prompt?: string } | null>(null);
@@ -89,9 +93,8 @@ export function WorkspaceShell() {
       binding.onUpdate(patch);
       setAgentEditorTask(current => current?.task.id === binding.task.id ? { ...current, task: { ...current.task, ...patch } } : current);
     } });
-    setWideMode(true);
     setActiveTab(binding.task.intent === 'canvas' ? 'canvas' : 'image-to-slice');
-  }, [setWideMode]);
+  }, []);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [agentSidebarOpen, setAgentSidebarOpen] = useState(false);
 
@@ -111,7 +114,8 @@ export function WorkspaceShell() {
   const handleAgentSessionChange = useCallback(async (sessionId: string) => {
     if (!sessionId || sessionId === activeSessionId) return;
     await setAgentSession(sessionId);
-    setActiveAgentSessionId(sessionId);
+    // 挂起会话（未发送消息）不写入 active 记录，刷新后仍回到上一个已保存会话
+    if (isAgentSessionStored(sessionId)) setActiveAgentSessionId(sessionId);
     setActiveSessionId(sessionId);
   }, [activeSessionId]);
   const returnToAgent = useCallback(async () => {
@@ -124,7 +128,6 @@ export function WorkspaceShell() {
   // Toast state
   const [toasts, setToasts] = useState<ToastData[]>([]);
   const toastIdRef = useRef(0);
-  const headerRef = useRef<WorkspaceHeaderRef>(null);
   const referenceDraftIdRef = useRef(0);
   const layoutDraftIdRef = useRef(0);
 
@@ -280,152 +283,117 @@ export function WorkspaceShell() {
     }
   }, [generationClearScope, workspace]);
 
-  return (
-    <div
-      className={cn(
-        'mx-auto flex min-h-screen w-full flex-col gap-4 overflow-x-hidden px-3 py-3 transition-[max-width] duration-200 sm:gap-5 sm:px-6 sm:py-5 lg:px-8',
-        wideMode ? 'max-w-none xl:h-dvh xl:min-h-0 xl:gap-3 xl:py-3 xl:overflow-hidden' : 'max-w-5xl',
-        !wideMode && isChatTab && 'h-dvh min-h-0 overflow-hidden'
-      )}
-    >
-      <div className={cn(
-        'flex-1 bg-transparent shadow-none sm:rounded-3xl sm:bg-card/95 sm:shadow-sm sm:border sm:border-border/70',
-        wideMode && 'flex min-h-0 flex-col',
-        !wideMode && isChatTab && 'flex min-h-0 flex-col'
-      )}>
-        <div className={cn(
-          'p-0 sm:p-5',
-          wideMode
-            ? 'flex h-full flex-1 flex-col min-h-0 sm:p-3'
-            : isChatTab
-              ? 'flex h-full flex-1 flex-col min-h-0 gap-4'
-              : 'space-y-4'
-        )}>
-          <WorkspaceHeader
-            ref={headerRef}
-            queueStatus={queueStatus}
-            wideMode={wideMode}
-            onToggleWideMode={toggleWideMode}
-            onOpenSettings={() => openSettings()}
-            onLogoClick={promptGallery.handlePromptGalleryEntry}
-            sidebarMode={wideMode}
-          />
+  const isCreateView = activeTab === 'agent' || activeTab === 'canvas';
+  const navItems = [
+    {
+      key: 'studio',
+      icon: Sparkles,
+      label: t('novaNav.studio'),
+      active: isCreateView,
+      onClick: () => {
+        if (!isCreateView) navigateTab('agent');
+      },
+    },
+    {
+      key: 'assets',
+      icon: Images,
+      label: t('novaNav.assets'),
+      active: activeTab === 'assets',
+      onClick: () => navigateTab('assets'),
+    },
+    {
+      key: 'gallery',
+      icon: LibraryBig,
+      label: t('novaNav.gallery'),
+      active: activeTab === 'prompt-gallery',
+      onClick: () => {
+        if (promptGallery.showPromptGallery) navigateTab('prompt-gallery');
+        else promptGallery.handlePromptGalleryEntry();
+      },
+    },
+    {
+      key: 'tools',
+      icon: Grid2X2,
+      label: t('novaNav.tools'),
+      active: activeTab === 'tools' || TOOL_TABS.includes(activeTab as ToolTabValue),
+      onClick: () => navigateTab('tools'),
+    },
+  ];
 
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden lg:pl-[200px]">
+      {/* 左侧栏（桌面端）：只保留 创作中心 / 素材管理 / 画廊 / 更多工具 */}
+      <aside className="nova-shell-sidebar fixed inset-y-0 left-0 z-40 hidden w-[200px] flex-col bg-[var(--nova-chrome)] lg:flex">
+        <div className="flex h-[60px] shrink-0 items-center px-[21px]">
+          <button
+            type="button"
+            onClick={promptGallery.handlePromptGalleryEntry}
+            className="flex min-w-0 items-center gap-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t('header.logoAria')}
+          >
+            <img src="/favicon.png" alt={t('common.appName')} className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-border/60" />
+            <span className="flex min-w-0 flex-col items-start text-left">
+              <span className="nova-brand truncate text-[15px] font-extrabold">{t('common.appName')}</span>
+              <span className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">{t('common.appSubtitle')}</span>
+            </span>
+          </button>
+        </div>
+        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 pt-3" aria-label={t('novaNav.menu')}>
+          {navItems.map(item => (
+            <button
+              key={item.key}
+              type="button"
+              className="nova-nav-item"
+              data-active={item.active}
+              aria-current={item.active ? 'page' : undefined}
+              onClick={item.onClick}
+            >
+              <item.icon className="size-4 shrink-0" />
+              <span className="truncate">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      </aside>
+
+      {/* 主区域 */}
+      <div
+        className="studio-body studio-interactive flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden"
+        onPointerMove={handleStudioPointerMove}
+      >
+        <WorkspaceHeader
+          queueStatus={queueStatus}
+          onOpenSettings={() => openSettings()}
+          onLogoClick={promptGallery.handlePromptGalleryEntry}
+          modeSegment={isCreateView ? (
+            <div className="nova-segment" role="group" aria-label={t('novaNav.modeSwitch')}>
+              <button type="button" className="nova-segment-btn" aria-pressed={activeTab === 'agent'} onClick={() => navigateTab('agent')}>
+                <Bot className="size-4" />
+                {t('novaNav.agentMode')}
+              </button>
+              <button type="button" className="nova-segment-btn" aria-pressed={activeTab === 'canvas'} onClick={() => navigateTab('canvas')}>
+                <Frame className="size-4" />
+                {t('novaNav.canvasMode')}
+              </button>
+            </div>
+          ) : undefined}
+        />
+
+        <div
+          className={cn(
+            'mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col px-[21px] pt-2 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-6',
+            isChatTab || activeTab === 'canvas' || activeTab === 'image-generation' || activeTab === 'video-generation'
+              ? 'overflow-hidden'
+              : 'overflow-y-auto'
+          )}
+        >
           <Tabs
             value={activeTab}
-            onValueChange={value => {
-              if (value !== activeTab) setAgentEditorTask(null);
-              setActiveTab(value as typeof activeTab);
-            }}
-            orientation={wideMode ? 'vertical' : 'horizontal'}
-            className={cn(
-              wideMode
-                ? 'gap-4 xl:flex-row xl:flex-1 xl:min-h-0'
-                : isChatTab
-                  ? 'gap-2 flex flex-col flex-1 min-h-0'
-                  : 'gap-2'
-            )}
+            onValueChange={value => navigateTab(value as WorkspaceTab)}
+            orientation="horizontal"
+            className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3"
           >
-            <div className={cn('flex flex-col', wideMode && 'self-stretch sticky top-4 h-full xl:shrink-0')}>
-              {wideMode && (
-                <button
-                  type="button"
-                  onClick={promptGallery.handlePromptGalleryEntry}
-                  className="flex items-center gap-2 px-2 pt-3 pb-1 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  aria-label="Nova Studio logo"
-                >
-                  <img
-                    src="/favicon.png"
-                    alt="Nova Studio"
-                    className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-border/60"
-                  />
-                  <div className="min-w-0">
-                    <h2 className="truncate text-base font-semibold tracking-tight leading-tight">{t('common.appName')}</h2>
-                    <p className="truncate text-[11px] text-muted-foreground leading-tight">{t('common.appSubtitle')}</p>
-                  </div>
-                </button>
-              )}
-              <div className={cn(wideMode ? 'flex flex-col py-4 flex-1' : 'flex flex-col py-1')}>
-                <WorkspaceModeTabs wideMode={wideMode} showPromptGallery={promptGallery.showPromptGallery} />
-              </div>
-
-              {wideMode && (
-                <div className="hidden flex-col gap-1 xl:flex">
-                  <div className="flex flex-col gap-1">
-                    <DropdownMenu modal={false}>
-                      <DropdownMenuTrigger
-                        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-full justify-start gap-2 rounded-xl px-3 text-xs')}
-                        title={t('header.randomImage')}
-                        aria-label={t('header.randomImage')}
-                      >
-                        <Shuffle className="size-4 shrink-0" />
-                        {t('header.randomImage')}
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" sideOffset={4}>
-                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BA_RANDOM_URL, t('header.baCharacter'))}>
-                          <User className="w-4 h-4" />
-                          {t('header.baCharacter')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => headerRef.current?.openRandomImage(BING_WALLPAPER_URL, t('header.bingWallpaper'))}>
-                          <Wallpaper className="w-4 h-4" />
-                          {t('header.bingWallpaper')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-
-                  <div className="flex flex-col gap-1 [&_button]:w-full [&_button]:justify-start [&_button]:rounded-xl [&_button_svg]:size-4 [&_button_svg]:shrink-0">
-                    <LanguageToggle showFullLabel />
-                    <ThemeToggle />
-                    <Button variant="outline" size="sm" className="w-full justify-start gap-2 rounded-xl px-3 text-xs" onClick={toggleWideMode}>
-                      {wideMode ? <PanelLeftClose className="size-4 shrink-0" /> : <PanelLeftOpen className="size-4 shrink-0" />}
-                      {wideMode ? t('wideMode.exit') : t('wideMode.enter')}
-                    </Button>
-                    <Button variant="outline" size="sm" className="w-full justify-start gap-2 rounded-xl px-3 text-xs" onClick={() => openSettings()}>
-                      <Settings className="size-4 shrink-0" />
-                      {t('header.settings')}
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <div className="h-px bg-border" />
-                    {queueStatus ? (
-                      <div className="flex flex-col gap-1">
-                        <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
-                          {t('header.concurrency', { count: queueStatus.processingCount })}
-                        </span>
-                        <span className={cn(
-                          'rounded-full px-3 py-1 text-center text-xs',
-                          typeof queueStatus.queuedCount === 'number' && typeof queueStatus.maxQueueSize === 'number' && queueStatus.queuedCount >= queueStatus.maxQueueSize
-                            ? 'bg-destructive/10 text-destructive'
-                            : 'bg-muted text-muted-foreground'
-                        )}>
-                          {t('header.queued', { count: queueStatus.queuedCount })}{typeof queueStatus.maxQueueSize === 'number' ? t('header.queuedMax', { max: queueStatus.maxQueueSize }) : ''}
-                        </span>
-                        <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
-                          {t('header.queueStatus', { status: queueStatus.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}
-                        </span>
-                        {queueStatus.serverMessage && (
-                          <span className="rounded-xl bg-destructive/10 px-3 py-1 text-center text-xs text-destructive">
-                            {queueStatus.serverMessage}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-center text-xs text-muted-foreground">{t('header.queueUnknown')}</span>
-                    )}
-                  </div>
-                </div>)}
-            </div>
-
-            <div className={cn(
-              wideMode && 'xl:flex xl:flex-1 xl:min-h-0 xl:min-w-0',
-              wideMode && (activeTab === 'image-generation' || isChatTab
-                ? 'xl:overflow-hidden'
-                : 'xl:overflow-y-auto xl:overflow-x-hidden'),
-              !wideMode && isChatTab && 'flex flex-1 flex-col min-h-0'
-            )}>
-              <TabsContent value="image-generation" keepMounted className={cn(wideMode ? 'space-y-6 xl:flex xl:min-h-0 xl:space-y-0' : 'space-y-3')}>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <TabsContent value="image-generation" keepMounted className="min-h-0 space-y-6 overflow-y-auto xl:flex xl:min-h-0 xl:space-y-0">
                 <div className={cn(wideMode ? 'grid items-start gap-5 xl:h-full xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.35fr)] xl:items-stretch' : 'space-y-3')}>
                   <div className={cn(wideMode && 'xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-1')}>
                     <ImageGenerationWorkbench
@@ -470,17 +438,17 @@ export function WorkspaceShell() {
               <TabsContent
                 value="agent"
                 keepMounted
-                className={cn('flex-1 flex flex-col min-h-0', wideMode && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col')}
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
               >
                 {activeSessionId && (
-                  <div className="flex min-h-0 flex-1 gap-3">
+                  <div className="flex min-h-0 min-w-0 flex-1 gap-3">
                     <SessionSwitcher
                       activeSessionId={activeSessionId}
                       onSessionChange={handleAgentSessionChange}
                       mobileOpen={agentSidebarOpen}
                       onMobileOpenChange={setAgentSidebarOpen}
                     />
-                    <div className="flex min-w-0 flex-1 flex-col">
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                       <AgentChatWorkspace
                         key={activeSessionId}
                         activeSessionId={activeSessionId}
@@ -497,7 +465,7 @@ export function WorkspaceShell() {
                 )}
               </TabsContent>
 
-              <TabsContent value="video-generation" keepMounted className={cn(wideMode ? 'space-y-6 xl:flex xl:min-h-0 xl:space-y-0' : 'space-y-3')}>
+              <TabsContent value="video-generation" keepMounted className="min-h-0 space-y-6 overflow-y-auto xl:flex xl:min-h-0 xl:space-y-0">
                 <div className={cn(wideMode ? 'grid items-start gap-5 xl:h-full xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.35fr)] xl:items-stretch' : 'space-y-3')}>
                   <div className={cn(wideMode && 'xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-1')}>
                     <PluginWorkbench
@@ -519,24 +487,26 @@ export function WorkspaceShell() {
                 </div>
               </TabsContent>
 
-              <TabsContent value="canvas" keepMounted className={cn('min-h-0', wideMode ? 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col' : 'space-y-6')}>
+              <TabsContent value="canvas" keepMounted className="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 {activeTab === 'canvas' && agentEditorTask?.task.intent === 'canvas' && <Button variant="ghost" className="w-fit shrink-0 gap-2" onClick={() => void returnToAgent()}><ArrowLeft className="size-4" />{t('agent.workbench.returnToChat')}</Button>}
                 <CanvasWorkspace
                   wideMode={wideMode}
                   onConfigureApiKey={() => openSettings()}
-                  onEnableWideMode={() => { if (!wideMode) toggleWideMode(); }}
+                  onEnableWideMode={() => {}}
                   showToast={showToast}
                   showPromptGallery={promptGallery.showPromptGallery}
                   agentTask={agentEditorTask?.task.intent === 'canvas' ? agentEditorTask : undefined}
                 />
               </TabsContent>
 
-              <TabsContent value="image-to-slice" keepMounted className={cn(wideMode ? 'space-y-6 xl:min-h-0 xl:flex xl:flex-col' : 'space-y-6')}>
-                {activeTab === 'image-to-slice' && agentEditorTask?.task.intent === 'slice' && <Button variant="ghost" className="w-fit shrink-0 gap-2" onClick={() => void returnToAgent()}><ArrowLeft className="size-4" />{t('agent.workbench.returnToChat')}</Button>}
+              <TabsContent value="image-to-slice" keepMounted className="min-h-0 space-y-6 xl:flex xl:min-h-0 xl:flex-col">
+                {activeTab === 'image-to-slice' && (agentEditorTask?.task.intent === 'slice'
+                  ? <Button variant="ghost" className="w-fit shrink-0 gap-2" onClick={() => void returnToAgent()}><ArrowLeft className="size-4" />{t('agent.workbench.returnToChat')}</Button>
+                  : <Button variant="ghost" size="sm" className="w-fit shrink-0 gap-2" onClick={() => navigateTab('tools')}><ArrowLeft className="size-4" />{t('novaNav.backToTools')}</Button>)}
                 <SliceWorkspace
                   wideMode={wideMode}
                   onConfigureApiKey={() => openSettings()}
-                  onEnableWideMode={() => { if (!wideMode) toggleWideMode(); }}
+                  onEnableWideMode={() => {}}
                   showToast={showToast}
                   agentTask={agentEditorTask?.task.intent === 'slice' ? agentEditorTask : undefined}
                 />
@@ -547,6 +517,7 @@ export function WorkspaceShell() {
               </TabsContent>
 
               <TabsContent value="reverse-prompt" keepMounted className={cn(wideMode ? 'space-y-6 xl:min-h-0 xl:flex xl:flex-col' : 'space-y-6')}>
+                {activeTab === 'reverse-prompt' && <Button variant="ghost" size="sm" className="w-fit shrink-0 gap-2" onClick={() => navigateTab('tools')}><ArrowLeft className="size-4" />{t('novaNav.backToTools')}</Button>}
                 <ReversePromptForm
                   wideMode={wideMode}
                   disabled={!workspace.hasApiKey}
@@ -555,6 +526,7 @@ export function WorkspaceShell() {
               </TabsContent>
 
               <TabsContent value="gif" keepMounted className={cn(wideMode ? 'space-y-6 xl:min-h-0 xl:flex xl:flex-col' : 'space-y-6')}>
+                {activeTab === 'gif' && <Button variant="ghost" size="sm" className="w-fit shrink-0 gap-2" onClick={() => navigateTab('tools')}><ArrowLeft className="size-4" />{t('novaNav.backToTools')}</Button>}
                 <GifGenerationWorkspace
                   wideMode={wideMode}
                   hasApiKey={workspace.hasApiKey}
@@ -571,10 +543,30 @@ export function WorkspaceShell() {
                   </div>
                 </TabsContent>
               )}
+
+              <TabsContent value="tools" keepMounted className="flex min-h-0 flex-1 flex-col">
+                <MoreToolsPanel onOpenTool={tab => navigateTab(tab)} />
+              </TabsContent>
             </div>
           </Tabs>
         </div>
       </div>
+
+      {/* 底部导航（窄屏） */}
+      <nav className="studio-mobile-nav" aria-label={t('novaNav.menu')}>
+        {navItems.map(item => (
+          <button
+            key={item.key}
+            type="button"
+            className="border-0 bg-transparent px-1 py-0"
+            aria-current={item.active ? 'page' : undefined}
+            onClick={item.onClick}
+          >
+            <item.icon className="size-[19px]" />
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
 
       <SettingsModal
         isOpen={settingsOpen}

@@ -7,10 +7,12 @@ import type { AgentWorkbenchTask } from '@/lib/agent-workbench';
 import { isAgentWorkbenchIntent } from '@/lib/agent-workbench';
 
 export function agentMessageText(message: AgentMessage): string {
-  if (!message.workbench) return message.text;
+  const videoContext = message.videoContext?.trim();
+  const baseText = videoContext ? `${message.text}\n\n${videoContext}` : message.text;
+  if (!message.workbench) return baseText;
   const task = message.workbench;
   const query = task.query ? `\n检索：${task.query}` : '';
-  return `${message.text}\n${task.intent} · ${task.status}${query}\n${task.prompt}${task.resourceId ? `\n资源 ID：${task.resourceId}` : ''}${task.result ? `\n${task.result}` : ''}${task.error ? `\n${task.error}` : ''}`;
+  return `${baseText}\n${task.intent} · ${task.status}${query}\n${task.prompt}${task.resourceId ? `\n资源 ID：${task.resourceId}` : ''}${task.result ? `\n${task.result}` : ''}${task.error ? `\n${task.error}` : ''}`;
 }
 
 export function sliceActiveContext(

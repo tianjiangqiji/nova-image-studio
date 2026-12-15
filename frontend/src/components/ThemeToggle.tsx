@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sun, Moon, Monitor } from 'lucide-react';
 import {
   DropdownMenu,
@@ -9,9 +9,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Button, buttonVariants } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
 
 type Theme = 'light' | 'dark' | 'system';
 
@@ -25,18 +23,22 @@ function isTheme(value: string | null): value is Theme {
   return value === 'light' || value === 'dark' || value === 'system';
 }
 
-function applyTheme(newTheme: Theme) {
-  const root = document.documentElement;
-  if (newTheme === 'system') {
-    root.removeAttribute('data-theme');
-  } else {
-    root.setAttribute('data-theme', newTheme);
-  }
+/** Nova Space 默认深色；system 会解析成明确的 light / dark 写进 data-theme。 */
+function resolveTheme(theme: Theme): 'light' | 'dark' {
+  if (theme !== 'system') return theme;
+  if (typeof window === 'undefined') return 'dark';
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+
+function applyTheme(theme: Theme) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-theme', resolveTheme(theme));
 }
 
 export function ThemeToggle() {
   const { t } = useI18n();
-  const [theme, setTheme] = useState<Theme>('system');
+  const [theme, setTheme] = useState<Theme>('dark');
+  const themeRef = useRef<Theme>('dark');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -44,25 +46,34 @@ export function ThemeToggle() {
 
     queueMicrotask(() => {
       if (cancelled) return;
-
-      setMounted(true);
+      let stored: Theme = 'dark';
       try {
-        const stored = localStorage.getItem('theme');
-        if (!isTheme(stored)) return;
-        setTheme(stored);
-        applyTheme(stored);
+        const raw = localStorage.getItem('theme');
+        if (isTheme(raw)) stored = raw;
       } catch {
-        applyTheme('system');
+        // Storage can be unavailable in hardened/private browser modes.
       }
+      themeRef.current = stored;
+      setTheme(stored);
+      applyTheme(stored);
+      setMounted(true);
     });
+
+    const mql = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => {
+      if (themeRef.current === 'system') applyTheme('system');
+    };
+    mql.addEventListener('change', onChange);
 
     return () => {
       cancelled = true;
+      mql.removeEventListener('change', onChange);
     };
   }, []);
 
   const selectTheme = (newTheme: string) => {
     if (!isTheme(newTheme)) return;
+    themeRef.current = newTheme;
     setTheme(newTheme);
     try {
       localStorage.setItem('theme', newTheme);
@@ -73,26 +84,21 @@ export function ThemeToggle() {
   };
 
   if (!mounted) {
-    return (
-      <Button variant="outline" size="icon" aria-label={t('theme.toggle')}>
-        <div className="w-5 h-5" />
-      </Button>
-    );
+    return <span className="nova-icon-btn" aria-hidden="true" />;
   }
 
-  const currentOption = themeOptions.find(o => o.value === theme)!;
+  const currentOption = themeOptions.find(o => o.value === theme) ?? themeOptions[2];
   const CurrentIcon = currentOption.icon;
   const currentLabel = t(currentOption.labelKey);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-0 px-2 sm:gap-2 sm:px-3")}
+        className="nova-icon-btn"
         title={t('theme.title', { label: currentLabel })}
         aria-label={t('theme.toggle')}
       >
         <CurrentIcon className="size-4" />
-        <span className="hidden sm:inline">{currentLabel}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
         <DropdownMenuRadioGroup value={theme} onValueChange={selectTheme}>

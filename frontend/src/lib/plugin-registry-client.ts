@@ -127,6 +127,18 @@ const credentialListeners = new Set<() => void>();
  */
 let credentialVersion = 0;
 
+/**
+ * 供应商（模型服务）里的 API Key 变化时，凭据也要跟着重算：
+ * 视频/图片共用一份 Key，用户在「设置 → 模型服务」保存后，插件工作台必须立刻拿到新值。
+ * 事件名与 nova-models.ts 的 MODEL_REGISTRY_UPDATED_EVENT 保持一致（此处用字面量避免循环依赖）。
+ */
+if (typeof window !== 'undefined') {
+  window.addEventListener('nova-model-registry-updated', () => {
+    credentialVersion += 1;
+    for (const listener of credentialListeners) listener();
+  });
+}
+
 export function getCredentialVersion(): number {
   return credentialVersion;
 }
@@ -151,10 +163,35 @@ function readCredentialMap(): CredentialMap {
 }
 
 /** 读某个插件的凭据。baseUrl 缺省时回落到插件申报的默认地址。 */
+/**
+ * 插件（视频）能力与「供应商」共用一份 Key：插件凭证留空时，取设置里对应供应商的 API Key。
+ * 用户在供应商那儿填一次，视频模型自动继承，不必两处各填一遍。
+ */
+function readProviderApiKey(pluginId: string): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem('nova-model-registry');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { providers?: Array<{ pluginId?: string; apiKey?: string; baseUrl?: string }> };
+    const providers = (Array.isArray(parsed?.providers) ? parsed.providers : [])
+      .filter(item => item && String(item.apiKey || '').trim());
+    const pick = (predicate: (item: { pluginId?: string; apiKey?: string; baseUrl?: string }) => boolean) =>
+      providers.find(predicate);
+    // 单供应商部署：先认插件绑定的那条，再认同一网关地址的，最后任意一条已填 Key 的
+    const hit =
+      pick(item => item.pluginId === pluginId) ||
+      pick(item => String(item.baseUrl || '').replace(/\/+$/, '').toLowerCase() === 'https://www.yaoxingai.best') ||
+      providers[0];
+    return hit ? String(hit.apiKey).trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 export function getPluginCredential(plugin: InstalledPlugin): PluginCredential {
   const stored = readCredentialMap()[plugin.id];
   return {
-    apiKey: stored?.apiKey || '',
+    apiKey: stored?.apiKey || readProviderApiKey(plugin.id),
     baseUrl: stored?.baseUrl || plugin.credential.defaultBaseUrl || '',
   };
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 
 interface WideModeToggleProps {
@@ -15,17 +14,17 @@ export function WideModeToggle({ enabled, onToggle }: WideModeToggleProps) {
   const label = enabled ? t('wideMode.exit') : t('wideMode.enter');
 
   return (
-    <Button
-      type="button"
-      variant={enabled ? 'secondary' : 'outline'}
-      size="sm"
-      onClick={onToggle}
-      className="hidden gap-2 xl:inline-flex"
-      aria-pressed={enabled}
-      title={label}
-    >
-      <Icon className="w-4 h-4" />
-      <span className="hidden lg:inline">{label}</span>
-    </Button>
+    <span className="hidden xl:inline-flex">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="nova-icon-btn"
+        aria-pressed={enabled}
+        title={label}
+        aria-label={label}
+      >
+        <Icon className="size-4" />
+      </button>
+    </span>
   );
 }

@@ -40,7 +40,10 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
     }, []);
 
     const notifyInputChange = useCallback(() => {
-      onInputChange?.(hasContent());
+      const element = editorRef.current;
+      const empty = !hasContent();
+      if (element) element.dataset.empty = empty ? 'true' : 'false';
+      onInputChange?.(!empty);
     }, [hasContent, onInputChange]);
 
     // 暴露给父组件的方法
@@ -290,6 +293,7 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
       if (editorRef.current && !editorRef.current.textContent) {
         editorRef.current.innerHTML = '\u200B';
       }
+      if (editorRef.current) editorRef.current.dataset.empty = 'true';
     }, []);
 
     return (
@@ -340,10 +344,9 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
           </div>
         )}
         <style jsx>{`
-          div[contenteditable]:empty:before,
-          div[contenteditable] > :first-child:empty:before {
+          div[contenteditable][data-empty="true"]:before {
             content: attr(data-placeholder);
-            color: hsl(var(--muted-foreground));
+            color: var(--muted-foreground);
             pointer-events: none;
             display: block;
           }

@@ -11,12 +11,16 @@ export const WIDE_MODE_MIN_WIDTH = 1280;
 type StoredWideMode = 'enabled' | 'disabled';
 
 function readStoredWideMode(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined') return true;
 
+  // 宽屏（全屏）是默认真形态：用户没选过时直接启用；
+  // 视口真的窄（< WIDE_MODE_MIN_WIDTH）时由下面的 matchMedia 单向关掉。
   try {
-    return localStorage.getItem(WIDE_MODE_STORAGE_KEY) === 'enabled';
+    const stored = localStorage.getItem(WIDE_MODE_STORAGE_KEY);
+    if (stored === null) return true;
+    return stored === 'enabled';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -34,11 +38,6 @@ function writeStoredWideMode(enabled: boolean): void {
 function viewportAllowsWide(): boolean {
   if (typeof window === 'undefined') return true;
   return window.innerWidth >= WIDE_MODE_MIN_WIDTH;
-}
-
-function dismissBootLoader(): void {
-  const el = document.getElementById('app-boot-loader');
-  if (el) el.remove();
 }
 
 /** 将宽度模式状态同步到 <html> 属性，确保 CSS 选择器始终有效 */
@@ -71,7 +70,7 @@ export function useWideMode() {
         writeStoredWideMode(false);
       }
       setMounted(true);
-      dismissBootLoader();
+      // 启动动画层（#app-boot-loader）由 CSS 动画自行淡出，不再从 DOM 移除。
     });
 
     return () => {

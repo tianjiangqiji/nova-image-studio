@@ -27,6 +27,8 @@ export interface AgentMessage {
   reasoning?: string;
   /** 该消息关联的图片登记 id（用户上传或生成结果） */
   imageIds?: string[];
+  /** 隐藏上下文：用户上传视频后由独立视频理解模型生成的分析结果，仅回传给模型、不显示在聊天气泡 */
+  videoContext?: string;
   /** 关联的生图任务 id */
   taskId?: string;
   /** system-note 专用：是否可撤回（取消生图后用于回退最后一轮对话） */
@@ -245,6 +247,10 @@ export const AGENT_SYSTEM_INSTRUCTIONS = `你是一个图像生成与编辑助�
 - 这是你唯一能看到的图片信息来源（你看不到图片本身，只能靠描述判断）。
 - 当用户提到「这张图 / 刚才那张 / 把它改成…」时，结合最近对话和目录描述推断他指的是哪个 id。
 
+关于视频附件：
+- 用户上传的视频由系统里单独配置的「视频理解模型」先行分析，分析结果会以「【视频「文件名」理解结果】」附在对应的用户消息之后。
+- 你看不到视频原始画面，只能依据这份视频理解结果和对话上下文回答；请充分使用其中的时间点、画面、文字与音频信息，不要编造结果里没有的内容，也不要声称没有收到视频。
+
 调用 propose_image_action 的规则：
 - action="generate"：从零生成新图。一般 referenced_image_ids 为空；若用户希望参考已有图片的风格/主体，可放入相关 id。
 - action="edit"：在已有图片基础上修改。referenced_image_ids 必须从目录里挑出要参考或被修改的图片 id，支持多张。
@@ -408,6 +414,29 @@ export function getAgentImageDescribePrompt(locale: Locale): string {
   return locale === 'en' ? AGENT_IMAGE_DESCRIBE_PROMPT_EN : AGENT_IMAGE_DESCRIBE_PROMPT;
 }
 
+/** 视频理解提示词：一次产出可复用的综合理解结果，并回答用户随视频提出的问题。 */
+export function buildAgentVideoUnderstandingPrompt(question: string, locale: Locale): string {
+  const trimmed = question.trim();
+  if (locale === 'en') {
+    return `Understand this video in detail and reply in English. Cover:
+1. Overall summary.
+2. Chronological key visuals and actions, with approximate timestamps where possible.
+3. People, objects, scenes, and any on-screen text you can read.
+4. Camera work and visual style.
+5. Any speech, audio, or music you can identify.
+${trimmed ? `6. Directly answer the user's question: ${trimmed}` : '6. Conclude with the core takeaway.'}
+Be factual and specific; do not invent details you cannot observe. Output only the analysis.`;
+  }
+  return `请仔细理解这个视频，并用简体中文输出分析结果，包含：
+1. 内容概述；
+2. 按时间顺序描述关键画面与动作，尽量标注大致时间点；
+3. 出现的人物、物体、场景以及清晰可读的画面文字；
+4. 镜头语言与画面风格；
+5. 能识别出的语音、音频或音乐内容；
+${trimmed ? `6. 重点回答用户的问题：${trimmed}` : '6. 总结视频的核心信息。'}
+请基于视频中实际可观察的内容作答，不要编造；只输出分析结果本身。`;
+}
+
 const AGENT_SYSTEM_INSTRUCTIONS_EN = `You are an AI image generation and editing assistant conversing naturally with the user in English.
 
 Capabilities:
@@ -418,6 +447,10 @@ Image catalog:
 - Every turn includes a "Current Available Image Catalog" listing each image id (e.g. img_1) and its text description.
 - That catalog is your only source of visual truth (you cannot inspect raw pixels directly here).
 - When the user refers to "this image", "the previous one", etc., infer the matching id from recent conversation and the catalog descriptions.
+
+Video attachments:
+- Uploaded videos are analyzed first by the separately configured Video Understanding model; its result is appended to the matching user message as "[Video "<file>" understanding result]".
+- You cannot see raw video frames; rely on that analysis and the conversation, use its timestamps, visuals, text, and audio details, and never fabricate information that is not present.
 
 Rules for calling \`propose_image_action\`:
 - \`action="generate"\`: create from scratch. Leave \`referenced_image_ids\` empty unless referencing style/subject from existing image(s).

@@ -1,0 +1,367 @@
+{
+  "apiVersion": 1,
+  "priceQuantityField": "seconds",
+  "layout": {
+    "toolbar": [
+      "$model",
+      "mode",
+      "$resolution",
+      "aspectRatio",
+      "seconds"
+    ],
+    "body": [
+      "firstFrame",
+      "multiImage",
+      "multiVideo",
+      "multiAudio",
+      "prompt"
+    ]
+  },
+  "modelSelector": {
+    "label": "模型与档位",
+    "familyLabel": "Nova Space · 视频模型",
+    "familyDescription": "Seedance / Wan / Muse / Magi 统一 OpenAI Video 协议，最高 4K",
+    "facets": [
+      {
+        "key": "tier",
+        "label": "模型档位",
+        "icon": "sparkles",
+        "control": "list"
+      },
+      {
+        "key": "resolution",
+        "label": "分辨率",
+        "icon": "maximize",
+        "control": "list",
+        "hideWhenSingle": true
+      }
+    ],
+    "facetOptions": {
+      "tier": [
+        {
+          "value": "seedance-2.5",
+          "label": "SD 2.5",
+          "fullLabel": "Seedance 2.5",
+          "description": "480P–720P · 2–30 秒 · 首帧与多图参考"
+        },
+        {
+          "value": "muse-video",
+          "label": "Muse",
+          "fullLabel": "Muse Video",
+          "description": "按秒计价 · 480P–1080P"
+        },
+        {
+          "value": "omni-1.2-flash",
+          "label": "Omni 1.2",
+          "fullLabel": "Omni 1.2 Flash",
+          "description": "极速通用视频 · 自适应分辨率"
+        }
+      ],
+      "resolution": [
+        {
+          "value": "480P",
+          "label": "480P"
+        },
+        {
+          "value": "720P",
+          "label": "720P"
+        },
+        {
+          "value": "1080P",
+          "label": "1080P"
+        }
+      ]
+    },
+    "variants": [
+      {
+        "model": "seedance-2.5",
+        "tier": "seedance-2.5",
+        "resolution": "480P"
+      },
+      {
+        "model": "seedance-2.5",
+        "tier": "seedance-2.5",
+        "resolution": "720P"
+      },
+      {
+        "model": "seedance-2.5",
+        "tier": "seedance-2.5",
+        "resolution": "1080P"
+      },
+      {
+        "model": "muse-video",
+        "tier": "muse-video",
+        "resolution": "480P"
+      },
+      {
+        "model": "muse-video",
+        "tier": "muse-video",
+        "resolution": "720P"
+      },
+      {
+        "model": "muse-video",
+        "tier": "muse-video",
+        "resolution": "1080P"
+      },
+      {
+        "model": "omni-1.2-flash",
+        "tier": "omni-1.2-flash",
+        "resolution": "480P"
+      },
+      {
+        "model": "omni-1.2-flash",
+        "tier": "omni-1.2-flash",
+        "resolution": "720P"
+      },
+      {
+        "model": "omni-1.2-flash",
+        "tier": "omni-1.2-flash",
+        "resolution": "1080P"
+      }
+    ]
+  },
+  "fields": [
+    {
+      "key": "mode",
+      "type": "select",
+      "label": "生成模式",
+      "icon": "layers",
+      "default": "text-to-video",
+      "hideWhenSingle": true,
+      "options": [
+        {
+          "value": "text-to-video",
+          "label": "文生视频",
+          "description": "只用提示词生成，不导入素材"
+        },
+        {
+          "value": "multi-reference",
+          "label": "全能参考",
+          "description": "参考图片 / 视频 / 音频约束生成"
+        },
+        {
+          "value": "first-frame",
+          "label": "首帧驱动",
+          "description": "指定起始画面，生成延续视频"
+        }
+      ]
+    },
+    {
+      "key": "aspectRatio",
+      "type": "select-grid",
+      "label": "画面比例",
+      "icon": "ratio",
+      "columns": 2,
+      "default": "16:9",
+      "options": [
+        {
+          "value": "16:9",
+          "label": "16:9",
+          "description": "横屏 · 电脑/电视宽屏"
+        },
+        {
+          "value": "9:16",
+          "label": "9:16",
+          "description": "竖屏 · 手机短视频"
+        },
+        {
+          "value": "1:1",
+          "label": "1:1",
+          "description": "正方形 · 社交平台方图"
+        },
+        {
+          "value": "4:3",
+          "label": "4:3",
+          "description": "传统显示画幅"
+        },
+        {
+          "value": "3:4",
+          "label": "3:4",
+          "description": "社交竖屏"
+        },
+        {
+          "value": "21:9",
+          "label": "21:9",
+          "description": "电影级超宽屏"
+        }
+      ]
+    },
+    {
+      "key": "seconds",
+      "type": "select-grid",
+      "label": "视频时长",
+      "icon": "clock",
+      "columns": 4,
+      "suffix": "秒",
+      "default": 5,
+      "options": [
+        {
+          "value": 4,
+          "label": "4"
+        },
+        {
+          "value": 5,
+          "label": "5"
+        },
+        {
+          "value": 6,
+          "label": "6"
+        },
+        {
+          "value": 8,
+          "label": "8"
+        },
+        {
+          "value": 10,
+          "label": "10"
+        },
+        {
+          "value": 12,
+          "label": "12"
+        },
+        {
+          "value": 15,
+          "label": "15"
+        },
+        {
+          "value": 20,
+          "label": "20"
+        },
+        {
+          "value": 25,
+          "label": "25"
+        },
+        {
+          "value": 30,
+          "label": "30"
+        }
+      ]
+    },
+    {
+      "key": "firstFrame",
+      "type": "media",
+      "kind": "images",
+      "style": "frame",
+      "label": "首帧",
+      "hint": "起始画面",
+      "showIf": {
+        "mode": [
+          "first-frame"
+        ]
+      },
+      "maxCount": {
+        "byFacet": "tier",
+        "values": {
+          "seedance-2.5": 1,
+          "seedance-2.5-fast": 1,
+          "sd-2.5-t": 1,
+          "sd-2.0-t": 1,
+          "wan3-t": 1,
+          "magi-2": 1,
+          "muse-video": 1,
+          "omni-1.2-flash": 1
+        },
+        "default": 1
+      }
+    },
+    {
+      "key": "multiImage",
+      "type": "media",
+      "kind": "images",
+      "style": "thumbnail",
+      "label": "参考图片",
+      "hint": "可选提供参考图片帮助控制画面风格与主体，可拖拽上传。",
+      "showIf": {
+        "mode": [
+          "multi-reference"
+        ]
+      },
+      "maxCount": {
+        "byFacet": "tier",
+        "values": {
+          "seedance-2.5": 10,
+          "seedance-2.5-fast": 10,
+          "sd-2.5-t": 10,
+          "sd-2.0-t": 10,
+          "wan3-t": 10,
+          "magi-2": 10,
+          "muse-video": 10,
+          "omni-1.2-flash": 10
+        },
+        "default": 0
+      }
+    },
+    {
+      "key": "multiVideo",
+      "type": "media",
+      "kind": "videos",
+      "style": "chip",
+      "label": "参考视频",
+      "accent": "blue",
+      "showIf": {
+        "mode": [
+          "multi-reference"
+        ]
+      },
+      "maxCount": {
+        "byFacet": "tier",
+        "values": {
+          "seedance-2.5": 3,
+          "seedance-2.5-fast": 3,
+          "sd-2.5-t": 3,
+          "sd-2.0-t": 3,
+          "wan3-t": 3,
+          "magi-2": 3,
+          "muse-video": 3,
+          "omni-1.2-flash": 3
+        },
+        "default": 0
+      }
+    },
+    {
+      "key": "multiAudio",
+      "type": "media",
+      "kind": "audios",
+      "style": "chip",
+      "label": "参考音频",
+      "accent": "emerald",
+      "showIf": {
+        "mode": [
+          "multi-reference"
+        ]
+      },
+      "maxCount": {
+        "byFacet": "tier",
+        "values": {
+          "seedance-2.5": 3,
+          "seedance-2.5-fast": 3,
+          "sd-2.5-t": 3,
+          "sd-2.0-t": 3,
+          "wan3-t": 3,
+          "magi-2": 3,
+          "muse-video": 3,
+          "omni-1.2-flash": 3
+        },
+        "default": 0
+      }
+    },
+    {
+      "key": "prompt",
+      "type": "textarea",
+      "label": "提示词描述",
+      "icon": "clapperboard",
+      "required": true,
+      "maxLength": 5000,
+      "rows": 9,
+      "placeholder": "描述你想生成的视频画面，例如：无人机穿梭在赛博朋克霓虹雨夜中，电影级运镜，细腻水洼倒影...",
+      "presets": [
+        "电影感运镜，4K超高清画质，柔和光影，景深虚化",
+        "史诗级日落延时摄影，金色云层流动，壮丽自然风景",
+        "赛博朋克霓虹街道，雨夜积水倒影，电影质感",
+        "细腻特写微距镜头，光斑闪烁，细节分明",
+        "精美二次元动漫风格，唯美动态光影，生动表情",
+        "慢动作高速摄影，水滴飞溅，极具视觉冲击力"
+      ]
+    }
+  ]
+}

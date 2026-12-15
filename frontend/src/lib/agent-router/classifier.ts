@@ -7,7 +7,7 @@ import type { AgentWorkbenchAction } from '@/lib/agent-workbench';
 
 const CLASSIFIER_TIMEOUT_MS = 7000;
 
-const SYSTEM_PROMPT = `你是 Nova Studio 的意图路由器。结合最近对话、当前作品、任务和用户输入选择当前要执行的能力，只输出 JSON。
+const SYSTEM_PROMPT = `你是遥星创悦（Yaoxing）的意图路由器。结合最近对话、当前作品、任务和用户输入选择当前要执行的能力，只输出 JSON。
 可用意图：
 - chat：普通问答、教程、能力询问、歧义需要澄清；不要因为提到了某种能力就执行任务
 - image：用图像模型生成照片、海报、插画、产品图

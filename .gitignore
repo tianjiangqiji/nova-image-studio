@@ -37,6 +37,11 @@ backend/ccode-images/
 # backend/plugins/ 即可，这条规则保证工作副本不会因此变脏。
 backend/plugins/*
 !backend/plugins/ccode-h3/
+# yaoxing 商业定制分支自带插件：随分支分发，避免本地/服务器版本漂移
+!backend/plugins/yaoxing/
+!backend/plugins/yaoxing/**
+# 插件备份文件不进仓库
+backend/plugins/**/*.bak
 # IDE/Editor configs
 .arts/
 .claude/

@@ -1,0 +1,205 @@
+{
+  "apiVersion": 1,
+  "id": "yaoxing",
+  "name": "Nova Space",
+  "version": "1.0.0",
+  "kind": "provider",
+  "capabilities": [
+    "text",
+    "image",
+    "video"
+  ],
+  "mode": "script",
+  "description": "Nova Space 自营模型网关，直连 GPT-Image 2.6、Seedance 2.5、Wan 3、Muse、Magi 与 DeepSeek 系列模型",
+  "author": "Nova Space",
+  "homepage": "https://www.yaoxingai.best",
+  "outputs": [
+    "text",
+    "image",
+    "video"
+  ],
+  "credential": {
+    "source": "client",
+    "label": "Nova Space API Key",
+    "defaultBaseUrl": "https://www.yaoxingai.best",
+    "baseUrlEditable": false,
+    "helpUrl": "https://www.yaoxingai.best/console/token"
+  },
+  "permissions": {
+    "hosts": [
+      "www.yaoxingai.best",
+      "yaoxingai.best"
+    ]
+  },
+  "sponsor": {
+    "priority": 0,
+    "badge": "官方直连",
+    "summary": "Nova Space 自营网关：GPT-Image 2.6 系列出图、Seedance 2.5 / Wan 3 / Muse / Magi 视频生成、DeepSeek V4 文本对话，一个密钥全站可用。",
+    "highlights": [
+      "图像：GPT-Image 2.6 / 2.6 Flare / 2.6 Sunburst / 2.5 / 2（OpenAI 协议，支持参考图与高级参数）",
+      "视频：Seedance 2.5 / 2.5 Fast、Wan 3 T、Muse Video、Magi 2、Omni 1.2 Flash，统一 OpenAI Video 协议",
+      "文本：DeepSeek V4 Pro / V4.1 Flash（Chat Completions 协议）"
+    ],
+    "perks": {
+      "title": "控制台令牌",
+      "description": "登录Nova Space 控制台创建令牌后，可在「模型配置」用于对话/出图，并在「插件」配置视频密钥",
+      "url": "https://www.yaoxingai.best/console/token"
+    },
+    "links": [
+      {
+        "label": "Nova Space 控制台",
+        "url": "https://www.yaoxingai.best"
+      },
+      {
+        "label": "API 令牌",
+        "url": "https://www.yaoxingai.best/console/token"
+      }
+    ]
+  },
+  "provider": {
+    "defaultKind": "openai-compatible",
+    "listProtocol": "openai",
+    "presetModels": [
+      {
+        "modelId": "gpt-image-2.6",
+        "name": "GPT Image 2.6",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "modelId": "gpt-image-2.6-flare",
+        "name": "GPT Image 2.6 Flare",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "modelId": "gpt-image-2.6-sunburst",
+        "name": "GPT Image 2.6 Sunburst",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "modelId": "gpt-image-2.5",
+        "name": "GPT Image 2.5",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "modelId": "gpt-image-2",
+        "name": "GPT Image 2",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "modelId": "deepseek-v4-pro",
+        "name": "DeepSeek V4 Pro",
+        "uses": [
+          "text"
+        ],
+        "textProtocol": "openai-chat-completions"
+      },
+      {
+        "modelId": "deepseek-v4.1-flash",
+        "name": "DeepSeek V4.1 Flash",
+        "uses": [
+          "text"
+        ],
+        "textProtocol": "openai-chat-completions"
+      }
+    ],
+    "modelRules": [
+      {
+        "match": "^(seedance-|sd-[0-9]|wan3|magi-|muse-video|omni-)",
+        "uses": [
+          "video"
+        ]
+      },
+      {
+        "match": "^gpt-image",
+        "uses": [
+          "image"
+        ],
+        "imageProtocol": "openai",
+        "maxRefImages": 16,
+        "maxOutputSize": "4K",
+        "supportsAdvancedParams": true
+      },
+      {
+        "match": "^(gpt-|o[134]-|chatgpt)",
+        "uses": [
+          "text"
+        ],
+        "textProtocol": "openai-responses"
+      },
+      {
+        "match": "^deepseek",
+        "uses": [
+          "text"
+        ],
+        "textProtocol": "openai-chat-completions"
+      }
+    ]
+  },
+  "media": {
+    "images": {
+      "maxCount": 30
+    },
+    "videos": {
+      "maxCount": 10
+    },
+    "audios": {
+      "maxCount": 10
+    }
+  },
+  "runtime": {
+    "submitTimeoutMs": 90000,
+    "pollTimeoutMs": 20000,
+    "pollIntervalMs": 12000,
+    "maxPollMs": 2400000
+  },
+  "models": [
+    {
+      "id": "seedance-2.5",
+      "name": "Seedance 2.5",
+      "shortName": "SD 2.5",
+      "description": "480P–720P · 2–30 秒 · 首帧与多图参考"
+    },
+    {
+      "id": "muse-video",
+      "name": "Muse Video",
+      "shortName": "Muse",
+      "description": "按秒计价 · 480P–1080P"
+    },
+    {
+      "id": "omni-1.2-flash",
+      "name": "Omni 1.2 Flash",
+      "shortName": "Omni 1.2",
+      "description": "极速通用视频 · 自适应分辨率"
+    }
+  ]
+}

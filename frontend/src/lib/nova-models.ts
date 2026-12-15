@@ -87,6 +87,8 @@ export interface DefaultModels {
   sliceDecomposition: string;
   /** 网页复刻 agent（多轮工具调用生成 HTML/CSS/JS） */
   sliceReconstruct: string;
+  /** 视频理解：Agent 上传视频后由独立的视频理解模型分析 */
+  videoUnderstanding: string;
   /**
    * 切图的图片编辑能力（AI 透明化、背景补齐）。
    * 与 textToImage / imageToImage 分开配置，因为这两项要求上游支持
@@ -100,7 +102,7 @@ export interface DefaultModels {
 /** 文本类默认模型的 task key。 */
 export type TextDefaultTask = keyof Pick<
   DefaultModels,
-  'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct'
+  'reversePrompt' | 'agent' | 'promptOptimize' | 'layoutSpec' | 'imageDescribe' | 'sliceDecomposition' | 'sliceReconstruct' | 'videoUnderstanding'
 >;
 
 const REASONING_EFFORT_VALUES = AGENT_REASONING_EFFORTS;
@@ -126,6 +128,7 @@ const TEXT_DEFAULT_TASKS: TextDefaultTask[] = [
   'imageDescribe',
   'sliceDecomposition',
   'sliceReconstruct',
+  'videoUnderstanding',
 ];
 
 export interface NovaModelRegistry {
@@ -356,6 +359,7 @@ export const DEFAULT_DEFAULTS: DefaultModels = {
   imageDescribe: '',
   sliceDecomposition: '',
   sliceReconstruct: '',
+  videoUnderstanding: '',
   sliceImageEdit: '',
 };
 
@@ -496,6 +500,13 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
   for (const task of TEXT_DEFAULT_TASKS) {
     if (!completeTextModels.some((model) => model.id === next[task])) next[task] = firstTextModelId;
   }
+  // 视频理解默认使用 gpt-6.3-astra（若该模型在文本模型目录中且已配置 Key）
+  const preferredVideoModel = completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra');
+  if (preferredVideoModel && !completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
+    next.videoUnderstanding = preferredVideoModel.id;
+  } else if (!completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
+    next.videoUnderstanding = firstTextModelId;
+  }
 
   // 切图的图片编辑只能落在支持带 mask 编辑的模型上；没有这类模型时留空，
   // 由 UI 提示用户去添加，而不是硬塞一个注定 400 的模型。
@@ -530,12 +541,40 @@ export function getSliceCapableImageModels(registry: NovaModelRegistry): ImageMo
   return getCompleteImageModels(registry).filter(isSliceCapableImageModel);
 }
 
+function getSeedProviders(): ProviderConfig[] {
+  const apiKey = '';
+  // 站点不预置 Key，但内置供应商条目必须始终存在：用户打开设置就能看到它并填自己的 Key。
+  const imageIds = ['gpt-image-2', 'gpt-image-2.5', 'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'];
+  const textIds = ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'gpt-6.3-astra'];
+  const models: ProviderConfig['models'] = [];
+  for (const modelId of imageIds) models.push({ modelId, name: modelId, uses: ['image'] });
+  for (const modelId of textIds) {
+    const textProtocol: TextProviderProtocol = modelId === 'gpt-6.3-astra' ? 'openai-responses' : 'openai-chat-completions';
+    models.push({ modelId, name: modelId, uses: ['text'], textProtocol });
+  }
+  return [
+    {
+      id: 'prov_yaoxing',
+      name: '遥星创悦',
+      kind: 'openai-compatible',
+      apiKey,
+      baseUrl: 'https://www.yaoxingai.best',
+      models,
+    },
+  ];
+}
+
 function getInitialRegistry(): NovaModelRegistry {
+  const providers = getSeedProviders();
+  if (providers.length === 0) {
+    return { providers: [], imageModels: [], textModels: [], defaults: DEFAULT_DEFAULTS };
+  }
+  const derived = deriveImageAndTextModels(providers);
   return {
-    providers: [],
-    imageModels: [],
-    textModels: [],
-    defaults: DEFAULT_DEFAULTS,
+    providers,
+    imageModels: derived.imageModels,
+    textModels: derived.textModels,
+    defaults: ensureDefaults(undefined, derived.imageModels, derived.textModels),
   };
 }
 
@@ -669,8 +708,25 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
   };
 }
 
+/** 老版本本地注册表补齐内置文本模型 gpt-6.3-astra（视频理解 + 文本对话均可用）。 */
+function ensureBuiltinTextModels(providers: ProviderConfig[]): ProviderConfig[] {
+  const index = providers.findIndex((provider) => provider.id === 'prov_yaoxing');
+  if (index < 0) return providers;
+  const provider = providers[index];
+  if (provider.models.some((entry) => entry.modelId === 'gpt-6.3-astra')) return providers;
+  const next = [...providers];
+  next[index] = {
+    ...provider,
+    models: [
+      ...provider.models,
+      { modelId: 'gpt-6.3-astra', name: 'gpt-6.3-astra', uses: ['text'], textProtocol: 'openai-responses' },
+    ],
+  };
+  return next;
+}
+
 function hydrateRegistry(parsed: Partial<NovaModelRegistry>): NovaModelRegistry {
-  let providers = ensureProviders(parsed.providers);
+  let providers = ensureBuiltinTextModels(ensureProviders(parsed.providers));
   const legacyImageModels = ensureImageModels(parsed.imageModels);
   const legacyTextModels = ensureTextModels(parsed.textModels);
   if (providers.length === 0 && (legacyImageModels.length > 0 || legacyTextModels.length > 0)) {

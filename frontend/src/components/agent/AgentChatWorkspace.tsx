@@ -7,7 +7,6 @@ import {
   Bot,
   Brain,
   Check,
-  Chrome,
   CloudUpload,
   Eraser,
   FileText,
@@ -25,6 +24,7 @@ import {
   Sparkles,
   Square,
   Thermometer,
+  Video,
   X,
 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -38,6 +38,9 @@ import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { AgentProposalCard } from '@/components/agent/AgentProposalCard';
 import { MemoizedAgentMessageBubble } from '@/components/agent/AgentMessageBubble';
 import { AgentInputEditor, type AgentInputEditorHandle } from '@/components/agent/AgentInputEditor';
+import { AgentSkillHub } from '@/components/agent/AgentSkillHub';
+import { HitokotoLine } from '@/components/HitokotoLine';
+import type { NovaSkill } from '@/lib/nova-skills';
 import { AgentAssetPickerDialog, AgentTextAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { cn } from '@/lib/utils';
 import { t, useI18n } from '@/lib/i18n';
@@ -91,7 +94,8 @@ import { AgentTextModelControls } from '@/components/agent/AgentTextModelControl
 import type { AgentWorkbenchBinding, AgentWorkbenchUpdate } from '@/lib/agent-workbench';
 import { updateAgentWorkbenchMessage } from '@/lib/agent-context-store';
 
-import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
+import { MAX_UPLOAD_SIZE_BYTES, MAX_VIDEO_UPLOAD_SIZE_BYTES } from '@/lib/constants';
+import { prepareVideoUpload } from '@/lib/video-upload';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
 
 const MAX_AGENT_ASSET_IMPORTS = 5;
@@ -156,6 +160,14 @@ export function AgentChatWorkspace({
   const [isDragOver, setIsDragOver] = useState(false);
   const [hasEditorContent, setHasEditorContent] = useState(false);
   const editorRef = useRef<AgentInputEditorHandle>(null);
+  const [selectedSkillId, setSelectedSkillId] = useState<string | undefined>(undefined);
+  const handleUseSkill = useCallback((skill: NovaSkill) => {
+    editorRef.current?.setText(skill.promptTemplate);
+    setHasEditorContent(true);
+    setSelectedSkillId(skill.id);
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    editorRef.current?.focus();
+  }, []);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
@@ -192,6 +204,7 @@ export function AgentChatWorkspace({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const intentRecognition = agent.intentRecognition;
@@ -294,6 +307,8 @@ export function AgentChatWorkspace({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    const hasContent = agent.messages.length > 0 || Boolean(agent.streamingText) || Boolean(agent.proposal) || Boolean(agent.generationDraft);
+    if (!hasContent) return;
     const approve = el.querySelector('[data-agent-approve]') as HTMLElement | null;
     if (approve) {
       approve.scrollIntoView({ block: 'nearest' });
@@ -402,25 +417,44 @@ export function AgentChatWorkspace({
     setUploading(true);
     try {
       for (const file of Array.from(fileList)) {
-        if (!file.type.startsWith('image/')) continue;
-        if (file.size > MAX_UPLOAD_SIZE_BYTES) continue;
-        const prepared = await prepareUploadImage(file);
-        const uploadId = prepared.id || generateUUID();
-        setUploads(prev => prev.some(u => u.id === uploadId)
-          ? prev
-          : [...prev, {
-              id: uploadId,
-              name: prepared.name,
-              preview: prepared.preview,
-              dataUrl: prepared.dataUrl,
-              mimeType: prepared.mimeType,
-              badge: getOptimizationBadge(prepared.originalSize, prepared.processedSize, prepared.cacheHit),
-            }]);
+        if (file.type.startsWith('video/')) {
+          if (file.size > MAX_VIDEO_UPLOAD_SIZE_BYTES) {
+            showToast(tr('agent.videoTooLarge'), 'error');
+            continue;
+          }
+          const preview = await prepareVideoUpload(file);
+          const uploadId = generateUUID();
+          setUploads(prev => [...prev, {
+            id: uploadId,
+            name: file.name,
+            preview: preview.preview,
+            dataUrl: '',
+            mimeType: file.type || 'video/mp4',
+            kind: 'video',
+            file,
+          }]);
+          continue;
+        }
+        if (file.type.startsWith('image/')) {
+          if (file.size > MAX_UPLOAD_SIZE_BYTES) continue;
+          const prepared = await prepareUploadImage(file);
+          const uploadId = prepared.id || generateUUID();
+          setUploads(prev => prev.some(u => u.id === uploadId)
+            ? prev
+            : [...prev, {
+                id: uploadId,
+                name: prepared.name,
+                preview: prepared.preview,
+                dataUrl: prepared.dataUrl,
+                mimeType: prepared.mimeType,
+                badge: getOptimizationBadge(prepared.originalSize, prepared.processedSize, prepared.cacheHit),
+              }]);
+        }
       }
     } finally {
       setUploading(false);
     }
-  }, [agent.ready, disabled]);
+  }, [agent.ready, disabled, showToast, tr]);
 
   /** 接受 File[]（来自粘贴事件），复用 handleFiles 的逻辑 */
   const handleFileArray = useCallback(async (files: File[]) => {
@@ -631,340 +665,12 @@ export function AgentChatWorkspace({
     return { instructions, tokens: fitted.estimatedTokens + estimateAgentTokens(instructions), messages: fitted.history, images: catalog.length };
   })() : null;
 
-  return (
-    <div
-      ref={containerRef}
-      className={cn(
-        'relative flex h-full min-w-0 flex-1 min-h-[400px] flex-col rounded-2xl border border-border bg-card/60 overflow-hidden',
-        wideMode && 'h-full min-h-0 w-full'
-      )}
-      onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
-      onDragLeave={() => setIsDragOver(false)}
-      onDrop={e => {
-        e.preventDefault();
-        setIsDragOver(false);
-        void handleFiles(e.dataTransfer.files);
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-4 py-2.5">
-        <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
-          {onToggleSidebar && (
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              className="md:hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95 transition-all -ml-1 mr-0.5"
-              aria-label={tr('agent.openSessionsAria')}
-              title={tr('agent.switchSessionTitle')}
-            >
-              <PanelLeft className="h-4 w-4 text-primary" />
-            </button>
-          )}
-          <Bot className="h-4 w-4 text-primary" />
-          Agent
-        </div>
-        <AgentTextModelControls
-          models={agent.textModels}
-          modelId={agent.textModelId}
-          effectiveModel={agent.effectiveTextModel}
-          onModelChange={agent.setTextModelId}
-          effort={agent.reasoningEffort}
-          onEffortChange={agent.setReasoningEffort}
-          disabled={busy || interactionDisabled}
-          onConfigure={onConfigureApiKey}
-        />
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-          <Popover open={contextOpen} onOpenChange={setContextOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="gap-1 text-muted-foreground"
-                title={tr('agent.systemContextTitle')}
-              >
-                <ScrollText className="h-3.5 w-3.5" />
-                {tr('agent.systemContextBtn')}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-[min(36rem,calc(100vw-2rem))] p-0">
-              {systemContext && <div className="max-h-[60vh] overflow-y-auto p-3 space-y-3">
-                <p className="text-sm font-medium">{tr('agent.systemContextTitle')}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={contextView === 'current' ? 'default' : 'outline'} onClick={() => setContextView('current')}>{tr('agent.systemContextCurrent')}</Button>
-                  <Button size="sm" variant={contextView === 'request' ? 'default' : 'outline'} onClick={() => setContextView('request')}>{tr('agent.systemContextRequest')}</Button>
-                  <Button size="sm" variant="ghost" className="ml-auto" disabled={contextView === 'request' && !agent.lastRequest} onClick={() => {
-                    const text = contextView === 'request' ? agent.lastRequest?.body : [systemContext.instructions, ...systemContext.messages.map(message => `${message.role}: ${message.text}`)].join('\n\n');
-                    if (text) void navigator.clipboard.writeText(text).catch(() => {});
-                  }}>{tr('common.copy')}</Button>
-                </div>
-                {contextView === 'current' ? <>
-                  <p className="text-xs text-muted-foreground">{tr('agent.systemContextStats', { count: systemContext.messages.length, images: systemContext.images, tokens: systemContext.tokens })}</p>
-                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{systemContext.instructions}</pre>
-                  <p className="text-xs font-medium">{tr('agent.systemContextRecent')}</p>
-                  {systemContext.messages.length === 0 && <p className="text-xs text-muted-foreground">{tr('agent.systemContextEmpty')}</p>}
-                  {systemContext.messages.map(message => <div key={message.id} className="rounded-lg border p-2 text-xs">
-                    <p className="mb-1 font-medium">{message.role === 'user' ? tr('agent.roleUser') : tr('agent.roleAssistant')}</p>
-                    <p className="whitespace-pre-wrap break-words">{message.text}</p>
-                  </div>)}
-                </> : agent.lastRequest ? <>
-                  <p className="break-words text-xs text-muted-foreground">{agent.lastRequest.model} · {agent.lastRequest.protocol} · ~{agent.lastRequest.tokens} tokens</p>
-                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.instructions}</pre>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.body}</pre>
-                </> : <p className="text-xs text-muted-foreground">{tr('agent.systemContextNoRequest')}</p>}
-              </div>}
-            </PopoverContent>
-          </Popover>
+  const isEmpty = agent.messages.length === 0 && !agent.streamingText;
 
-          <Button
-            variant="ghost"
-            size="xs"
-            className="gap-1 text-muted-foreground"
-            onClick={() => agent.clearContext()}
-            disabled={!canClearContext}
-            title={tr('agent.clearContextTitle')}
-          >
-            <Eraser className="h-3.5 w-3.5" />
-            {tr('agent.clearContextBtn')}
-          </Button>
-          <AgentImageGallery
-            images={agent.images}
-            sessionId={activeSessionId}
-            onRedescribe={agent.redescribeImage}
-          />
-          <Button
-            variant="ghost"
-            size="xs"
-            className="gap-1 text-muted-foreground"
-            onClick={() => setClearDialogOpen(true)}
-            disabled={agent.messages.length === 0 && agent.images.length === 0}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {tr('agent.resetSessionBtn')}
-          </Button>
-        </div>
-      </div>
-
-      <div
-        ref={scrollRef}
-        className="min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4"
-      >
-        {agent.messages.length === 0 && !agent.streamingText && (
-          <div className="mx-auto flex min-h-full max-w-lg flex-col items-center justify-center gap-4 py-6 text-center">
-            <div className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary"><Sparkles className="size-6" /></div>
-            <div className="space-y-1.5">
-              <p className="text-lg font-semibold tracking-tight">{tr('agent.emptyGreeting1')}</p>
-              <p className="text-sm text-muted-foreground">{tr('agent.emptyGreeting2')}</p>
-            </div>
-            <div className="grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2">
-              {(['draw', 'gif', 'reverse', 'search'] as const).map(example => (
-                <button key={example} type="button" disabled={busy || interactionDisabled} onClick={() => { editorRef.current?.setText(tr(`agent.examples.${example}`)); setHasEditorContent(true); editorRef.current?.focus(); }} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 hover:text-foreground disabled:opacity-50">
-                  {tr(`agent.examples.${example}`)}
-                </button>
-              ))}
-            </div>
-            {!agent.hasApiKey && onConfigureApiKey && <Button variant="outline" size="sm" onClick={onConfigureApiKey}>{tr('agent.workbench.configureModels')}</Button>}
-          </div>
-        )}
-
-        {agent.messages.map(message => (
-          <div key={message.id} className="space-y-2">
-          <MemoizedAgentMessageBubble
-            message={message}
-            imageMap={imageMap}
-            sessionId={activeSessionId}
-            onWithdraw={agent.withdrawTurn}
-            messageActionsDisabled={agent.messageActionsDisabled}
-            onReedit={agent.reeditProposal}
-            reeditDisabled={agent.phase !== 'idle'}
-            onCopy={() => {
-              navigator.clipboard.writeText(message.text).catch(() => {});
-              showToast(tr('agent.copiedClipboard'), 'success');
-            }}
-            onDelete={agent.messageActionsDisabled ? undefined : () => setDeleteConfirmMsgId(message.id)}
-            onRollback={agent.messageActionsDisabled ? undefined : () => setRollbackConfirmMsgId(message.id)}
-            onRetry={
-              message.id === agent.retryableMessageId && agent.phase === 'idle' && !agent.messageActionsDisabled
-                ? () => setRetryConfirmMsgId(message.id)
-                : undefined
-            }
-            onRedescribe={agent.redescribeImage}
-          />
-          {message.drawArtifact && (
-            <div className="ml-9 max-w-2xl overflow-hidden rounded-xl border border-border bg-card sm:ml-10">
-              <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-primary" />{tr('agent.drawCardTitle')}</span>
-                {!busy && message.drawArtifact === agent.drawArtifact && <Button variant="ghost" size="icon-sm" onClick={agent.clearDrawArtifact} aria-label={tr('agent.drawCardClear')} title={tr('agent.drawCardClear')}><X className="size-3.5" /></Button>}
-              </div>
-              <DrawPreviewPanel artifact={message.drawArtifact} liveSvg={agent.drawActive && message.id === latestDrawing?.id ? agent.liveSvg : undefined} livePixel={agent.drawActive && message.id === latestDrawing?.id ? agent.livePixel : undefined} className="rounded-none border-0" />
-            </div>
-          )}
-          {message.drawAsk && message.id === latestMessage?.id && (
-            <div className="ml-9 max-w-2xl space-y-2 rounded-xl border border-border bg-muted/30 p-3 sm:ml-10">
-              {message.drawAsk.question !== message.text && <p className="text-sm font-medium">{message.drawAsk.question}</p>}
-              {!!message.drawAsk.options.length && <div className="flex flex-wrap gap-2">{message.drawAsk.options.map(option => (
-                <Button variant="outline" size="sm" key={option} disabled={busy} onClick={() => {
-                  const artifact = agent.drawArtifact;
-                  if (artifact) void agent.sendMessage(option, [], [], { draw: { mode: artifact.mode, motion: artifact.motion } });
-                  else dispatchSend(option, [], []);
-                }}>{option}</Button>
-              ))}</div>}
-              <p className="text-xs text-muted-foreground">{tr('agent.workbench.replyHint')}</p>
-            </div>
-          )}
-          {message.workbench && <AgentWorkbenchCard task={message.workbench} onOpen={() => setOpenTaskId(message.id)} onCancel={() => updateTask(message.id, { status: 'cancelled' })} />}
-          </div>
-        ))}
-
-        {agent.drawActive && agent.drawArtifact && latestDrawing?.drawArtifact !== agent.drawArtifact && (
-          <DrawPreviewPanel artifact={agent.drawArtifact} liveSvg={agent.liveSvg} livePixel={agent.livePixel} className="ml-9 max-w-2xl sm:ml-10" />
-        )}
-
-        {(agent.phase === 'streaming' || agent.streamingText || agent.streamingReasoning) && (
-          <div className="flex gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Bot className="h-4 w-4" />
-            </div>
-            <div className="flex max-w-[80%] flex-col gap-2">
-              {(agent.streamingReasoning || (agent.phase === 'streaming' && !agent.streamingText)) && (
-                <div className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                  <div className="mb-1 flex items-center gap-1.5 font-medium">
-                    <Brain className="h-3.5 w-3.5" />
-                    {tr('agent.thinking')}
-                  </div>
-                  <div className="leading-relaxed opacity-90">
-                    {agent.streamingReasoning
-                      ? <div dangerouslySetInnerHTML={{ __html: renderReasoning(agent.streamingReasoning) }} />
-                      : tr('agent.connectingModel')}
-                  </div>
-                </div>
-              )}
-              {agent.streamingText && (
-                <div
-                  className="md-streaming rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-sm"
-                  onClick={(e) => {
-                    if (!handleMarkdownCodeCopyButtonClick(e.target)) return;
-                    e.preventDefault();
-                  }}
-                >
-                  <div dangerouslySetInnerHTML={{ __html: renderMarkdown(agent.streamingText) }} />
-                  <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse bg-primary/70" />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {agent.proposal && agent.phase === 'proposal' && (
-          <AgentProposalCard
-            // key 必须随提案变化：队列推进（取消当前提案切到下一个商品）时 phase 不变、
-            // 组件实例被复用，不带 key 会把上一个商品的选中图/参数残留到下一个商品上
-            key={`${agent.proposal.productKey || 'no-product'}|${agent.proposal.prompt.slice(0, 40)}`}
-            proposal={agent.proposal}
-            images={agent.images}
-            imageModel={intentRecognition ? agent.imageModel : userModel}
-            hideControls={!intentRecognition}
-            failed={Boolean(agent.error)}
-            externalOutputFormat={!intentRecognition ? activeUserOutputFormat : undefined}
-            externalBanana3Feature={!intentRecognition ? activeUserBanana3Feature : undefined}
-            onModelChange={agent.setImageModel}
-            onApprove={(prompt, ids, _model, _params) => {
-              if (intentRecognition) {
-                void agent.approveProposal(prompt, ids, _model, _params);
-              } else {
-                const layout = sanitizeLayoutForModel(userModel, effectiveUserOutputSize, userAspectRatio);
-                void agent.approveProposal(prompt, ids, userModel, {
-                  outputSize: isUserBanana3Upscale ? normalizeBanana3UpscaleSize(layout.outputSize) : layout.outputSize,
-                  customSize: isUserBanana3Upscale ? undefined : userCustomSize,
-                  aspectRatio: layout.aspectRatio,
-                  temperature: userTemperature,
-                  gptImageQuality: userAdvancedParams.quality,
-                  gptImageStyle: userAdvancedParams.style,
-                  gptImageBackground: userAdvancedParams.background,
-                  gptImageOutputFormat: activeUserOutputFormat,
-                  banana3Feature: activeUserBanana3Feature,
-                  parallelCount: userParallelCount,
-                });
-              }
-            }}
-            onCancel={agent.cancelProposal}
-          />
-        )}
-
-        {agent.generationDraft && agent.phase !== 'proposal' && (
-          <div className="flex gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Bot className="h-4 w-4" />
-            </div>
-            <div className="flex max-w-[80%] flex-col gap-2">
-              <AgentGenerationProgress
-                analysis={agent.generationDraft.analysis}
-                reasoning={agent.generationDraft.reasoning}
-                prompt={agent.generationDraft.prompt}
-                parallelCount={agent.generationDraft.parallelCount}
-                phase={agent.phase}
-                elapsedSeconds={elapsedSeconds}
-                taskId={agent.generationDraft.taskId || agent.generatingTaskId || undefined}
-                isSyncing={agent.isSyncing}
-                checkNowDisabled={agent.isSyncing || onCooldown}
-                checkNowLabel={onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
-                onCheckNow={() => void handleCheckNow()}
-                onSkipDescribing={() => agent.skipDescribing()}
-              />
-            </div>
-          </div>
-        )}
-
-        {phaseHint && agent.phase !== 'proposal' && !agent.generationDraft && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {phaseHint}
-            {agent.phase === 'describing' && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setSkipConfirmOpen(true)}
-                className="h-6 gap-1 px-2 text-xs"
-                title={tr('agent.skipDescribeTitle')}
-              >
-                <X className="h-3 w-3" />
-                {tr('agent.skipDescribeBtn')}
-              </Button>
-            )}
-            {agent.phase === 'generating' && (
-              <span className="tabular-nums">{tr('agent.elapsedSeconds', { seconds: elapsedSeconds })}</span>
-            )}
-            {agent.phase === 'generating' && agent.generatingTaskId && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void handleCheckNow()}
-                disabled={agent.isSyncing || onCooldown}
-                className="h-6 gap-1 px-2 text-xs"
-                title={onCooldown ? tr('agent.pollWaitTitle') : tr('agent.pollNowTitle')}
-              >
-                {agent.isSyncing
-                  ? <Loader2 className="h-3 w-3 animate-spin" />
-                  : <RefreshCw className="h-3 w-3" />}
-                {onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {agent.error && (
-        <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          <span>{agent.error}</span>
-          <button onClick={agent.dismissError} className="opacity-70 hover:opacity-100">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      <div className="border-t border-border p-3 pt-2">
+  const composer = (
+      <div className={cn('nova-composer nova-blur-in agent-nova-composer', isDragOver && 'ring-2 ring-primary/40')}>
         {uploads.length > 0 && (
-          <div className="mb-2">
+          <div className="nova-composer-attachments">
             <AttachmentChips
               files={uploads}
               onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
@@ -973,14 +679,19 @@ export function AgentChatWorkspace({
             />
           </div>
         )}
-        <div className={cn(
-          'flex items-center gap-2 rounded-xl border bg-background px-2 py-1.5 transition-colors',
-          isDragOver ? 'border-primary ring-2 ring-primary/20' : 'border-input'
-        )}>
+        <div className="nova-composer-text">
           <input
             ref={fileInputRef}
             type="file"
             accept="image/*"
+            multiple
+            className="hidden"
+            onChange={e => { void handleFiles(e.target.files); e.target.value = ''; }}
+          />
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/*"
             multiple
             className="hidden"
             onChange={e => { void handleFiles(e.target.files); e.target.value = ''; }}
@@ -994,15 +705,14 @@ export function AgentChatWorkspace({
             onInputChange={(hasContent) => setHasEditorContent(hasContent)}
           />
           {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' ? (
-            <Button
-              variant="outline"
-              size="icon-sm"
-              className="shrink-0"
+            <button
+              type="button"
+              className="nova-send shrink-0"
               onClick={() => setStopConfirmOpen(true)}
               title={tr('agent.stopBtn')}
             >
               <Square className="h-3.5 w-3.5" />
-            </Button>
+            </button>
           ) : (
             <>
               <Button
@@ -1025,21 +735,21 @@ export function AgentChatWorkspace({
               >
                 <X className="h-4 w-4" />
               </Button>
-              <Button
-                size="icon-sm"
-                className="shrink-0"
+              <button
+                type="button"
+                className="nova-send shrink-0"
                 onClick={handleSend}
                 disabled={!canSend || interactionDisabled}
                 title={tr('agent.sendTitle')}
               >
                 <ArrowUp className="h-4 w-4" />
-              </Button>
+              </button>
             </>
           )}
         </div>
 
         {/* 第二行：上传、联网、意图识别 + 参数控件 */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="nova-composer-toolbar">
           {/* 上传图片 */}
           <Button
             variant="ghost"
@@ -1051,6 +761,17 @@ export function AgentChatWorkspace({
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
             <span className="text-xs">{tr('agent.uploadImage')}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 gap-1.5 text-muted-foreground"
+            onClick={() => videoInputRef.current?.click()}
+            disabled={busy || uploading || interactionDisabled}
+            title={tr('agent.uploadVideo')}
+          >
+            <Video className="h-4 w-4" />
+            <span className="text-xs">{tr('agent.uploadVideo')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -1104,23 +825,6 @@ export function AgentChatWorkspace({
               <span className="text-xs">{tr('agent.webSearchBtn')}</span>
             </Button>
           )}
-
-          <Button
-            variant={agent.cdpEnabled ? 'default' : 'ghost'}
-            size="sm"
-            className={cn(
-              'shrink-0 gap-1.5',
-              agent.cdpEnabled
-                ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'text-muted-foreground'
-            )}
-            onClick={() => agent.toggleCdp()}
-            disabled={busy || interactionDisabled}
-            title={agent.cdpEnabled ? tr('agent.cdpOnTitle') : tr('agent.cdpOffTitle')}
-          >
-            <Chrome className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.cdpBtn')}</span>
-          </Button>
 
           {/* 意图识别开关 */}
           <Button
@@ -1356,6 +1060,347 @@ export function AgentChatWorkspace({
           )}
         </div>
       </div>
+  );
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn(
+        'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+        isEmpty ? 'rounded-none border-0 bg-transparent' : 'rounded-2xl border border-border bg-card/60',
+        wideMode && 'w-full'
+      )}
+      onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
+      onDragLeave={() => setIsDragOver(false)}
+      onDrop={e => {
+        e.preventDefault();
+        setIsDragOver(false);
+        void handleFiles(e.dataTransfer.files);
+      }}
+    >
+      <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-2.5', !isEmpty && 'border-b border-border')}>
+        <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
+          {onToggleSidebar && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="md:hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95 transition-all -ml-1 mr-0.5"
+              aria-label={tr('agent.openSessionsAria')}
+              title={tr('agent.switchSessionTitle')}
+            >
+              <PanelLeft className="h-4 w-4 text-primary" />
+            </button>
+          )}
+          <Bot className="h-4 w-4 text-primary" />
+          Agent
+        </div>
+        <AgentTextModelControls
+          models={agent.textModels}
+          modelId={agent.textModelId}
+          effectiveModel={agent.effectiveTextModel}
+          onModelChange={agent.setTextModelId}
+          effort={agent.reasoningEffort}
+          onEffortChange={agent.setReasoningEffort}
+          disabled={busy || interactionDisabled}
+          onConfigure={onConfigureApiKey}
+        />
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          <Popover open={contextOpen} onOpenChange={setContextOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="gap-1 text-muted-foreground"
+                title={tr('agent.systemContextTitle')}
+              >
+                <ScrollText className="h-3.5 w-3.5" />
+                {tr('agent.systemContextBtn')}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-[min(36rem,calc(100vw-2rem))] p-0">
+              {systemContext && <div className="max-h-[60vh] overflow-y-auto p-3 space-y-3">
+                <p className="text-sm font-medium">{tr('agent.systemContextTitle')}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant={contextView === 'current' ? 'default' : 'outline'} onClick={() => setContextView('current')}>{tr('agent.systemContextCurrent')}</Button>
+                  <Button size="sm" variant={contextView === 'request' ? 'default' : 'outline'} onClick={() => setContextView('request')}>{tr('agent.systemContextRequest')}</Button>
+                  <Button size="sm" variant="ghost" className="ml-auto" disabled={contextView === 'request' && !agent.lastRequest} onClick={() => {
+                    const text = contextView === 'request' ? agent.lastRequest?.body : [systemContext.instructions, ...systemContext.messages.map(message => `${message.role}: ${message.text}`)].join('\n\n');
+                    if (text) void navigator.clipboard.writeText(text).catch(() => {});
+                  }}>{tr('common.copy')}</Button>
+                </div>
+                {contextView === 'current' ? <>
+                  <p className="text-xs text-muted-foreground">{tr('agent.systemContextStats', { count: systemContext.messages.length, images: systemContext.images, tokens: systemContext.tokens })}</p>
+                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{systemContext.instructions}</pre>
+                  <p className="text-xs font-medium">{tr('agent.systemContextRecent')}</p>
+                  {systemContext.messages.length === 0 && <p className="text-xs text-muted-foreground">{tr('agent.systemContextEmpty')}</p>}
+                  {systemContext.messages.map(message => <div key={message.id} className="rounded-lg border p-2 text-xs">
+                    <p className="mb-1 font-medium">{message.role === 'user' ? tr('agent.roleUser') : tr('agent.roleAssistant')}</p>
+                    <p className="whitespace-pre-wrap break-words">{message.text}</p>
+                  </div>)}
+                </> : agent.lastRequest ? <>
+                  <p className="break-words text-xs text-muted-foreground">{agent.lastRequest.model} · {agent.lastRequest.protocol} · ~{agent.lastRequest.tokens} tokens</p>
+                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.instructions}</pre>
+                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.body}</pre>
+                </> : <p className="text-xs text-muted-foreground">{tr('agent.systemContextNoRequest')}</p>}
+              </div>}
+            </PopoverContent>
+          </Popover>
+
+          <Button
+            variant="ghost"
+            size="xs"
+            className="gap-1 text-muted-foreground"
+            onClick={() => agent.clearContext()}
+            disabled={!canClearContext}
+            title={tr('agent.clearContextTitle')}
+          >
+            <Eraser className="h-3.5 w-3.5" />
+            {tr('agent.clearContextBtn')}
+          </Button>
+          <AgentImageGallery
+            images={agent.images}
+            sessionId={activeSessionId}
+            onRedescribe={agent.redescribeImage}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            className="gap-1 text-muted-foreground"
+            onClick={() => setClearDialogOpen(true)}
+            disabled={agent.messages.length === 0 && agent.images.length === 0}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {tr('agent.resetSessionBtn')}
+          </Button>
+        </div>
+      </div>
+
+      <div
+        ref={scrollRef}
+        className={cn(
+          'min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto',
+          isEmpty ? 'agent-nova-home p-0' : 'space-y-4 px-4 py-4'
+        )}
+      >
+        {isEmpty && (
+          <>
+            <section className="nova-hero nova-page-enter">
+              <div className="nova-creation-guide">
+                <h1 className="nova-hero-title">遥星 Agent 从 Skill 开始创作</h1>
+                <HitokotoLine />
+              </div>
+              {agent.error && (
+                <div className="flex w-[min(800px,100%)] items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                  <span>{agent.error}</span>
+                  <button onClick={agent.dismissError} className="opacity-70 hover:opacity-100">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+              {composer}
+            </section>
+            <AgentSkillHub onUseSkill={handleUseSkill} selectedSkillId={selectedSkillId} />
+          </>
+        )}
+
+        {agent.messages.map(message => (
+          <div key={message.id} className="space-y-2">
+          <MemoizedAgentMessageBubble
+            message={message}
+            imageMap={imageMap}
+            sessionId={activeSessionId}
+            onWithdraw={agent.withdrawTurn}
+            messageActionsDisabled={agent.messageActionsDisabled}
+            onReedit={agent.reeditProposal}
+            reeditDisabled={agent.phase !== 'idle'}
+            onCopy={() => {
+              navigator.clipboard.writeText(message.text).catch(() => {});
+              showToast(tr('agent.copiedClipboard'), 'success');
+            }}
+            onDelete={agent.messageActionsDisabled ? undefined : () => setDeleteConfirmMsgId(message.id)}
+            onRollback={agent.messageActionsDisabled ? undefined : () => setRollbackConfirmMsgId(message.id)}
+            onRetry={
+              message.id === agent.retryableMessageId && agent.phase === 'idle' && !agent.messageActionsDisabled
+                ? () => setRetryConfirmMsgId(message.id)
+                : undefined
+            }
+            onRedescribe={agent.redescribeImage}
+          />
+          {message.drawArtifact && (
+            <div className="ml-9 max-w-2xl overflow-hidden rounded-xl border border-border bg-card sm:ml-10">
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium"><Sparkles className="h-3.5 w-3.5 text-primary" />{tr('agent.drawCardTitle')}</span>
+                {!busy && message.drawArtifact === agent.drawArtifact && <Button variant="ghost" size="icon-sm" onClick={agent.clearDrawArtifact} aria-label={tr('agent.drawCardClear')} title={tr('agent.drawCardClear')}><X className="size-3.5" /></Button>}
+              </div>
+              <DrawPreviewPanel artifact={message.drawArtifact} liveSvg={agent.drawActive && message.id === latestDrawing?.id ? agent.liveSvg : undefined} livePixel={agent.drawActive && message.id === latestDrawing?.id ? agent.livePixel : undefined} className="rounded-none border-0" />
+            </div>
+          )}
+          {message.drawAsk && message.id === latestMessage?.id && (
+            <div className="ml-9 max-w-2xl space-y-2 rounded-xl border border-border bg-muted/30 p-3 sm:ml-10">
+              {message.drawAsk.question !== message.text && <p className="text-sm font-medium">{message.drawAsk.question}</p>}
+              {!!message.drawAsk.options.length && <div className="flex flex-wrap gap-2">{message.drawAsk.options.map(option => (
+                <Button variant="outline" size="sm" key={option} disabled={busy} onClick={() => {
+                  const artifact = agent.drawArtifact;
+                  if (artifact) void agent.sendMessage(option, [], [], { draw: { mode: artifact.mode, motion: artifact.motion } });
+                  else dispatchSend(option, [], []);
+                }}>{option}</Button>
+              ))}</div>}
+              <p className="text-xs text-muted-foreground">{tr('agent.workbench.replyHint')}</p>
+            </div>
+          )}
+          {message.workbench && <AgentWorkbenchCard task={message.workbench} onOpen={() => setOpenTaskId(message.id)} onCancel={() => updateTask(message.id, { status: 'cancelled' })} />}
+          </div>
+        ))}
+
+        {agent.drawActive && agent.drawArtifact && latestDrawing?.drawArtifact !== agent.drawArtifact && (
+          <DrawPreviewPanel artifact={agent.drawArtifact} liveSvg={agent.liveSvg} livePixel={agent.livePixel} className="ml-9 max-w-2xl sm:ml-10" />
+        )}
+
+        {(agent.phase === 'streaming' || agent.streamingText || agent.streamingReasoning) && (
+          <div className="flex gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div className="flex max-w-[80%] flex-col gap-2">
+              {(agent.streamingReasoning || (agent.phase === 'streaming' && !agent.streamingText)) && (
+                <div className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  <div className="mb-1 flex items-center gap-1.5 font-medium">
+                    <Brain className="h-3.5 w-3.5" />
+                    {tr('agent.thinking')}
+                  </div>
+                  <div className="leading-relaxed opacity-90">
+                    {agent.streamingReasoning
+                      ? <div dangerouslySetInnerHTML={{ __html: renderReasoning(agent.streamingReasoning) }} />
+                      : tr('agent.connectingModel')}
+                  </div>
+                </div>
+              )}
+              {agent.streamingText && (
+                <div
+                  className="md-streaming rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-sm"
+                  onClick={(e) => {
+                    if (!handleMarkdownCodeCopyButtonClick(e.target)) return;
+                    e.preventDefault();
+                  }}
+                >
+                  <div dangerouslySetInnerHTML={{ __html: renderMarkdown(agent.streamingText) }} />
+                  <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse bg-primary/70" />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {agent.proposal && agent.phase === 'proposal' && (
+          <AgentProposalCard
+            // key 必须随提案变化：队列推进（取消当前提案切到下一个商品）时 phase 不变、
+            // 组件实例被复用，不带 key 会把上一个商品的选中图/参数残留到下一个商品上
+            key={`${agent.proposal.productKey || 'no-product'}|${agent.proposal.prompt.slice(0, 40)}`}
+            proposal={agent.proposal}
+            images={agent.images}
+            imageModel={intentRecognition ? agent.imageModel : userModel}
+            hideControls={!intentRecognition}
+            failed={Boolean(agent.error)}
+            externalOutputFormat={!intentRecognition ? activeUserOutputFormat : undefined}
+            externalBanana3Feature={!intentRecognition ? activeUserBanana3Feature : undefined}
+            onModelChange={agent.setImageModel}
+            onApprove={(prompt, ids, _model, _params) => {
+              if (intentRecognition) {
+                void agent.approveProposal(prompt, ids, _model, _params);
+              } else {
+                const layout = sanitizeLayoutForModel(userModel, effectiveUserOutputSize, userAspectRatio);
+                void agent.approveProposal(prompt, ids, userModel, {
+                  outputSize: isUserBanana3Upscale ? normalizeBanana3UpscaleSize(layout.outputSize) : layout.outputSize,
+                  customSize: isUserBanana3Upscale ? undefined : userCustomSize,
+                  aspectRatio: layout.aspectRatio,
+                  temperature: userTemperature,
+                  gptImageQuality: userAdvancedParams.quality,
+                  gptImageStyle: userAdvancedParams.style,
+                  gptImageBackground: userAdvancedParams.background,
+                  gptImageOutputFormat: activeUserOutputFormat,
+                  banana3Feature: activeUserBanana3Feature,
+                  parallelCount: userParallelCount,
+                });
+              }
+            }}
+            onCancel={agent.cancelProposal}
+          />
+        )}
+
+        {agent.generationDraft && agent.phase !== 'proposal' && (
+          <div className="flex gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div className="flex max-w-[80%] flex-col gap-2">
+              <AgentGenerationProgress
+                analysis={agent.generationDraft.analysis}
+                reasoning={agent.generationDraft.reasoning}
+                prompt={agent.generationDraft.prompt}
+                parallelCount={agent.generationDraft.parallelCount}
+                phase={agent.phase}
+                elapsedSeconds={elapsedSeconds}
+                taskId={agent.generationDraft.taskId || agent.generatingTaskId || undefined}
+                isSyncing={agent.isSyncing}
+                checkNowDisabled={agent.isSyncing || onCooldown}
+                checkNowLabel={onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
+                onCheckNow={() => void handleCheckNow()}
+                onSkipDescribing={() => agent.skipDescribing()}
+              />
+            </div>
+          </div>
+        )}
+
+        {phaseHint && agent.phase !== 'proposal' && !agent.generationDraft && (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {phaseHint}
+            {agent.phase === 'describing' && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setSkipConfirmOpen(true)}
+                className="h-6 gap-1 px-2 text-xs"
+                title={tr('agent.skipDescribeTitle')}
+              >
+                <X className="h-3 w-3" />
+                {tr('agent.skipDescribeBtn')}
+              </Button>
+            )}
+            {agent.phase === 'generating' && (
+              <span className="tabular-nums">{tr('agent.elapsedSeconds', { seconds: elapsedSeconds })}</span>
+            )}
+            {agent.phase === 'generating' && agent.generatingTaskId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void handleCheckNow()}
+                disabled={agent.isSyncing || onCooldown}
+                className="h-6 gap-1 px-2 text-xs"
+                title={onCooldown ? tr('agent.pollWaitTitle') : tr('agent.pollNowTitle')}
+              >
+                {agent.isSyncing
+                  ? <Loader2 className="h-3 w-3 animate-spin" />
+                  : <RefreshCw className="h-3 w-3" />}
+                {onCooldown ? tr('agent.checkNowWait') : tr('agent.checkNowBtn')}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {agent.error && !isEmpty && (
+        <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <span>{agent.error}</span>
+          <button onClick={agent.dismissError} className="opacity-70 hover:opacity-100">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {!isEmpty && <div className="agent-nova-dock">{composer}</div>}
 
       {agent.messages.map(message => {
         const task = message.workbench;

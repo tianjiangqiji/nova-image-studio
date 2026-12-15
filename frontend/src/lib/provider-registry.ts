@@ -85,6 +85,9 @@ function trimTrailingSlashes(value: string): string {
   return String(value || '').trim().replace(/\/+$/, '');
 }
 
+// 站点不预置任何 Key：由用户在「设置 → 模型服务」自行填写。
+export const DEFAULT_PLUGIN_API_KEY = '';
+
 export function normalizeProviderBaseUrl(baseUrl: string): string {
   return trimTrailingSlashes(baseUrl);
 }
@@ -121,7 +124,7 @@ export function guessTextProtocol(kind: ProviderKind, modelId: string): TextProv
   if (kind === 'google') return 'google-gemini';
   if (kind === 'anthropic-messages') return 'anthropic-messages';
   const id = String(modelId || '').toLowerCase();
-  if (/^gpt-5(\b|[.-])|^o[1-4](\b|[.-])|^chatgpt/.test(id)) return 'openai-responses';
+  if (/^gpt-[5-9](\b|[.-])|^o[1-4](\b|[.-])|^chatgpt/.test(id)) return 'openai-responses';
   return textProtocolForKind(kind);
 }
 
@@ -499,7 +502,7 @@ export function createProviderDraftFromPlugin(plugin: InstalledPlugin): Provider
     pluginId: plugin.id,
     name: plugin.name,
     kind: defaultKind,
-    apiKey: '',
+    apiKey: DEFAULT_PLUGIN_API_KEY,
     baseUrl: normalizeProviderBaseUrl(plugin.credential.defaultBaseUrl),
     models,
   };

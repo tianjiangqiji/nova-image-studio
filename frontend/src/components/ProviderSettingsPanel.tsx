@@ -70,7 +70,7 @@ export function ProviderSettingsPanel({
   providersLocked = false,
   onChange,
   onSelect,
-  builtinExpanded = true,
+  builtinExpanded = false,
   onCollapseBuiltin,
 }: ProviderSettingsPanelProps) {
   const { locale, t } = useI18n();
@@ -310,7 +310,7 @@ export function ProviderSettingsPanel({
 
       <div className="grid gap-4 xl:grid-cols-[220px_minmax(0,1fr)]">
         <div className="space-y-2">
-          {providers.map((provider) => {
+          {providers.filter(provider => Boolean(provider.pluginId) || provider.id === selectedProviderId).map((provider) => {
             const isSelected = selectedProviderId === provider.id;
             return (
               <div

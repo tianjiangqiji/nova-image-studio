@@ -8,7 +8,17 @@ export interface AgentSession {
 
 const SESSIONS_KEY = 'nova-agent-sessions';
 const ACTIVE_SESSION_KEY = 'nova-agent-active-session';
-const DEFAULT_SESSION_ID = 'default';
+export const DEFAULT_SESSION_ID = 'default';
+export const AGENT_SESSIONS_UPDATED_EVENT = 'nova-agent-sessions-updated';
+
+function notifySessionsUpdated(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new Event(AGENT_SESSIONS_UPDATED_EVENT));
+  } catch {
+    // ignore
+  }
+}
 
 function getDefaultSession(): AgentSession {
   return { id: DEFAULT_SESSION_ID, name: t('agent.sessionsDefaultName') };
@@ -78,12 +88,49 @@ export function listAgentSessions(): AgentSession[] {
   return getStoredSessions();
 }
 
+/** 新建会话（发送前）使用的临时挂起 id：不写入会话列表，刷新即消失。 */
+export function createDraftAgentSessionId(): string {
+  return generateUUID();
+}
+
+/** 该 id 是否已经是持久化会话。 */
+export function isAgentSessionStored(id: string): boolean {
+  return getStoredSessions().some(session => session.id === id);
+}
+
+/** 取用户输入的前一部分作为会话标题。 */
+export function deriveAgentSessionTitle(text: string, maxLength = 24): string {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return t('agent.sessionsNewName');
+  const chars = Array.from(normalized);
+  if (chars.length <= maxLength) return normalized;
+  return `${chars.slice(0, maxLength).join('').trim()}…`;
+}
+
 export function createAgentSession(name = t('agent.sessionsNewName')): AgentSession {
   const normalizedName = name.trim();
   if (!normalizedName) throw new Error(t('agent.sessionsEmptyNameError'));
 
   const session = { id: generateUUID(), name: normalizedName };
   saveSessions([...getStoredSessions(), session]);
+  notifySessionsUpdated();
+  return session;
+}
+
+/**
+ * 挂起会话在收到第一条消息时落库并激活：
+ * 标题取消息内容的前一部分；已存在的会话直接返回。
+ */
+export function materializeAgentSession(id: string, titleSource: string): AgentSession | null {
+  if (!id) return null;
+  const sessions = getStoredSessions();
+  const existing = sessions.find(session => session.id === id);
+  if (existing) return existing;
+
+  const session: AgentSession = { id, name: deriveAgentSessionTitle(titleSource) };
+  saveSessions([...sessions, session]);
+  setActiveAgentSessionId(id);
+  notifySessionsUpdated();
   return session;
 }
 
@@ -97,6 +144,7 @@ export function renameAgentSession(id: string, name: string): boolean {
 
   const renamed = sessions.map(session => session.id === id ? { ...session, name: normalizedName } : session);
   saveSessions(renamed);
+  notifySessionsUpdated();
   return true;
 }
 
@@ -109,6 +157,7 @@ export function deleteAgentSession(id: string): boolean {
 
   saveSessions(sessions.filter(session => session.id !== id));
   if (wasActive) setActiveAgentSessionId(DEFAULT_SESSION_ID);
+  notifySessionsUpdated();
   return true;
 }
 
@@ -136,6 +185,7 @@ export function setActiveAgentSessionId(id: string): boolean {
 
   try {
     storage.setItem(ACTIVE_SESSION_KEY, id);
+    notifySessionsUpdated();
     return true;
   } catch {
     return false;

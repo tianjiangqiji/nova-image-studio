@@ -473,7 +473,7 @@ export async function exportAllData(onProgress?: ProgressCallback, options?: Exp
     files['metadata.json'] = jsonToU8({
         version: process.env.NEXT_PUBLIC_APP_VERSION || '0.0.0',
         exportDate: new Date().toISOString(),
-        appName: 'Nova Studio',
+        appName: '遥星创悦',
         backupMode: includeImages ? 'full' : 'config',
     });
 

@@ -70,6 +70,7 @@ export const TASK_REASONING_FALLBACKS: Partial<Record<TextDefaultTask, AgentReas
   imageDescribe: 'low',
   sliceDecomposition: 'medium',
   sliceReconstruct: 'high',
+  videoUnderstanding: 'low',
 };
 
 /**

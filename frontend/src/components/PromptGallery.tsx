@@ -294,31 +294,6 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
                 : '',
             })}
           </span>
-          <Popover>
-            <PopoverTrigger className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
-              <span>{t('promptGallery.sourcesBtn')}</span>
-              <ExternalLink className="w-3 h-3" />
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-72 p-2">
-              <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">
-                {t('promptGallery.sourcesHeader', { count: PROMPT_DATA_SOURCES.length })}
-              </p>
-              <div className="space-y-0.5">
-                {PROMPT_DATA_SOURCES.map((source) => (
-                  <a
-                    key={source.name}
-                    href={source.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
-                  >
-                    <span className="truncate">{getPromptSourceLabel(source.sourceUrl)}</span>
-                    <ExternalLink className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
-                  </a>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
         </div>
 
         {recommendActive && (recommending || recommended) && (

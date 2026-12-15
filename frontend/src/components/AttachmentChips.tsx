@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { X, ImageIcon, BadgeCheck } from 'lucide-react';
+import { X, ImageIcon, BadgeCheck, Video } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
@@ -17,6 +17,7 @@ interface AttachmentChip {
   dataUrl?: string;
   mimeType?: string;
   badge?: string;
+  kind?: 'image' | 'video';
 }
 
 interface AttachmentChipsProps {
@@ -49,10 +50,11 @@ export function AttachmentChips({
   if (files.length === 0) return null;
 
   const previewImages = files
+    .filter(file => file.kind !== 'video')
     .map(file => file.preview)
     .filter((preview): preview is string => Boolean(preview));
   const previewPayloads = files
-    .filter(file => Boolean(file.preview))
+    .filter(file => file.kind !== 'video' && Boolean(file.preview))
     .map<ImageActionPayload>(file => ({
       id: file.id,
       name: file.name,
@@ -71,21 +73,32 @@ export function AttachmentChips({
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        {files.map((file, index) => (
+        {files.map((file, index) => {
+          const isVideo = file.kind === 'video' || Boolean(file.mimeType?.startsWith('video/'));
+          return (
           <div key={file.id} className="relative group">
             <button
               type="button"
               onClick={() => {
-                if (file.preview) {
+                if (file.preview && !isVideo) {
                   setPreviewIndex(index);
                 }
               }}
-              className="w-16 h-16 rounded-lg overflow-hidden bg-muted flex items-center justify-center disabled:cursor-default"
-              disabled={!file.preview}
-              title={file.preview ? t('imageGen.previewFileTitle', { name: file.name }) : file.name}
+              className="relative w-16 h-16 rounded-lg overflow-hidden bg-muted flex items-center justify-center disabled:cursor-default"
+              disabled={!file.preview || isVideo}
+              title={isVideo ? file.name : (file.preview ? t('imageGen.previewFileTitle', { name: file.name }) : file.name)}
             >
               {file.preview ? (
-                <img src={file.preview} alt={file.name} className="w-full h-full object-cover" />
+                <>
+                  <img src={file.preview} alt={file.name} className="w-full h-full object-cover" />
+                  {isVideo && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                      <Video className="h-5 w-5 text-white drop-shadow" />
+                    </span>
+                  )}
+                </>
+              ) : isVideo ? (
+                <Video className="w-6 h-6 text-muted-foreground" />
               ) : (
                 <ImageIcon className="w-6 h-6 text-muted-foreground" />
               )}
@@ -98,7 +111,7 @@ export function AttachmentChips({
                 </span>
               </div>
             )}
-            {file.preview && (
+            {file.preview && !isVideo && (
               <ImageHoverActions
                 payload={{
                   id: file.id,
@@ -132,7 +145,8 @@ export function AttachmentChips({
               <X className="w-3 h-3" />
             </Button>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {previewIndex !== null && currentPreviewImageIndex >= 0 && createPortal(

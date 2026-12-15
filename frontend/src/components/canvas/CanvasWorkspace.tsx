@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, FolderOpen, Frame, Layers, PanelLeftOpen, Plus, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ArrowRight, ChevronLeft, ChevronRight, Download, Frame, PanelLeftOpen, Pencil, Plus, Trash2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { cn } from "@/lib/utils";
+import { HitokotoLine } from "@/components/HitokotoLine";
 import { CanvasEditor } from "./CanvasEditor";
 import { CanvasThumbnail } from "./components/canvas-thumbnail";
 import { useCanvasStore } from "./stores/use-canvas-store";
@@ -48,6 +48,7 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
   const [sortMode, setSortMode] = useState<SortMode>("updated");
   const [mounted, setMounted] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
   const appliedTaskIds = useRef(new Set<string>());
   const previousTaskId = useRef<string | null>(null);
   const [taskProjects, setTaskProjects] = useState<Record<string, string>>({});
@@ -107,6 +108,32 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
     return list;
   }, [locale, projects, sortMode]);
 
+  const formatRelativeTime = (value: string) => {
+    const time = Date.parse(value);
+    if (!Number.isFinite(time)) return "";
+    const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+    if (!minutes) return t("canvas.homeJustNow");
+    const formatter = new Intl.RelativeTimeFormat(intlLocale, { numeric: "auto" });
+    if (minutes < 60) return formatter.format(-minutes, "minute");
+    if (minutes < 1440) return formatter.format(-Math.floor(minutes / 60), "hour");
+    return formatter.format(-Math.floor(minutes / 1440), "day");
+  };
+
+  const movePointerLight = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const element = event.currentTarget;
+    const rect = element.getBoundingClientRect();
+    element.style.setProperty("--light-x", `${event.clientX - rect.left}px`);
+    element.style.setProperty("--light-y", `${event.clientY - rect.top}px`);
+  };
+
+  const canvasTools = [
+    { key: "text", cover: "campaign-poster", label: t("canvas.homeToolText") },
+    { key: "image", cover: "character-sheet", label: t("canvas.homeToolImage") },
+    { key: "video", cover: "cinematic-shot", label: t("canvas.homeToolVideo") },
+    { key: "audio", cover: "album-art", label: t("canvas.homeToolAudio") },
+    { key: "config", cover: "visual-restyle", label: t("canvas.homeToolConfig") },
+  ];
+
   // 画布仅在宽屏模式下可用（按宽度模式判断，非检测设备），以降低适配成本。
   if (!wideMode) {
     return (
@@ -142,86 +169,153 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
     }
   };
 
+  const ready = mounted && hydrated;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">{t("canvas.workspaceTitle")}</h2>
-          <p className="text-xs text-muted-foreground">{t("canvas.workspaceDesc")}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {projects.length > 0 && (
-            <Select<SortMode> value={sortMode} onValueChange={setSortMode} options={sortOptions} size="sm" contentClassName="min-w-32" />
-          )}
-          <input ref={importInputRef} type="file" accept=".zip" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleImport(file); event.target.value = ""; }} />
-          <Button variant="outline" size="sm" onClick={() => importInputRef.current?.click()}>
-            <Upload className="size-4" />
-            {t("canvas.import")}
-          </Button>
-          <Button size="sm" onClick={startProject}>
-            <Plus className="size-4" />
-            {t("canvas.newCanvas")}
-          </Button>
-        </div>
-      </div>
-
-      {!mounted || !hydrated ? (
-        <div className="grid place-items-center rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground">{t("canvas.loading")}</div>
-      ) : projects.length === 0 ? (
-        <button
-          type="button"
-          onClick={startProject}
-          className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-        >
-          <Layers className="size-8" />
-          {t("canvas.emptyCanvases")}
-        </button>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {sortedProjects.map((project) => (
-            <div key={project.id} className={cn("group flex flex-col gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm transition-colors hover:border-primary/40")}>
-              <button type="button" className="block w-full" aria-label={t("canvas.openCanvasAria")} onClick={() => openProject(project.id)}>
-                <CanvasThumbnail nodes={project.nodes} />
-              </button>
-
-              {editingId === project.id ? (
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    renameProject(project.id, editingTitle);
-                    setEditingId(null);
-                  }}
-                >
-                  <Input autoFocus value={editingTitle} onChange={(event) => setEditingTitle(event.target.value)} onBlur={() => { renameProject(project.id, editingTitle); setEditingId(null); }} />
-                </form>
-              ) : (
-                <button type="button" className="w-full rounded-md text-left transition-colors hover:text-primary" title={t("canvas.clickToRename")} onClick={() => { setEditingId(project.id); setEditingTitle(project.title); }}>
-                  <span className="line-clamp-1 font-medium">{project.title}</span>
-                </button>
-              )}
-
-              <p className="text-xs text-muted-foreground">
-                {t("canvas.nodeCountMeta", {
-                  count: project.nodes.length,
-                  time: new Date(project.updatedAt).toLocaleString(intlLocale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
-                })}
-              </p>
-              <div className="flex items-center gap-1">
-                <Button variant="secondary" size="sm" className="flex-1" onClick={() => openProject(project.id)}>
-                  <FolderOpen className="size-4" />
-                  {t("canvas.open")}
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={t("canvas.export")} onClick={() => void exportCanvasProjects([project], project.title || t("canvas.workspaceTitle"))}>
-                  <Download className="size-4" />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={t("canvas.delete")} onClick={() => setDeleteId(project.id)}>
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
+    <>
+      <div className="canvas-home nova-page-enter">
+        <section className="grid gap-6 text-center" aria-label={t("canvas.newCanvas")}>
+          <div>
+            <h1 className="text-2xl font-semibold leading-9 sm:text-[30px]">{t("canvas.homeTitle")}</h1>
+            <div className="mt-2 leading-5">
+              <HitokotoLine />
             </div>
-          ))}
-        </div>
-      )}
+          </div>
+          <button type="button" disabled={!ready} onClick={startProject} className="canvas-create" onPointerMove={movePointerLight}>
+            <span className="grid size-[46px] place-items-center rounded-[13px] bg-foreground text-background">
+              <Plus size={22} />
+            </span>
+            <span className="text-[15px] font-semibold">{t("canvas.newCanvas")}</span>
+            <span className="text-xs text-muted-foreground">{t("canvas.homeCreateDesc")}</span>
+          </button>
+        </section>
+
+        <section className="grid gap-4">
+          <h2 className="text-base font-semibold">{t("canvas.homeTools")}</h2>
+          <div className="canvas-highlights">
+            <div ref={railRef} className="canvas-rail">
+              {canvasTools.map((tool) => (
+                <button key={tool.key} type="button" disabled={!ready} onClick={startProject}>
+                  <img src={`/skill-covers/${tool.cover}.jpg`} alt="" />
+                  <span className="grid gap-1 text-sm font-medium">
+                    {tool.label}
+                    <small className="text-xs font-normal text-muted-foreground">{t("canvas.homeTryNow")}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button type="button" aria-label={t("canvas.homePrev")} onClick={() => railRef.current?.scrollBy({ left: -304 })}>
+              <ChevronLeft size={17} />
+            </button>
+            <button type="button" aria-label={t("canvas.homeNext")} onClick={() => railRef.current?.scrollBy({ left: 304 })}>
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        </section>
+
+        <section className="grid gap-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground sm:gap-6">
+            <h2 className="mr-auto flex items-center gap-2 text-base font-semibold text-foreground">
+              {t("canvas.homeRecent")}
+              <span className="rounded-full bg-muted px-1.5 text-xs font-normal text-muted-foreground">{projects.length}</span>
+            </h2>
+            {projects.length > 0 && <Select<SortMode> value={sortMode} onValueChange={setSortMode} options={sortOptions} size="sm" contentClassName="min-w-32" />}
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".zip"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void handleImport(file);
+                event.target.value = "";
+              }}
+            />
+            <button type="button" className="flex items-center gap-1 hover:text-foreground" onClick={() => importInputRef.current?.click()}>
+              <Upload size={13} />
+              {t("canvas.import")}
+            </button>
+            <span className="flex items-center gap-1">
+              {t("canvas.homeAll")}
+              <ArrowRight size={14} />
+            </span>
+          </div>
+
+          {!ready ? (
+            <div className="grid place-items-center rounded-2xl border border-dashed border-border py-16 text-sm text-muted-foreground">{t("canvas.loading")}</div>
+          ) : projects.length === 0 ? (
+            <div className="grid place-items-center rounded-2xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">{t("canvas.emptyCanvases")}</div>
+          ) : (
+            <div className="canvas-recents">
+              {sortedProjects.map((project) => (
+                <article key={project.id} className="canvas-preview nova-card-hover group">
+                  <CanvasThumbnail nodes={project.nodes} bare />
+                  {editingId === project.id ? (
+                    <form
+                      className="canvas-preview-rename absolute inset-x-3 bottom-3"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        renameProject(project.id, editingTitle);
+                        setEditingId(null);
+                      }}
+                    >
+                      <Input
+                        autoFocus
+                        value={editingTitle}
+                        onChange={(event) => setEditingTitle(event.target.value)}
+                        onBlur={() => {
+                          renameProject(project.id, editingTitle);
+                          setEditingId(null);
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="canvas-preview-open absolute inset-0 flex w-full flex-col justify-end p-3 text-left"
+                      aria-label={`${t("canvas.openCanvasAria")} ${project.title}`}
+                      onClick={() => openProject(project.id)}
+                    >
+                      <span className="block min-w-0">
+                        <span className="block truncate text-sm font-medium">{project.title}</span>
+                        <span className="mt-1 block text-xs text-white/70">
+                          {t("canvas.nodeCountMeta", { count: project.nodes.length, time: formatRelativeTime(project.updatedAt) })}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  <div className="canvas-preview-actions absolute right-2 top-2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="nova-icon-btn"
+                      aria-label={t("canvas.clickToRename")}
+                      title={t("canvas.clickToRename")}
+                      onClick={() => {
+                        setEditingId(project.id);
+                        setEditingTitle(project.title);
+                      }}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="nova-icon-btn"
+                      aria-label={t("canvas.export")}
+                      title={t("canvas.export")}
+                      onClick={() => void exportCanvasProjects([project], project.title || t("canvas.workspaceTitle"))}
+                    >
+                      <Download size={16} />
+                    </button>
+                    <button type="button" className="nova-icon-btn" aria-label={t("canvas.delete")} title={t("canvas.delete")} onClick={() => setDeleteId(project.id)}>
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
 
       <Dialog open={Boolean(deleteId)} onOpenChange={(open) => !open && setDeleteId(null)}>
         <DialogContent className="sm:max-w-sm">
@@ -245,6 +339,6 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

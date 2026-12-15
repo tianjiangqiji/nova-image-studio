@@ -15,7 +15,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { deleteAgentSessionDatabase } from '@/lib/agent-context-store';
 import {
-  createAgentSession,
+  AGENT_SESSIONS_UPDATED_EVENT,
+  createDraftAgentSessionId,
   deleteAgentSession,
   listAgentSessions,
   renameAgentSession,
@@ -31,7 +32,7 @@ export interface SessionSwitcherProps {
   onMobileOpenChange?: (open: boolean) => void;
 }
 
-type NameDialogState = { mode: 'create' } | { mode: 'rename'; session: AgentSession } | null;
+type NameDialogState = { mode: 'rename'; session: AgentSession } | null;
 
 export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, onMobileOpenChange }: SessionSwitcherProps) {
   const { t } = useI18n();
@@ -49,8 +50,6 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
     else setInternalMobileOpen(open);
   };
 
-  const activeSession = sessions.find(s => s.id === activeSessionId);
-
   useEffect(() => {
     if (!isMobileOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -61,6 +60,13 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
   }, [isMobileOpen]);
 
   const refreshSessions = () => setSessions(listAgentSessions());
+
+  // 挂起会话收到第一条消息后会被落库并改名，列表需要即时刷新
+  useEffect(() => {
+    const onSessionsUpdated = () => setSessions(listAgentSessions());
+    window.addEventListener(AGENT_SESSIONS_UPDATED_EVENT, onSessionsUpdated);
+    return () => window.removeEventListener(AGENT_SESSIONS_UPDATED_EVENT, onSessionsUpdated);
+  }, []);
 
   const handleSessionChange = async (sessionId: string) => {
     if (busy || sessionId === activeSessionId) return;
@@ -73,9 +79,12 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
     }
   };
 
-  const openCreateDialog = () => {
-    setNameDraft('');
-    setNameDialog({ mode: 'create' });
+  /** 新建会话先挂起：不弹标题框、不写入记录，发首条消息后再落库 */
+  const handleCreateSession = async () => {
+    if (busy) return;
+    const draftId = createDraftAgentSessionId();
+    setMobileOpenState(false);
+    await handleSessionChange(draftId);
   };
 
   const openRenameDialog = (session: AgentSession) => {
@@ -90,17 +99,9 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
 
     setBusy(true);
     try {
-      if (nameDialog.mode === 'create') {
-        const session = createAgentSession(name);
-        refreshSessions();
-        setNameDialog(null);
-        setMobileOpenState(false);
-        await onSessionChange(session.id);
-      } else {
-        renameAgentSession(nameDialog.session.id, name);
-        refreshSessions();
-        setNameDialog(null);
-      }
+      renameAgentSession(nameDialog.session.id, name);
+      refreshSessions();
+      setNameDialog(null);
     } finally {
       setBusy(false);
     }
@@ -227,14 +228,14 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
             size="sm"
             variant="outline"
             className="w-full justify-center gap-2 rounded-xl border-dashed border-primary/35 bg-primary/5 hover:bg-primary/10 hover:border-primary/50 text-primary font-medium shadow-xs transition-all"
-            onClick={openCreateDialog}
+            onClick={() => void handleCreateSession()}
             disabled={busy}
           >
             <Plus className="size-4" />
             {t('agent.sessionsNewBtn')}
           </Button>
         </div>
-        <div className="flex-1 space-y-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
           {renderSessionItems(false)}
         </div>
       </aside>
@@ -271,7 +272,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
                 size="sm"
                 variant="outline"
                 className="w-full justify-center gap-2 rounded-xl border-dashed border-primary/35 bg-primary/5 hover:bg-primary/10 hover:border-primary/50 text-primary font-medium shadow-xs transition-all"
-                onClick={openCreateDialog}
+                onClick={() => void handleCreateSession()}
                 disabled={busy}
               >
                 <Plus className="size-4" />
@@ -279,7 +280,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
               </Button>
             </div>
 
-            <div className="flex-1 space-y-1 overflow-y-auto pt-2 pb-1">
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pt-2 pb-1">
               {renderSessionItems(true)}
             </div>
           </div>
@@ -296,7 +297,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
         <DialogContent className="sm:max-w-sm">
           <form onSubmit={event => void handleNameSubmit(event)}>
             <DialogHeader>
-              <DialogTitle>{nameDialog?.mode === 'create' ? t('agent.sessionsNewBtn') : t('agent.sessionsRenameTitle')}</DialogTitle>
+              <DialogTitle>{t('agent.sessionsRenameTitle')}</DialogTitle>
               <DialogDescription>
                 {t('agent.sessionsLocalHint')}
               </DialogDescription>
@@ -316,7 +317,7 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
                 {t('common.cancel')}
               </Button>
               <Button type="submit" disabled={!nameDraft.trim() || busy}>
-                {nameDialog?.mode === 'create' ? t('agent.sessionsCreateBtn') : t('common.save')}
+                {t('common.save')}
               </Button>
             </DialogFooter>
           </form>

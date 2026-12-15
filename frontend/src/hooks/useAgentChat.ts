@@ -75,6 +75,8 @@ import {
   updateAgentWorkbenchMessage,
 } from '@/lib/agent-context-store';
 import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { materializeAgentSession } from '@/lib/agent-sessions';
+import { analyzeVideoWithUnderstandingModel } from '@/lib/video-understanding';
 import { createEmptyArtifact } from '@/lib/draw-agent/blank';
 import { buildDrawSystemPrompt } from '@/lib/draw-agent/prompts';
 import { getDrawToolDefs, runDrawTool } from '@/lib/draw-agent/tools';
@@ -108,6 +110,10 @@ export interface PendingUpload {
   mimeType: string;
   badge?: string;
   source?: AgentImageRecord['source'];
+  /** 附件类型：图片（默认）或视频（视频走独立理解模型，不进入图片目录） */
+  kind?: 'image' | 'video';
+  /** 视频原文件（用于上传到 Files API） */
+  file?: File;
 }
 
 const PREVIEW_MAX_SIDE = 512;
@@ -262,9 +268,8 @@ export function useAgentChat(sessionId = 'default') {
   const [webSearchEnabled, setWebSearchEnabled] = useState(() =>
     typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-web-search') === 'true' : false
   );
-  const [cdpEnabled, setCdpEnabled] = useState(() =>
-    typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-cdp') === 'true' : false
-  );
+  // 浏览器（CDP）能力已从界面移除，固定关闭
+  const [cdpEnabled] = useState(false);
   const [intentRecognition, setIntentRecognition] = useState(() =>
     typeof localStorage !== 'undefined' ? localStorage.getItem('nova-agent-intent-recognition') !== 'false' : true
   );
@@ -1053,6 +1058,10 @@ export function useAgentChat(sessionId = 'default') {
     if (!isSessionCurrent(sessionGeneration) || !ready || phaseRef.current !== 'idle') return null;
     const trimmed = text.trim();
     if (trimmed.length === 0 && uploads.length === 0) return null;
+    // 挂起的新会话在第一条消息发送时才落库，并用消息前一部分作为标题
+    materializeAgentSession(sessionIdRef.current, trimmed || uploads[0]?.name || '');
+    const videoUploads = uploads.filter(upload => upload.kind === 'video' || upload.mimeType?.startsWith('video/'));
+    const imageUploads = uploads.filter(upload => !(upload.kind === 'video' || upload.mimeType?.startsWith('video/')));
     const controller = new AbortController();
     routeAbortRef.current = controller;
     phaseRef.current = 'routing';
@@ -1077,7 +1086,8 @@ export function useAgentChat(sessionId = 'default') {
       uploadedRecords.map(record => deleteAgentImageIfUnreferenced(record, sessionIdRef.current, sessionGeneration)),
     );
     const linkedIds: string[] = [];
-    if (uploads.length > 0) {
+    const videoContexts: string[] = [];
+    if (imageUploads.length > 0 || videoUploads.length > 0) {
       const descController = new AbortController();
       describeAbortRef.current = descController;
 
@@ -1085,7 +1095,7 @@ export function useAgentChat(sessionId = 'default') {
       setPhase('describing');
       const seenHashes = new Set<string>();
       try {
-        for (const upload of uploads) {
+        for (const upload of imageUploads) {
           if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
             await cleanupUploads();
             return null;
@@ -1135,6 +1145,33 @@ export function useAgentChat(sessionId = 'default') {
             setError(err instanceof Error ? err.message : t('agent.errors.imageProcessFailed'));
           }
         }
+        // 视频附件：交给设置里单独配置的视频理解模型分析，结果作为隐藏上下文随消息下发
+        for (const upload of videoUploads) {
+          if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
+            await cleanupUploads();
+            return null;
+          }
+          if (!upload.file) {
+            videoContexts.push(`【视频「${upload.name}」理解失败】${t('agent.errors.videoUploadFailed')}`);
+            continue;
+          }
+          try {
+            const analysis = await analyzeVideoWithUnderstandingModel(upload.file, trimmed, descController.signal);
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
+              await cleanupUploads();
+              return null;
+            }
+            videoContexts.push(`【视频「${upload.name}」理解结果】\n${analysis}`);
+          } catch (err) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
+              await cleanupUploads();
+              return null;
+            }
+            const message = err instanceof Error ? err.message : t('agent.errors.videoDescribeEmpty');
+            setError(message);
+            videoContexts.push(`【视频「${upload.name}」理解失败】${message}`);
+          }
+        }
       } finally {
         if (describeAbortRef.current === descController) {
           describeAbortRef.current = null;
@@ -1153,6 +1190,10 @@ export function useAgentChat(sessionId = 'default') {
       ? `\n${t('agent.chatLog.refImagesTag', { refs: referencedIds.join(', ') })}`
       : '';
     const noteSuffix = uploadedIds.length > 0 ? `\n${t('agent.chatLog.uploadedImagesTag', { ids: uploadedIds.join(', ') })}` : '';
+    const videoNoteSuffix = videoUploads.length > 0
+      ? `\n${t('agent.chatLog.uploadedVideosTag', { names: videoUploads.map(upload => upload.name).join('、') })}`
+      : '';
+    const videoContext = videoContexts.join('\n\n');
     // 多链接批量轮：显式提醒模型一次出齐所有商品提案（排队确认），避免只出一个再等续跑
     const batchSuffix = links.length > 1
       ? `\n${t('agent.chatLog.batchLinksHint', { count: links.length })}`
@@ -1160,8 +1201,9 @@ export function useAgentChat(sessionId = 'default') {
     const userMessage: AgentMessage = {
       id: generateUUID(),
       role: 'user',
-      text: `${trimmed}${refSuffix}${noteSuffix}${batchSuffix}`.trim(),
+      text: `${trimmed}${refSuffix}${noteSuffix}${videoNoteSuffix}${batchSuffix}`.trim(),
       imageIds: allIds.length > 0 ? allIds : undefined,
+      videoContext: videoContext || undefined,
       drawRequest: options?.draw,
       createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
     };
@@ -1841,13 +1883,8 @@ export function useAgentChat(sessionId = 'default') {
     });
   }, [agentSupportsWebSearch]);
 
-  const toggleCdp = useCallback(() => {
-    setCdpEnabled(prev => {
-      const next = !prev;
-      try { localStorage.setItem('nova-agent-cdp', String(next)); } catch { /* ignore */ }
-      return next;
-    });
-  }, []);
+  // 浏览器（CDP）功能已从界面移除，保留空实现以兼容返回对象
+  const toggleCdp = useCallback(() => {}, []);
 
   const setTextModelId = useCallback((id: string) => {
     textModelIdRef.current = id;

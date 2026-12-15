@@ -215,18 +215,6 @@ export const PromptCard = memo(function PromptCard({
             <span className="text-xs text-muted-foreground truncate">
               {prompt.contributor || t('promptGallery.unknownAuthor')}
             </span>
-            {prompt.sourceUrl && (
-              <a
-                href={prompt.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0"
-                title={t('promptGallery.sourceTitle')}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
           </div>
           <Button
             variant="ghost"
@@ -417,22 +405,6 @@ export function PromptDetailModal({
           {prompt.contributor && (
             <div className="text-sm text-muted-foreground">
               {tr('promptGallery.contributorLine', { name: prompt.contributor })}
-            </div>
-          )}
-
-          {/* Source */}
-          {prompt.sourceUrl && (
-            <div className="text-sm text-muted-foreground flex items-center gap-1.5">
-              <span>{tr('promptGallery.sourceLine')}</span>
-              <a
-                href={prompt.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary hover:underline flex items-center gap-1"
-              >
-                {prompt.source || 'GitHub'}
-                <ExternalLink className="w-3 h-3" />
-              </a>
             </div>
           )}
 

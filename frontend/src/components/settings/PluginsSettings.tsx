@@ -342,27 +342,9 @@ function PluginCard({
 
           {hasVideo && (
             <div className="grid gap-2 sm:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-[11px] font-medium text-foreground">{plugin.credential.label}</span>
-                <span className="relative block">
-                  <Input
-                    type={showKey ? 'text' : 'password'}
-                    value={credential.apiKey}
-                    placeholder={t('plugins.settings.videoKeyPlaceholder')}
-                    autoComplete="off"
-                    onChange={event => setPluginCredential(plugin.id, { apiKey: event.target.value })}
-                    className="h-8 rounded-xl pr-8 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey(prev => !prev)}
-                    aria-label={showKey ? t('plugins.settings.hideKey') : t('plugins.settings.showKey')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </button>
-                </span>
-              </label>
+              <div className="rounded-xl border border-dashed border-border bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                {t('plugins.settings.videoKeyFollowsProvider')}
+              </div>
 
               <label className="space-y-1">
                 <span className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">

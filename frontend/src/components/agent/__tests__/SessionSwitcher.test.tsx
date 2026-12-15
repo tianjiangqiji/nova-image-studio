@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionSwitcher } from '../SessionSwitcher';
 
 const sessionApi = vi.hoisted(() => ({
+  AGENT_SESSIONS_UPDATED_EVENT: 'nova-agent-sessions-updated',
   listAgentSessions: vi.fn(),
   createAgentSession: vi.fn(),
+  createDraftAgentSessionId: vi.fn(() => 'draft-session-1'),
   renameAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
 }));
@@ -49,20 +51,15 @@ describe('SessionSwitcher sidebar', () => {
     await waitFor(() => expect(onSessionChange).toHaveBeenCalledTimes(1));
   });
 
-  it('creates a named session, refreshes the list, and switches into it', async () => {
+  it('starts a pending unnamed session without a naming dialog and switches into it', async () => {
     const onSessionChange = vi.fn().mockResolvedValue(undefined);
     render(<SessionSwitcher activeSessionId="default" onSessionChange={onSessionChange} />);
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
 
-    const dialog = await screen.findByRole('dialog', { name: '新建会话' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '会话名称' }), {
-      target: { value: '新的工作流' },
-    });
-    fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    await waitFor(() => expect(sessionApi.createAgentSession).toHaveBeenCalledWith('新的工作流'));
-    expect(sessionApi.listAgentSessions).toHaveBeenCalledTimes(2);
-    expect(onSessionChange).toHaveBeenCalledWith('new-session');
+    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith('draft-session-1'));
+    expect(screen.queryByRole('dialog', { name: '新建会话' })).not.toBeInTheDocument();
+    expect(sessionApi.createAgentSession).not.toHaveBeenCalled();
+    expect(sessionApi.listAgentSessions).toHaveBeenCalledTimes(1);
   });
 
   it('renames a session from its row action', async () => {
@@ -149,13 +146,7 @@ describe('SessionSwitcher sidebar', () => {
     render(<SessionSwitcher activeSessionId="default" onSessionChange={onSessionChange} />);
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
 
-    const dialog = await screen.findByRole('dialog', { name: '新建会话' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: '会话名称' }), {
-      target: { value: '新的工作流' },
-    });
-    fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
-
-    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith('new-session'));
+    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith('draft-session-1'));
     expect(screen.getByRole('button', { name: '新建会话' })).toBeDisabled();
     finishSwitch?.();
     await waitFor(() => expect(screen.getByRole('button', { name: '新建会话' })).toBeEnabled());

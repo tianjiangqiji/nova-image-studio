@@ -16,6 +16,9 @@ export const BING_WALLPAPER_URL = 'https://bing.img.run/rand_uhd.php';
 /** 上传文件最大字节数（10MB） */
 export const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
 
+/** Agent 视频上传最大字节数（100MB，原文件直传上游 Files API） */
+export const MAX_VIDEO_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024;
+
 // ===== 时间间隔（毫秒） =====
 
 /** 冷却/防抖间隔 */

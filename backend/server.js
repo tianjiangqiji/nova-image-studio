@@ -20,6 +20,7 @@ const pluginRegistry = require('./plugin-runtime/registry');
 const pluginExecutor = require('./plugin-runtime/executor');
 const { validateAndNormalizeInput, matchCondition, InputError } = require('./plugin-runtime/input');
 const { createMediaStore } = require('./plugin-runtime/media');
+const pluginOutputs = require('./plugin-runtime/outputs');
 
 const ENV_FILE_PATH = path.join(process.cwd(), '.env');
 const TASK_STATUS = {
@@ -1036,12 +1037,14 @@ function readJsonBody(req, maxBytes = MAX_REQUEST_BODY_BYTES) {
 
 /** 图片编辑代理的请求体上限。image + mask 两张 PNG，按 4096² 上限留出余量。 */
 const MAX_IMAGE_EDIT_BODY_BYTES = 64 * 1024 * 1024; // 64MB
+/** 视频上传代理（Files API）的请求体上限：100MB 原文件 + multipart 边界余量。 */
+const MAX_VIDEO_UPLOAD_BODY_BYTES = 110 * 1024 * 1024; // 110MB
 
 /**
  * 读取原始请求体为 Buffer，不做任何解析。
  * 供 multipart 透传使用：解析再重组 multipart 既费内存也容易破坏 boundary。
  */
-function readRawBody(req, maxBytes) {
+function readRawBody(req, maxBytes, tooLargeMessage) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -1056,7 +1059,7 @@ function readRawBody(req, maxBytes) {
         reject(createHttpError(
           413,
           'PAYLOAD_TOO_LARGE',
-          `图片数据过大（超过 ${Math.round(maxBytes / 1024 / 1024)}MB），请缩小源图后重试。`,
+          tooLargeMessage || `图片数据过大（超过 ${Math.round(maxBytes / 1024 / 1024)}MB），请缩小源图后重试。`,
         ));
         return;
       }
@@ -1705,7 +1708,7 @@ async function pollPluginTaskOnce(taskId, plugin, context) {
     const completedAt = new Date().toISOString();
     db.prepare("UPDATE tasks SET status = 'completed', result_json = ?, completed_at = ?, expires_at = ? WHERE id = ?")
       .run(
-        JSON.stringify({ assets: outcome.assets }),
+        JSON.stringify({ assets: await pluginOutputs.localizeAssets(outcome.assets, { baseUrl: context.baseUrl, apiKey: context.apiKey, taskId }) }),
         completedAt,
         new Date(Date.now() + TASK_TTL_MS).toISOString(),
         taskId,
@@ -1771,7 +1774,7 @@ async function runPluginTask(taskId) {
       const completedAt = new Date().toISOString();
       db.prepare("UPDATE tasks SET status = 'completed', result_json = ?, completed_at = ?, expires_at = ? WHERE id = ?")
         .run(
-          JSON.stringify({ assets: submitted.immediate.assets }),
+          JSON.stringify({ assets: await pluginOutputs.localizeAssets(submitted.immediate.assets, { baseUrl: baseContext.baseUrl, apiKey: baseContext.apiKey, taskId }) }),
           completedAt,
           new Date(Date.now() + TASK_TTL_MS).toISOString(),
           taskId,
@@ -2363,6 +2366,65 @@ async function handleApi(req, res, pathname, searchParams) {
         });
       } catch {
         sendJson(res, 404, { error: 'Not Found' });
+      }
+      return true;
+    }
+
+    // ===== 视频上传代理（Agent 视频理解：转发 Files API，multipart 原样透传） =====
+    //
+    // 前端凭据走自定义头 x-nova-base-url / x-nova-api-key，请求体（multipart，
+    // 含 purpose=user_data 与 file 原文件）原样转发到 `${base}/v1/files`，
+    // 返回上游的 file 对象 JSON（含 id），供后续 Responses API 的 video_read 引用。
+    if (req.method === 'POST' && apiPathname === '/api/nova/proxy/files') {
+      try {
+        const baseUrl = req.headers['x-nova-base-url'];
+        const apiKey = req.headers['x-nova-api-key'];
+        if (!baseUrl || !apiKey) {
+          sendJson(res, 400, { error: 'Missing x-nova-base-url or x-nova-api-key' });
+          return true;
+        }
+
+        const contentType = String(req.headers['content-type'] || '');
+        if (!contentType.toLowerCase().includes('multipart/form-data')) {
+          sendJson(res, 400, { error: '文件上传代理只接受 multipart/form-data' });
+          return true;
+        }
+
+        const normalizedBaseUrl = normalizeProtocolBaseUrl('openai', String(baseUrl));
+        assertProviderUrlAllowed(normalizedBaseUrl, 'text');
+        const rawBody = await readRawBody(
+          req,
+          MAX_VIDEO_UPLOAD_BODY_BYTES,
+          '视频文件过大（超过 100MB），请压缩或裁剪后再上传。',
+        );
+
+        const upstream = await fetchWithTimeout(`${normalizedBaseUrl}/v1/files`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': contentType,
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: rawBody,
+        });
+
+        const upstreamType = upstream.headers.get('content-type') || 'application/json';
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          'Content-Type': upstreamType,
+          'Content-Length': buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buffer);
+      } catch (error) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else if (error && error.statusCode === 413) {
+          sendJson(res, 413, { error: error.message });
+        } else if (error && error.message && /abort|timeout/i.test(error.message)) {
+          sendJson(res, 504, { error: '视频上传请求上游超时' });
+        } else {
+          sendJson(res, 502, { error: normalizeError(error) });
+        }
       }
       return true;
     }
@@ -2963,6 +3025,13 @@ async function handleApi(req, res, pathname, searchParams) {
       return true;
     }
 
+    // 插件产物：任务完成时已用用户自己的 key 拉回本地，这里同源提供，支持 Range
+    const pluginOutputMatch = apiPathname.match(/^\/api\/nova\/plugin-outputs\/([^/]+)$/);
+    if (pluginOutputMatch && (req.method === 'GET' || req.method === 'HEAD')) {
+      pluginOutputs.serveFile(req, res, decodeURIComponent(pluginOutputMatch[1]));
+      return true;
+    }
+
     if (req.method === 'POST' && apiPathname === '/api/nova/plugin-tasks') {
       const body = await readJsonBody(req);
       const taskId = await createPluginTask(body, req);
@@ -3024,6 +3093,61 @@ cleanupExpiredTasks();
 pluginMedia.cleanupExpired();
 // 启动时把插件扫一遍：加载成功/失败都会打日志，管理员放错文件时立刻能看到
 pluginRegistry.listPlugins();
+/**
+ * 后台轮询：插件任务原本靠前端 GET 触发推进，用户关掉页面任务就永远停在 processing。
+ * 这里每 12 秒扫一遍未完成的插件任务，前端 10 秒内没轮询过的就由后端自己推一次，
+ * 让「提交完直接关页面」也能正常出片、完成本地化与广播。
+ */
+const PLUGIN_BG_POLL_INTERVAL_MS = 12 * 1000;
+const PLUGIN_BG_POLL_IDLE_MS = 10 * 1000;
+
+async function pollIdlePluginTasks() {
+  let rows = [];
+  try {
+    rows = db
+      .prepare("SELECT id, request_json FROM tasks WHERE mode = 'plugin' AND status IN ('pending', 'processing') LIMIT 20")
+      .all();
+  } catch (error) {
+    return;
+  }
+  for (const row of rows) {
+    const taskId = row.id;
+    const cached = pluginTaskCache.get(taskId);
+    if (cached && cached.inFlightPromise) continue;
+    if (cached && Date.now() - (cached.lastPolledAt || 0) < PLUGIN_BG_POLL_IDLE_MS) continue;
+    const apiKey = apiKeys.get(taskId);
+    if (!apiKey) continue;
+    let request = null;
+    try {
+      request = JSON.parse(row.request_json);
+    } catch {
+      continue;
+    }
+    if (!request || !request.upstreamTaskId) continue;
+    const plugin = pluginRegistry.getPlugin(request.pluginId);
+    if (!plugin) continue;
+    try {
+      const context = pluginExecutor.buildContext({
+        plugin,
+        baseUrl: request.baseUrl,
+        apiKey,
+        model: request.model,
+        facets: request.facets,
+        fields: request.fields,
+        media: request.media,
+        upstreamTaskId: request.upstreamTaskId,
+      });
+      await pollPluginTaskOnce(taskId, plugin, context);
+    } catch (error) {
+      console.warn('[plugin-task] 后台轮询失败 taskId=' + taskId + ':', error?.message || error);
+    }
+  }
+}
+
+setInterval(() => {
+  pollIdlePluginTasks().catch(() => {});
+}, PLUGIN_BG_POLL_INTERVAL_MS).unref();
+
 setInterval(cleanupExpiredTasks, CLEANUP_INTERVAL_MS).unref();
 setInterval(() => pluginMedia.cleanupExpired(), CLEANUP_INTERVAL_MS).unref();
 setInterval(cleanupRateLimitBuckets, CLEANUP_INTERVAL_MS).unref();

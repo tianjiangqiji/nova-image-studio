@@ -1,15 +1,22 @@
 {
     "id": "/",
-    "name": "Nova Studio - AI 视频/图像生成器",
-    "short_name": "Nova Studio",
-    "description": "Nova Studio AI 视频/图像生成工作台",
+    "name": "遥星创悦 - AI 视频/图像生成器",
+    "short_name": "遥星创悦",
+    "description": "遥星创悦 AI 视频/图像生成工作台",
     "start_url": "/",
     "display": "standalone",
-    "display_override": ["window-controls-overlay", "standalone"],
-    "background_color": "#f5f5fa",
-    "theme_color": "#1a1a2e",
+    "display_override": [
+        "window-controls-overlay",
+        "standalone"
+    ],
+    "background_color": "#0a0a0b",
+    "theme_color": "#0a0a0b",
     "orientation": "any",
-    "categories": ["utilities", "productivity", "photo"],
+    "categories": [
+        "utilities",
+        "productivity",
+        "photo"
+    ],
     "icons": [
         {
             "src": "/icon-192.png",
@@ -36,14 +43,14 @@
             "sizes": "1280x720",
             "type": "image/png",
             "form_factor": "wide",
-            "label": "Nova Studio 应用主界面"
+            "label": "遥星创悦 应用主界面"
         },
         {
             "src": "/screenshot-narrow.png",
             "sizes": "720x1280",
             "type": "image/png",
             "form_factor": "narrow",
-            "label": "Nova Studio 移动端界面"
+            "label": "遥星创悦 移动端界面"
         }
     ],
     "edge_side_panel": {
