@@ -18,6 +18,14 @@ import {
 } from 'lucide-react';
 import { AgentAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { getAssetBlob, getAssetFileExtension, touchAsset, type ImageAsset } from '@/lib/asset-store';
@@ -90,6 +98,8 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
   const [facets, setFacets] = useState<FacetValues>({});
   const [busy, setBusy] = useState(false);
   const [writingScript, setWritingScript] = useState(false);
+  const [briefPromptOpen, setBriefPromptOpen] = useState(false);
+  const [briefDraft, setBriefDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const portraitUrlsRef = useRef<Set<string>>(new Set());
@@ -232,7 +242,8 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
     setFacets(previous => coerceFacets(schema, { ...previous, [resolutionFacet.key]: next }));
   }, [schema, resolutionFacet]);
 
-  const handleWriteScript = useCallback(async () => {
+  const handleWriteScript = useCallback(async (overrideBrief?: string) => {
+    const topic = (overrideBrief ?? brief).trim();
     setError(null);
     if (!credential.apiKey) {
       onConfigureCredential();
@@ -242,8 +253,9 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
       setError('当前模型组合不可用，请重新选择模型。');
       return;
     }
-    if (!brief.trim() && !script.trim()) {
-      setError('先输入产品/主题，或写一句现有文案。');
+    if (!topic) {
+      setBriefDraft('');
+      setBriefPromptOpen(true);
       return;
     }
     setWritingScript(true);
@@ -254,7 +266,7 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
         apiKey: credential.apiKey,
         baseUrl: credential.baseUrl,
         style,
-        brief,
+        brief: topic,
         currentScript: script,
         duration,
         signal: controller.signal,
@@ -271,6 +283,14 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
       setWritingScript(false);
     }
   }, [brief, credential.apiKey, credential.baseUrl, duration, onConfigureCredential, script, showToast, style]);
+
+  const submitBrief = useCallback(() => {
+    const topic = briefDraft.trim();
+    if (!topic) return;
+    setBrief(topic);
+    setBriefPromptOpen(false);
+    void handleWriteScript(topic);
+  }, [briefDraft, handleWriteScript]);
 
   const handleGenerate = useCallback(async () => {
     setError(null);
@@ -780,6 +800,42 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
             )}
           </div>
         </aside>
+        <Dialog open={briefPromptOpen} onOpenChange={setBriefPromptOpen}>
+          <DialogContent className="nova-panel sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="size-4 text-[var(--nova-accent)]" />
+                先给 AI 一个范围
+              </DialogTitle>
+              <DialogDescription className="text-xs leading-5">
+                写清产品、受众和想突出的卖点，AI 会按当前风格和时长生成一段口播。
+              </DialogDescription>
+            </DialogHeader>
+            <textarea
+              value={briefDraft}
+              autoFocus
+              maxLength={200}
+              onChange={event => setBriefDraft(event.target.value)}
+              onKeyDown={event => {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                  event.preventDefault();
+                  submitBrief();
+                }
+              }}
+              placeholder="例如：15 秒带货口播，产品是便携咖啡机，突出小巧、出杯快、清洗方便。"
+              className="nova-field min-h-[104px] w-full resize-none px-3.5 py-2.5 text-sm leading-6"
+            />
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setBriefPromptOpen(false)}>
+                取消
+              </Button>
+              <Button type="button" size="sm" disabled={!briefDraft.trim()} onClick={submitBrief}>
+                <Sparkles className="size-3.5" />
+                生成口播
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <AgentAssetPickerDialog
           open={assetPickerOpen}
           maxSelected={MAX_PORTRAIT_COUNT - portraits.length}
