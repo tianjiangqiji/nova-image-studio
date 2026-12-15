@@ -84,6 +84,12 @@ function validateModelRuleItem(entry, at, errors, { requireUses }) {
   if (entry.textProtocol !== undefined && !TEXT_PROTOCOLS.includes(entry.textProtocol)) {
     errors.add(`${at}.textProtocol 必须是 ${TEXT_PROTOCOLS.join(' / ')}`);
   }
+  if (entry.reasoningEfforts !== undefined) {
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (!Array.isArray(entry.reasoningEfforts) || entry.reasoningEfforts.some(effort => !efforts.includes(effort))) {
+      errors.add(`${at}.reasoningEfforts 必须是数组，可选值 ${efforts.join(' / ')}`);
+    }
+  }
   if (entry.imageProtocol !== undefined && !IMAGE_PROTOCOLS.includes(entry.imageProtocol)) {
     errors.add(`${at}.imageProtocol 必须是 ${IMAGE_PROTOCOLS.join(' / ')}`);
   }

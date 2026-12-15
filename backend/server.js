@@ -1039,6 +1039,7 @@ function readJsonBody(req, maxBytes = MAX_REQUEST_BODY_BYTES) {
 const MAX_IMAGE_EDIT_BODY_BYTES = 64 * 1024 * 1024; // 64MB
 /** 视频上传代理（Files API）的请求体上限：100MB 原文件 + multipart 边界余量。 */
 const MAX_VIDEO_UPLOAD_BODY_BYTES = 110 * 1024 * 1024; // 110MB
+const MAX_AUDIO_TRANSCRIPTION_BODY_BYTES = 30 * 1024 * 1024; // 30MB
 
 /**
  * 读取原始请求体为 Buffer，不做任何解析。
@@ -1072,6 +1073,180 @@ function readRawBody(req, maxBytes, tooLargeMessage) {
     req.on('error', reject);
   });
 }
+
+// ===== 临时视频存储（客户端 video_read 协议用） =====
+// 视频只在本机临时落盘，前端用 video_id 引用；模型按需请求时间段，
+// 由本服务用 ffmpeg 抽帧/取音后回传，不经过上游 Files API。
+const TEMP_VIDEO_DIR = process.env.NOVA_TEMP_VIDEO_DIR || path.join(path.dirname(IMAGE_DIR), 'temp-videos');
+const TEMP_VIDEO_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_TEMP_VIDEO_BYTES = 240 * 1024 * 1024;
+const MAX_VIDEO_READ_FRAMES = 100;
+const MAX_VIDEO_READ_AUDIO_SECONDS = 60;
+
+function ensureTempVideoDir() {
+  try {
+    if (!fs.existsSync(TEMP_VIDEO_DIR)) fs.mkdirSync(TEMP_VIDEO_DIR, { recursive: true });
+  } catch (error) {
+    console.error(`[temp-video] 无法创建临时视频目录: ${TEMP_VIDEO_DIR}`, error?.message || error);
+  }
+}
+
+function cleanupTempVideos() {
+  try {
+    if (!fs.existsSync(TEMP_VIDEO_DIR)) return;
+    const now = Date.now();
+    for (const name of fs.readdirSync(TEMP_VIDEO_DIR)) {
+      const filePath = path.join(TEMP_VIDEO_DIR, name);
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile() && now - stat.mtimeMs > TEMP_VIDEO_TTL_MS) fs.unlinkSync(filePath);
+      } catch {
+        // 单个文件清理失败不影响其它文件
+      }
+    }
+  } catch (error) {
+    console.warn('[temp-video] 清理临时视频失败', error?.message || error);
+  }
+}
+
+function resolveTempVideoPath(id) {
+  if (!/^[a-f0-9]{32}$/.test(String(id || ''))) return null;
+  const filePath = path.join(TEMP_VIDEO_DIR, `${id}.video`);
+  return fs.existsSync(filePath) ? filePath : null;
+}
+
+function runCommand(command, args, timeoutMs = 120000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = [];
+    const stderr = [];
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      reject(new Error(`${command} 执行超时`));
+    }, timeoutMs);
+    child.stdout.on('data', chunk => stdout.push(chunk));
+    child.stderr.on('data', chunk => {
+      if (stderr.length < 200) stderr.push(chunk);
+    });
+    child.on('error', error => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', code => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve(Buffer.concat(stdout));
+      } else {
+        reject(new Error(`${command} 退出码 ${code}: ${Buffer.concat(stderr).toString('utf8').slice(0, 300)}`));
+      }
+    });
+  });
+}
+
+function parseVideoRate(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 30;
+  const [numerator, denominator] = raw.split('/').map(Number);
+  if (Number.isFinite(numerator) && Number.isFinite(denominator) && denominator > 0) {
+    return numerator / denominator;
+  }
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : 30;
+}
+
+async function probeVideo(filePath) {
+  const output = await runCommand('ffprobe', [
+    '-v', 'error',
+    '-print_format', 'json',
+    '-show_format',
+    '-show_streams',
+    filePath,
+  ], 60000);
+  const info = JSON.parse(output.toString('utf8'));
+  const videoStream = (info.streams || []).find(stream => stream.codec_type === 'video');
+  if (!videoStream) throw new Error('文件中没有视频轨道');
+  const duration = Number(info.format?.duration) || Number(videoStream.duration) || 0;
+  const width = Number(videoStream.width) || 0;
+  const height = Number(videoStream.height) || 0;
+  if (!duration || !width || !height) throw new Error('无法读取视频时长或尺寸');
+  return {
+    durationSeconds: duration,
+    width,
+    height,
+    sourceFps: parseVideoRate(videoStream.avg_frame_rate || videoStream.r_frame_rate),
+    hasAudio: (info.streams || []).some(stream => stream.codec_type === 'audio'),
+  };
+}
+
+function clampNumber(value, min, max, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(max, Math.max(min, numeric));
+}
+
+async function extractVideoFrames(filePath, options) {
+  const { startSeconds, endSeconds, fps, width, height, crop } = options;
+  const workDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'nova-vframes-'));
+  try {
+    const filters = [];
+    if (crop && Number(crop.width) > 0 && Number(crop.height) > 0) {
+      filters.push(`crop=${Math.round(crop.width)}:${Math.round(crop.height)}:${Math.max(0, Math.round(Number(crop.x) || 0))}:${Math.max(0, Math.round(Number(crop.y) || 0))}`);
+    }
+    filters.push(`fps=${fps}`);
+    filters.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease`);
+    filters.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`);
+    await runCommand('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error',
+      '-ss', String(startSeconds),
+      '-t', String(Math.max(0.05, endSeconds - startSeconds)),
+      '-i', filePath,
+      '-vf', filters.join(','),
+      '-q:v', '5',
+      '-vsync', '0',
+      path.join(workDir, 'frame-%05d.jpg'),
+    ], 180000);
+    const files = fs.readdirSync(workDir)
+      .filter(name => name.endsWith('.jpg'))
+      .sort()
+      .slice(0, MAX_VIDEO_READ_FRAMES);
+    return files.map((name, index) => ({
+      timestampSeconds: Number((startSeconds + index / fps).toFixed(3)),
+      imageUrl: `data:image/jpeg;base64,${fs.readFileSync(path.join(workDir, name)).toString('base64')}`,
+    }));
+  } finally {
+    try {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    } catch {
+      // 临时目录清理失败不影响响应
+    }
+  }
+}
+
+async function extractVideoAudio(filePath, startSeconds, durationSeconds) {
+  const buffer = await runCommand('ffmpeg', [
+    '-hide_banner', '-loglevel', 'error',
+    '-ss', String(startSeconds),
+    '-t', String(durationSeconds),
+    '-i', filePath,
+    '-vn',
+    '-ac', '1',
+    '-ar', '16000',
+    '-f', 'wav',
+    'pipe:1',
+  ], 120000);
+  return `data:audio/wav;base64,${buffer.toString('base64')}`;
+}
+
+ensureTempVideoDir();
+cleanupTempVideos();
+setInterval(cleanupTempVideos, 60 * 60 * 1000).unref();
 
 function normalizeError(error) {
   const message = error instanceof Error ? error.message : String(error);
@@ -1349,8 +1524,9 @@ function getGptImageRequestAdvancedParams(request) {
 // Node.js 内置 fetch 基于 undici，默认不发送 TCP keepalive，
 // 导致长时间等待响应（如 4K 图片生成）时连接被 Docker 网络层丢弃。
 // 通过 setGlobalDispatcher 配置 undici Agent 的 keepalive 和超时参数。
+let textProxyFetch = null;
 try {
-  const { Agent, setGlobalDispatcher } = require('undici');
+  const { Agent, setGlobalDispatcher, fetch: undiciFetch } = require('undici');
   setGlobalDispatcher(new Agent({
     keepAliveTimeout: 60 * 1000,         // 空闲连接保持 60 秒
     keepAliveMaxTimeout: 10 * 60 * 1000, // 最大保持 10 分钟
@@ -1362,6 +1538,19 @@ try {
     headersTimeout: REQUEST_TIMEOUT_MS,  // 图片生成可能长时间等待响应头，需与任务超时一致
   }));
   console.log('[network] undici Agent 已配置: TCP keepalive=15s, timeout=30min');
+
+  // 文本 AI 代理不设超时：模型思考与长输出可能持续很久，仅由上游或客户端断开结束。
+  const textProxyDispatcher = new Agent({
+    keepAliveTimeout: 60 * 1000,
+    keepAliveMaxTimeout: 10 * 60 * 1000,
+    connect: {
+      keepAlive: true,
+      keepAliveInitialDelay: 15000,
+    },
+    bodyTimeout: 0,
+    headersTimeout: 0,
+  });
+  textProxyFetch = (url, init) => undiciFetch(url, { ...init, dispatcher: textProxyDispatcher });
 } catch (e) {
   console.warn('[network] undici Agent 配置失败，使用默认设置:', e?.message || e);
 }
@@ -2370,6 +2559,117 @@ async function handleApi(req, res, pathname, searchParams) {
       return true;
     }
 
+    // ===== 临时视频存储（客户端 video_read：视频留在本机，按需抽帧/取音） =====
+    if (req.method === 'POST' && apiPathname === '/api/nova/video/temp') {
+      try {
+        const raw = await readRawBody(
+          req,
+          MAX_TEMP_VIDEO_BYTES,
+          `视频文件过大（超过 ${Math.round(MAX_TEMP_VIDEO_BYTES / 1024 / 1024)}MB），请压缩或裁剪后再上传。`,
+        );
+        if (raw.length < 1024) {
+          sendJson(res, 400, { error: '视频文件为空或过小' });
+          return true;
+        }
+        ensureTempVideoDir();
+        const id = randomUUID().replace(/-/g, '');
+        const filePath = path.join(TEMP_VIDEO_DIR, `${id}.video`);
+        fs.writeFileSync(filePath, raw);
+        let metadata;
+        try {
+          metadata = await probeVideo(filePath);
+        } catch (error) {
+          try { fs.unlinkSync(filePath); } catch { /* ignore */ }
+          sendJson(res, 400, { error: `无法解析视频：${normalizeError(error)}` });
+          return true;
+        }
+        sendJson(res, 200, { id, videoId: id, ...metadata });
+      } catch (error) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else {
+          sendJson(res, 502, { error: normalizeError(error) });
+        }
+      }
+      return true;
+    }
+
+    const tempVideoMatch = apiPathname.match(/^\/api\/nova\/video\/temp\/([a-f0-9]{32})(?:\/(metadata|read))?$/);
+    if (tempVideoMatch) {
+      const filePath = resolveTempVideoPath(tempVideoMatch[1]);
+      if (!filePath) {
+        sendJson(res, 404, { error: '视频不存在或已过期，请重新上传' });
+        return true;
+      }
+      if (req.method === 'DELETE' && !tempVideoMatch[2]) {
+        try { fs.unlinkSync(filePath); } catch { /* ignore */ }
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+      const action = tempVideoMatch[2];
+      if (req.method === 'POST' && action === 'metadata') {
+        try {
+          sendJson(res, 200, await probeVideo(filePath));
+        } catch (error) {
+          sendJson(res, 400, { error: normalizeError(error) });
+        }
+        return true;
+      }
+      if (req.method === 'POST' && action === 'read') {
+        try {
+          const body = await readJsonBody(req);
+          const metadata = await probeVideo(filePath);
+          const startSeconds = clampNumber(body?.startSeconds, 0, Math.max(0, metadata.durationSeconds - 0.05), 0);
+          const endSeconds = clampNumber(body?.endSeconds, startSeconds + 0.05, metadata.durationSeconds, Math.min(metadata.durationSeconds, startSeconds + 3));
+          const fps = clampNumber(body?.fps, 0.25, 15, 2);
+          const requestedFrames = Math.ceil((endSeconds - startSeconds) * fps);
+          const modalities = Array.isArray(body?.modalities) ? body.modalities.map(String) : ['frames'];
+          const wantsFrames = modalities.includes('frames');
+          const wantsAudio = modalities.includes('audio');
+          const notes = [];
+          let frames = [];
+          let audio = null;
+
+          if (wantsFrames) {
+            if (requestedFrames > MAX_VIDEO_READ_FRAMES) {
+              notes.push(`请求区间过长（约 ${requestedFrames} 帧，上限 ${MAX_VIDEO_READ_FRAMES} 帧），请缩小时间范围或降低帧率后重试。`);
+            } else {
+              const requestedWidth = Math.round(clampNumber(body?.width, 64, 1280, Math.min(768, metadata.width)));
+              const requestedHeight = Math.round(clampNumber(body?.height, 64, 1280, Math.min(432, metadata.height)));
+              const width = requestedWidth % 2 === 0 ? requestedWidth : requestedWidth - 1;
+              const height = requestedHeight % 2 === 0 ? requestedHeight : requestedHeight - 1;
+              frames = await extractVideoFrames(filePath, {
+                startSeconds,
+                endSeconds,
+                fps,
+                width,
+                height,
+                crop: body?.crop,
+              });
+              if (frames.length === 0) notes.push('该时间段没有抽到可用的画面帧，请检查时间范围。');
+            }
+          }
+
+          const audioSeconds = Math.min(endSeconds - startSeconds, MAX_VIDEO_READ_AUDIO_SECONDS);
+          if (wantsAudio && metadata.hasAudio) {
+            if (endSeconds - startSeconds > MAX_VIDEO_READ_AUDIO_SECONDS) {
+              notes.push(`音频片段超过 ${MAX_VIDEO_READ_AUDIO_SECONDS} 秒，请缩短时间范围后重试。`);
+            } else {
+              audio = {
+                startSeconds,
+                audioUrl: await extractVideoAudio(filePath, startSeconds, Math.max(0.02, audioSeconds)),
+              };
+            }
+          }
+
+          sendJson(res, 200, { frames, audio, note: notes.join(' ') || undefined });
+        } catch (error) {
+          sendJson(res, 500, { error: normalizeError(error) });
+        }
+        return true;
+      }
+    }
+
     // ===== 视频上传代理（Agent 视频理解：转发 Files API，multipart 原样透传） =====
     //
     // 前端凭据走自定义头 x-nova-base-url / x-nova-api-key，请求体（multipart，
@@ -2422,6 +2722,118 @@ async function handleApi(req, res, pathname, searchParams) {
           sendJson(res, 413, { error: error.message });
         } else if (error && error.message && /abort|timeout/i.test(error.message)) {
           sendJson(res, 504, { error: '视频上传请求上游超时' });
+        } else {
+          sendJson(res, 502, { error: normalizeError(error) });
+        }
+      }
+      return true;
+    }
+
+    // ===== 音频转写代理（视频理解兜底：本地抽音轨后走 Whisper 兼容接口） =====
+    //
+    // 与 Files 代理一样只透传 multipart，凭据走自定义头；前端不直接跨域请求上游。
+    if (req.method === 'POST' && apiPathname === '/api/nova/proxy/audio/transcriptions') {
+      try {
+        const baseUrl = req.headers['x-nova-base-url'];
+        const apiKey = req.headers['x-nova-api-key'];
+        if (!baseUrl || !apiKey) {
+          sendJson(res, 400, { error: 'Missing x-nova-base-url or x-nova-api-key' });
+          return true;
+        }
+
+        const contentType = String(req.headers['content-type'] || '');
+        if (!contentType.toLowerCase().includes('multipart/form-data')) {
+          sendJson(res, 400, { error: '音频转写代理只接受 multipart/form-data' });
+          return true;
+        }
+
+        const normalizedBaseUrl = normalizeProtocolBaseUrl('openai', String(baseUrl));
+        assertProviderUrlAllowed(normalizedBaseUrl, 'text');
+        const rawBody = await readRawBody(
+          req,
+          MAX_AUDIO_TRANSCRIPTION_BODY_BYTES,
+          '音频文件过大，请缩短视频后重试。',
+        );
+
+        const upstream = await fetchWithTimeout(`${normalizedBaseUrl}/v1/audio/transcriptions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': contentType,
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: rawBody,
+        });
+
+        const upstreamType = upstream.headers.get('content-type') || 'application/json';
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          'Content-Type': upstreamType,
+          'Content-Length': buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buffer);
+      } catch (error) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else if (error && error.statusCode === 413) {
+          sendJson(res, 413, { error: error.message });
+        } else if (error && error.message && /abort|timeout/i.test(error.message)) {
+          sendJson(res, 504, { error: '音频转写请求上游超时' });
+        } else {
+          sendJson(res, 502, { error: normalizeError(error) });
+        }
+      }
+      return true;
+    }
+
+    // ===== 语音合成代理（数字人口播：文案转配音，再作为参考音频交给视频模型） =====
+    //
+    // 与转写一样只做鉴权头替换，响应是二进制音频，原样回传。
+    if (req.method === 'POST' && apiPathname === '/api/nova/proxy/audio/speech') {
+      try {
+        const baseUrl = req.headers['x-nova-base-url'];
+        const apiKey = req.headers['x-nova-api-key'];
+        if (!baseUrl || !apiKey) {
+          sendJson(res, 400, { error: 'Missing x-nova-base-url or x-nova-api-key' });
+          return true;
+        }
+
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const input = typeof body?.input === 'string' ? body.input.trim() : '';
+        if (!input) {
+          sendJson(res, 400, { error: '配音文案不能为空' });
+          return true;
+        }
+
+        const normalizedBaseUrl = normalizeProtocolBaseUrl('openai', String(baseUrl));
+        assertProviderUrlAllowed(normalizedBaseUrl, 'text');
+        const upstream = await fetchWithTimeout(`${normalizedBaseUrl}/v1/audio/speech`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: typeof body?.model === 'string' && body.model ? body.model : 'tts-1',
+            voice: typeof body?.voice === 'string' && body.voice ? body.voice : 'nova',
+            input,
+            response_format: typeof body?.response_format === 'string' && body.response_format ? body.response_format : 'mp3',
+            speed: typeof body?.speed === 'number' && Number.isFinite(body.speed) ? body.speed : 1,
+          }),
+        });
+
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          'Content-Type': upstream.headers.get('content-type') || 'audio/mpeg',
+          'Content-Length': buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buffer);
+      } catch (error) {
+        if (isHttpError(error)) {
+          sendHttpError(res, error);
+        } else if (error && error.message && /abort|timeout/i.test(error.message)) {
+          sendJson(res, 504, { error: '语音合成请求上游超时' });
         } else {
           sendJson(res, 502, { error: normalizeError(error) });
         }
@@ -2492,7 +2904,8 @@ async function handleApi(req, res, pathname, searchParams) {
     // ===== 文本 AI 代理（流式 + 非流式，多文本协议） =====
     if (req.method === 'POST' && apiPathname === '/api/nova/proxy/text') {
       try {
-        const body = await readJsonBody(req);
+        // 客户端 video_read 会把多轮抽帧结果回放给模型，体积可能超过普通文本请求。
+        const body = await readJsonBody(req, 32 * 1024 * 1024);
         const { protocol, baseUrl, apiKey, model, stream, requestBody } = body;
         if (!baseUrl || !apiKey) {
           sendJson(res, 400, { error: 'Missing baseUrl or apiKey' });
@@ -2540,7 +2953,7 @@ async function handleApi(req, res, pathname, searchParams) {
           forwardedBody = clean;
         }
 
-        const upstream = await fetchWithTimeout(targetUrl, {
+        const upstream = await (textProxyFetch || fetch)(targetUrl, {
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify(forwardedBody),

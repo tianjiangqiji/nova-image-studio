@@ -20,6 +20,155 @@ interface AgentInputEditorProps {
   onInputChange?: (hasContent: boolean) => void;
 }
 
+const VARIABLE_PATTERN = /\{\{([^{}\n]+)\}\}/g;
+
+/** 按当前值或占位文字估算变量输入框宽度（ch 为单位的近似值）。 */
+function resizeVariableInput(input: HTMLInputElement): void {
+  const content = input.value || input.placeholder || '';
+  const chars = Array.from(content).length + 1;
+  input.style.width = `${Math.min(24, Math.max(2, chars))}ch`;
+}
+
+/** 创建一个内联变量控件，空值时序列化回 `{{name}}`。 */
+function createPromptVarWidget(name: string, doc: Document): HTMLElement {
+  const wrapper = doc.createElement('span');
+  wrapper.className = 'prompt-var';
+  wrapper.contentEditable = 'false';
+  wrapper.dataset.var = name;
+
+  const input = doc.createElement('input');
+  input.type = 'text';
+  input.className = 'prompt-var-input';
+  input.placeholder = name;
+  input.setAttribute('aria-label', name);
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  resizeVariableInput(input);
+  input.addEventListener('input', () => resizeVariableInput(input));
+
+  wrapper.appendChild(input);
+  return wrapper;
+}
+
+/** 把模板文字渲染进编辑器：`{{name}}` 变成内联输入框，其余保持普通文字。 */
+function renderTemplateInto(editor: HTMLElement, text: string): void {
+  editor.innerHTML = '';
+  const fragment = editor.ownerDocument.createDocumentFragment();
+  const pattern = new RegExp(VARIABLE_PATTERN.source, 'g');
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = pattern.exec(text)) !== null) {
+    const name = match[1].trim();
+    if (!name) {
+      pattern.lastIndex = match.index + match[0].length;
+      continue;
+    }
+    if (match.index > lastIndex) {
+      fragment.appendChild(editor.ownerDocument.createTextNode(text.slice(lastIndex, match.index)));
+    }
+    fragment.appendChild(createPromptVarWidget(name, editor.ownerDocument));
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    fragment.appendChild(editor.ownerDocument.createTextNode(text.slice(lastIndex)));
+  }
+  editor.appendChild(fragment);
+}
+
+/** 序列化编辑器内容：mention→@imgId，变量→输入值或 `{{name}}`。 */
+function serializeEditor(root: HTMLElement): string {
+  const parts: string[] = [];
+
+  const visit = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push((node.textContent ?? '').replace(/\u200B/g, ''));
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+
+    if (node.classList.contains('mention-tag')) {
+      parts.push(`@${node.dataset.imgId ?? ''}`);
+      return;
+    }
+
+    if (node.classList.contains('prompt-var')) {
+      const input = node.querySelector<HTMLInputElement>('.prompt-var-input');
+      const name = node.dataset.var ?? '';
+      const value = input?.value.trim() ?? '';
+      parts.push(value || `{{${name}}}`);
+      return;
+    }
+
+    if (node.tagName === 'BR') {
+      parts.push('\n');
+      return;
+    }
+
+    const isBlock = node !== root && (node.tagName === 'DIV' || node.tagName === 'P' || node.tagName === 'LI');
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1].endsWith('\n')) parts.push('\n');
+    for (const child of Array.from(node.childNodes)) visit(child);
+    if (isBlock && node.nextSibling && !parts[parts.length - 1]?.endsWith('\n')) parts.push('\n');
+  };
+
+  for (const child of Array.from(root.childNodes)) visit(child);
+  return parts.join('').replace(/\u200B/g, '').trim();
+}
+
+function collectImageReferences(root: HTMLElement): string[] {
+  const ids: string[] = [];
+  const tags = root.querySelectorAll('.mention-tag');
+  for (const tag of tags) {
+    const id = tag.getAttribute('data-img-id');
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** 删除操作：把变量控件还原成字面文本 `{{name}}`，并把光标放在其后。 */
+function replaceWidgetWithLiteral(widget: HTMLElement): void {
+  const literal = `{{${widget.dataset.var ?? ''}}}`;
+  const textNode = widget.ownerDocument.createTextNode(literal);
+  widget.replaceWith(textNode);
+  const selection = window.getSelection();
+  if (selection) {
+    const range = widget.ownerDocument.createRange();
+    range.setStart(textNode, literal.length);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+}
+
+/** 查找光标紧邻的变量控件。 */
+function findAdjacentWidget(container: Node, offset: number, direction: 'before' | 'after'): HTMLElement | null {
+  if (container.nodeType === Node.TEXT_NODE) {
+    const length = container.textContent?.length ?? 0;
+    if (direction === 'before' && offset === 0) {
+      const prev = container.previousSibling;
+      if (prev instanceof HTMLElement && prev.classList.contains('prompt-var')) return prev;
+    }
+    if (direction === 'after' && offset === length) {
+      const next = container.nextSibling;
+      if (next instanceof HTMLElement && next.classList.contains('prompt-var')) return next;
+    }
+    return null;
+  }
+
+  if (container instanceof HTMLElement) {
+    if (direction === 'before' && offset > 0) {
+      const candidate = container.childNodes[offset - 1];
+      if (candidate instanceof HTMLElement && candidate.classList.contains('prompt-var')) return candidate;
+    }
+    if (direction === 'after' && offset < container.childNodes.length) {
+      const candidate = container.childNodes[offset];
+      if (candidate instanceof HTMLElement && candidate.classList.contains('prompt-var')) return candidate;
+    }
+  }
+  return null;
+}
+
 export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEditorProps>(
   function AgentInputEditor({ images, disabled = false, placeholder = '', onSubmit, onInputChange }, ref) {
     const editorRef = useRef<HTMLDivElement>(null);
@@ -34,9 +183,7 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
 
     const hasContent = useCallback((): boolean => {
       if (!editorRef.current) return false;
-      const text = editorRef.current.innerText ?? '';
-      const stripped = text.replace(/\u200B/g, '').trim();
-      return stripped.length > 0;
+      return serializeEditor(editorRef.current).length > 0;
     }, []);
 
     const notifyInputChange = useCallback(() => {
@@ -50,50 +197,42 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
     useImperativeHandle(ref, () => ({
       getText(): string {
         if (!editorRef.current) return '';
-        const clone = editorRef.current.cloneNode(true) as HTMLElement;
-        // 将 mention-tag 替换为 @img_N 文本
-        const mentionTags = clone.querySelectorAll('.mention-tag');
-        for (const tag of mentionTags) {
-          const imgId = tag.getAttribute('data-img-id') || '';
-          tag.replaceWith(`@${imgId}`);
-        }
-        return (clone.innerText ?? '').replace(/\u200B/g, '').trim();
+        return serializeEditor(editorRef.current);
       },
       getImageReferences(): string[] {
         if (!editorRef.current) return [];
-        const ids: string[] = [];
-        const tags = editorRef.current.querySelectorAll('.mention-tag');
-        for (const tag of tags) {
-          const id = tag.getAttribute('data-img-id');
-          if (id && !ids.includes(id)) ids.push(id);
-        }
-        return ids;
+        return collectImageReferences(editorRef.current);
       },
       clear(): void {
         if (editorRef.current) {
           editorRef.current.innerHTML = '';
-          // 保留零宽空格占位以防止 :empty 伪类闪烁
-          const textNode = document.createTextNode('\u200B');
-          editorRef.current.appendChild(textNode);
         }
         setShowMentionPopup(false);
         notifyInputChange();
       },
       setText(text: string): void {
         if (editorRef.current) {
-          editorRef.current.innerHTML = '';
-          const textNode = document.createTextNode(text);
-          editorRef.current.appendChild(textNode);
+          renderTemplateInto(editorRef.current, text);
         }
         notifyInputChange();
       },
       focus(): void {
+        if (disabled) return;
+        const firstInput = editorRef.current?.querySelector<HTMLInputElement>('.prompt-var-input');
+        if (firstInput) {
+          firstInput.focus();
+          return;
+        }
         editorRef.current?.focus();
       },
-    }), [notifyInputChange]);
+    }), [disabled, notifyInputChange]);
 
     // 处理内容变化
-    const handleInput = useCallback(() => {
+    const handleInput = useCallback((e: React.FormEvent<HTMLDivElement>) => {
+      const target = e.target;
+      if (target instanceof HTMLInputElement && target.classList.contains('prompt-var-input')) {
+        resizeVariableInput(target);
+      }
       notifyInputChange();
     }, [notifyInputChange]);
 
@@ -174,13 +313,16 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
 
     // 键盘事件
     const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+      const target = e.target;
       if (e.key === 'Enter' && !e.shiftKey) {
+        // 中文输入法确认候选词时也会触发 Enter，不能当作发送
+        if (e.nativeEvent.isComposing) return;
         e.preventDefault();
         if (!editorRef.current) return;
-        const text = editorRef.current.innerText.replace(/\u200B/g, '').trim();
+        const text = serializeEditor(editorRef.current);
         if (text.length === 0) return;
         setShowMentionPopup(false);
-        onSubmit(text, []);
+        onSubmit(text, collectImageReferences(editorRef.current));
         return;
       }
 
@@ -197,18 +339,61 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
         }
       }
 
-      // Backspace: 如果光标紧跟在 mention-tag 后面，删除整个 tag
-      if (e.key === 'Backspace') {
+      // 变量输入框内的删除操作：回退成字面文本 {{name}}
+      if (target instanceof HTMLElement) {
+        const widget = target.closest<HTMLElement>('.prompt-var');
+        if (target instanceof HTMLInputElement && target.classList.contains('prompt-var-input') && widget) {
+          if (e.key === 'Backspace' && (target.selectionStart ?? 0) === 0 && (target.selectionEnd ?? 0) === 0) {
+            e.preventDefault();
+            replaceWidgetWithLiteral(widget);
+            notifyInputChange();
+            return;
+          }
+          if (
+            e.key === 'Delete'
+            && (target.selectionStart ?? 0) === target.value.length
+            && (target.selectionEnd ?? 0) === target.value.length
+          ) {
+            e.preventDefault();
+            replaceWidgetWithLiteral(widget);
+            notifyInputChange();
+            return;
+          }
+        }
+      }
+
+      // Backspace：光标紧邻变量控件或 mention-tag 时删除整个控件
+      if (e.key === 'Backspace' || e.key === 'Delete') {
         const sel = window.getSelection();
         if (sel && sel.rangeCount > 0) {
           const range = sel.getRangeAt(0);
-          if (range.collapsed && range.startOffset === 0) {
-            const prev = range.startContainer.previousSibling;
-            if (prev instanceof HTMLElement && prev.classList.contains('mention-tag')) {
-              e.preventDefault();
-              prev.remove();
-              notifyInputChange();
-              return;
+          if (range.collapsed) {
+            if (e.key === 'Backspace') {
+              const prevWidget = findAdjacentWidget(range.startContainer, range.startOffset, 'before');
+              if (prevWidget) {
+                e.preventDefault();
+                replaceWidgetWithLiteral(prevWidget);
+                notifyInputChange();
+                return;
+              }
+            } else {
+              const nextWidget = findAdjacentWidget(range.startContainer, range.startOffset, 'after');
+              if (nextWidget) {
+                e.preventDefault();
+                replaceWidgetWithLiteral(nextWidget);
+                notifyInputChange();
+                return;
+              }
+            }
+
+            if (e.key === 'Backspace' && range.startOffset === 0) {
+              const prev = range.startContainer.previousSibling;
+              if (prev instanceof HTMLElement && prev.classList.contains('mention-tag')) {
+                e.preventDefault();
+                prev.remove();
+                notifyInputChange();
+                return;
+              }
             }
           }
         }
@@ -217,6 +402,7 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
 
     // 按键抬起检测 @ 符号
     const handleKeyUp = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.target instanceof HTMLInputElement) return;
       if (e.key === '@') {
         const sel = window.getSelection();
         if (!sel || !sel.rangeCount) return;
@@ -288,10 +474,10 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
       document.execCommand('insertText', false, text);
     }, []);
 
-    // 初始化占位符
+    // 初始化占位符：保持编辑器为空，占位符由 :before 在同一行渲染
     useEffect(() => {
       if (editorRef.current && !editorRef.current.textContent) {
-        editorRef.current.innerHTML = '\u200B';
+        editorRef.current.innerHTML = '';
       }
       if (editorRef.current) editorRef.current.dataset.empty = 'true';
     }, []);
@@ -348,7 +534,6 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
             content: attr(data-placeholder);
             color: var(--muted-foreground);
             pointer-events: none;
-            display: block;
           }
         `}</style>
       </div>

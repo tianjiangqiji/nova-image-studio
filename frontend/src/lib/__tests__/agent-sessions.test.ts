@@ -74,16 +74,18 @@ describe('listAgentSessions', () => {
     ]);
   });
 
-  it('default 不可删除，删除活动会话后回到 default', () => {
+  it('default 也可删除，删除活动会话后回退到剩余会话', () => {
     const created = createAgentSession('待删除');
 
     expect(setActiveAgentSessionId(created.id)).toBe(true);
     expect(getActiveAgentSessionId()).toBe(created.id);
-    expect(deleteAgentSession('default')).toBe(false);
+    expect(deleteAgentSession('default')).toBe(true);
+    expect(listAgentSessions()).toEqual([created]);
+    expect(getActiveAgentSessionId()).toBe(created.id);
     expect(deleteAgentSession(created.id)).toBe(true);
     expect(listAgentSessions()).toEqual([DEFAULT_SESSION]);
     expect(getActiveAgentSessionId()).toBe('default');
-    expect(localStorage.getItem('nova-agent-active-session')).toBe('default');
+    expect(localStorage.getItem('nova-agent-active-session')).toBeNull();
   });
 
   it('只允许把 active 指针设为注册表中存在的会话', () => {
@@ -103,6 +105,14 @@ describe('listAgentSessions', () => {
 
     localStorage.setItem('nova-agent-active-session', 'missing');
     expect(getActiveAgentSessionId()).toBe('default');
+  });
+
+  it('默认会话被删除后，未知 active 指针回退到第一个剩余会话', () => {
+    const created = createAgentSession('唯一会话');
+    deleteAgentSession('default');
+    localStorage.setItem('nova-agent-active-session', 'missing');
+
+    expect(getActiveAgentSessionId()).toBe(created.id);
   });
 });
 

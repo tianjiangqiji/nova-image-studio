@@ -72,6 +72,7 @@ beforeEach(() => {
       sliceDecomposition: '',
       sliceReconstruct: '',
       sliceImageEdit: '',
+      videoUnderstanding: '',
     },
   });
   syncDynamicModelExports();

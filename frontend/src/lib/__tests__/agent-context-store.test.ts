@@ -241,7 +241,7 @@ describe('agent-context-store session databases', () => {
     expect(fakeIndexedDB.openCalls).toEqual(['nova-agent-db', 'nova-agent-db-review']);
   });
 
-  it('删除非默认会话前关闭缓存句柄，并拒绝删除默认数据库', async () => {
+  it('删除会话前关闭缓存句柄，默认数据库同样可删除', async () => {
     store.setAgentSession('review');
     await store.putMessage(message('review-message', 1));
     const reviewDb = Array.from(fakeIndexedDB.states.get('nova-agent-db-review')!.connections)[0];
@@ -252,8 +252,11 @@ describe('agent-context-store session databases', () => {
     expect(fakeIndexedDB.deleteCalls).toEqual(['nova-agent-db-review']);
     expect((await store.loadAgentSession()).messages).toEqual([]);
 
-    await expect(store.deleteAgentSessionDatabase('default')).rejects.toThrow(/默认会话数据库不可删除/);
-    expect(fakeIndexedDB.deleteCalls).toEqual(['nova-agent-db-review']);
+    store.setAgentSession('default');
+    await store.putMessage(message('default-message', 2));
+    await store.deleteAgentSessionDatabase('default');
+
+    expect(fakeIndexedDB.deleteCalls).toEqual(['nova-agent-db-review', 'nova-agent-db']);
   });
 
   it('延迟执行的旧会话写入仍固定到显式 sessionId', async () => {

@@ -53,6 +53,7 @@ describe('TextToImageForm', () => {
         sliceDecomposition: '',
         sliceReconstruct: '',
         sliceImageEdit: '',
+        videoUnderstanding: '',
       },
     })
     syncDynamicModelExports()

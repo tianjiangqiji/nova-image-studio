@@ -9,6 +9,7 @@ const sessionApi = vi.hoisted(() => ({
   createDraftAgentSessionId: vi.fn(() => 'draft-session-1'),
   renameAgentSession: vi.fn(),
   deleteAgentSession: vi.fn(),
+  setActiveAgentSessionId: vi.fn(() => true),
 }));
 const contextStore = vi.hoisted(() => ({
   deleteAgentSessionDatabase: vi.fn(),
@@ -27,6 +28,7 @@ describe('SessionSwitcher sidebar', () => {
     sessionApi.createAgentSession.mockImplementation((name: string) => ({ id: 'new-session', name }));
     sessionApi.renameAgentSession.mockImplementation((id: string, name: string) => ({ id, name }));
     sessionApi.deleteAgentSession.mockImplementation(() => undefined);
+    sessionApi.setActiveAgentSessionId.mockReturnValue(true);
     contextStore.deleteAgentSessionDatabase.mockResolvedValue(undefined);
   });
 
@@ -76,11 +78,26 @@ describe('SessionSwitcher sidebar', () => {
     expect(sessionApi.listAgentSessions).toHaveBeenCalledTimes(2);
   });
 
-  it('does not offer deletion for the default session', () => {
+  it('offers deletion for the default session too', () => {
     render(<SessionSwitcher activeSessionId="default" onSessionChange={vi.fn()} />);
 
-    expect(screen.queryByRole('button', { name: '删除会话 默认会话' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除会话 默认会话' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除会话 设计草稿' })).toBeInTheDocument();
+  });
+
+  it('creates a replacement session when the last session is deleted', async () => {
+    sessionApi.listAgentSessions.mockReturnValue([defaultSession]);
+    const onSessionChange = vi.fn().mockResolvedValue(undefined);
+    render(<SessionSwitcher activeSessionId="default" onSessionChange={onSessionChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '删除会话 默认会话' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除会话' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
+
+    await waitFor(() => expect(sessionApi.createAgentSession).toHaveBeenCalledWith('新会话'));
+    expect(onSessionChange).toHaveBeenCalledWith('new-session');
+    expect(contextStore.deleteAgentSessionDatabase).toHaveBeenCalledWith('default');
+    expect(sessionApi.deleteAgentSession).toHaveBeenCalledWith('default');
   });
 
   it('switches to default before deleting the active session database and registry entry', async () => {
@@ -134,7 +151,7 @@ describe('SessionSwitcher sidebar', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('删除会话失败，请重试。');
     expect(onSessionChange.mock.calls.map(([id]) => id)).toEqual(['default', 'design']);
     expect(sessionApi.deleteAgentSession).not.toHaveBeenCalled();
-    expect(sessionApi.listAgentSessions).toHaveBeenCalledTimes(1);
+    expect(sessionApi.listAgentSessions).toHaveBeenCalledTimes(2);
     expect(dialog).toBeInTheDocument();
   });
 

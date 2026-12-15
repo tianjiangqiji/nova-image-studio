@@ -26,6 +26,7 @@ import {
 import {
   buildSimpleProxyTextRequestBody,
   extractTextOutput,
+  type TextContentPart,
 } from '@/lib/nova-proxy-text';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import type { NovaAgentToolDef } from '@/lib/nova-agent-protocol';
@@ -835,7 +836,7 @@ async function runAgentStream(
       enableNativeWebSearch,
       cdpEnabled,
       input.extraTools || [],
-      input.reasoningEffort || 'medium',
+      input.reasoningEffort || 'low',
       Boolean(input.disableProposalTool),
       input.reasoningEfforts,
     );
@@ -1129,6 +1130,413 @@ export async function describeVideo(
   }, signal, AGENT_VIDEO_DESCRIBE_ATTEMPT_TIMEOUT_MS);
 }
 
+/**
+ * 用抽帧图片分析视频：走普通文本代理的视觉输入，不依赖上游 Files API。
+ * 输入为若干张 JPEG data URL，返回模型对视频的综合理解文本。
+ */
+export async function describeVideoFrames(
+  apiKey: string,
+  model: string,
+  baseUrl: string,
+  protocol: TextProviderProtocol,
+  frameDataUrls: string[],
+  question: string,
+  transcript: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!apiKey || !baseUrl || !model || frameDataUrls.length === 0) {
+    throw new Error(t('agent.errors.needVideoModel'));
+  }
+  const prompt = buildAgentVideoUnderstandingPrompt(question, getLocale());
+  const parts: TextContentPart[] = [
+    {
+      type: 'text',
+      text: transcript
+        ? `${prompt}\n\n以下是从视频音轨转写出的文字（可能存在识别误差，请结合画面判断）：\n${transcript}`
+        : `${prompt}\n\n以下是从视频中按时间顺序抽取的画面帧。`,
+    },
+    ...frameDataUrls.map(imageDataUrl => ({ type: 'image' as const, imageDataUrl })),
+  ];
+  // 图片输入先走 chat-completions（网关兼容性最好），失败再回退到模型自身协议。
+  const protocols: TextProviderProtocol[] = protocol === 'openai-chat-completions'
+    ? [protocol]
+    : ['openai-chat-completions', protocol];
+  let lastError: Error | null = null;
+  for (const attemptProtocol of protocols) {
+    try {
+      const requestBody = buildSimpleProxyTextRequestBody(attemptProtocol, model, parts, {
+        stream: false,
+        maxTokens: 4096,
+      });
+      const text = await runAgentRequestWithRetry(async attemptSignal => {
+        const response = await fetch('/api/nova/proxy/text', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            protocol: attemptProtocol,
+            baseUrl,
+            apiKey,
+            model,
+            stream: false,
+            requestBody,
+          }),
+          signal: attemptSignal,
+        });
+        if (!response.ok) throw await readHttpError(response);
+        const data = await response.json().catch(() => null);
+        if (!data) return '';
+        if (typeof data === 'object' && 'error' in data) {
+          const err = (data as { error?: { message?: string } }).error;
+          if (err?.message) throw new Error(err.message);
+        }
+        return extractTextOutput(attemptProtocol, data).trim();
+      }, signal, AGENT_VIDEO_DESCRIBE_ATTEMPT_TIMEOUT_MS);
+      if (text) return text;
+      lastError = new Error(t('agent.errors.videoDescribeEmpty'));
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+    }
+  }
+  throw lastError || new Error(t('agent.errors.videoDescribeEmpty'));
+}
+
+export interface UploadedVideoTemp {
+  id: string;
+  durationSeconds: number;
+  width: number;
+  height: number;
+  sourceFps: number;
+  hasAudio: boolean;
+}
+
+/** 把视频临时存到本机后端，返回 video_id 与元数据；不经过上游 Files API。 */
+export async function uploadAgentVideoToTemp(
+  file: File,
+  signal?: AbortSignal,
+): Promise<UploadedVideoTemp> {
+  const response = await fetch('/api/nova/video/temp', {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-video-name': file.name,
+    },
+    body: file,
+    signal,
+  });
+  if (!response.ok) throw await readHttpError(response);
+  const data = await response.json().catch(() => null) as {
+    id?: unknown;
+    videoId?: unknown;
+    durationSeconds?: unknown;
+    width?: unknown;
+    height?: unknown;
+    sourceFps?: unknown;
+    hasAudio?: unknown;
+    error?: string;
+  } | null;
+  if (data?.error) throw new Error(data.error);
+  const id = typeof data?.id === 'string' ? data.id : (typeof data?.videoId === 'string' ? data.videoId : '');
+  if (!id) throw new Error(t('agent.errors.videoUploadFailed'));
+  return {
+    id,
+    durationSeconds: Number(data?.durationSeconds) || 0,
+    width: Number(data?.width) || 0,
+    height: Number(data?.height) || 0,
+    sourceFps: Number(data?.sourceFps) || 0,
+    hasAudio: data?.hasAudio === true,
+  };
+}
+
+/** 分析结束后删除临时视频；失败不影响结果。 */
+export async function deleteAgentVideoTemp(id: string): Promise<void> {
+  if (!id) return;
+  try {
+    await fetch(`/api/nova/video/temp/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      keepalive: true,
+    });
+  } catch {
+    // 临时文件服务端也会按 TTL 清理
+  }
+}
+
+/**
+ * 从中转不支持 video_read 时的兜底：由本地后端按均匀间隔抽一组帧，
+ * 再作为普通视觉输入交给模型。返回 JPEG data URL 列表。
+ */
+export async function readAgentVideoFrames(
+  video: UploadedVideoTemp,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (!video.id) return [];
+  const duration = Math.max(video.durationSeconds || 0, 0.5);
+  // 目标约 8 帧；后端 fps 下限 0.25，长视频最多约 25 帧，避免请求体过大。
+  const fps = Math.max(0.25, Math.min(1, 8 / duration));
+  const response = await fetch(`/api/nova/video/temp/${encodeURIComponent(video.id)}/read`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      startSeconds: 0,
+      endSeconds: Math.min(duration, 100),
+      fps,
+      width: 768,
+      height: 432,
+      modalities: ['frames'],
+    }),
+    signal,
+  });
+  if (!response.ok) throw await readHttpError(response);
+  const data = await response.json().catch(() => null) as {
+    frames?: Array<{ timestampSeconds?: number; imageUrl?: string }>;
+  } | null;
+  return (data?.frames || [])
+    .map(frame => frame.imageUrl || '')
+    .filter(url => url.startsWith('data:image/'));
+}
+
+/**
+ * 抽取视频音轨并走 Whisper 兼容接口转写；中转未实现该接口时返回空串，
+ * 由调用方继续只基于画面分析。最多处理前 165 秒，避免长视频拖慢首轮。
+ */
+export async function transcribeAgentVideoAudio(
+  apiKey: string,
+  baseUrl: string,
+  video: UploadedVideoTemp,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!apiKey || !baseUrl || !video.id || !video.hasAudio) return '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90_000);
+  const forwardAbort = () => controller.abort();
+  signal?.addEventListener('abort', forwardAbort, { once: true });
+  const requestSignal = controller.signal;
+  const maxChunkSeconds = 55;
+  const totalSeconds = Math.min(video.durationSeconds || 0, 165);
+  const pieces: string[] = [];
+  try {
+    for (let start = 0; start < totalSeconds; start += maxChunkSeconds) {
+      const end = Math.min(totalSeconds, start + maxChunkSeconds);
+      const readResponse = await fetch(`/api/nova/video/temp/${encodeURIComponent(video.id)}/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startSeconds: start,
+          endSeconds: end,
+          modalities: ['audio'],
+        }),
+        signal: requestSignal,
+      });
+      if (!readResponse.ok) throw await readHttpError(readResponse);
+      const readData = await readResponse.json().catch(() => null) as {
+        audio?: { audioUrl?: string } | null;
+      } | null;
+      const audioUrl = readData?.audio?.audioUrl;
+      if (!audioUrl) continue;
+      const audioBlob = await (await fetch(audioUrl)).blob();
+      const form = new FormData();
+      form.append('file', new File([audioBlob], `audio-${start}.wav`, { type: 'audio/wav' }));
+      form.append('model', 'whisper-1');
+      form.append('response_format', 'json');
+      const response = await fetch('/api/nova/proxy/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          'x-nova-base-url': baseUrl,
+          'x-nova-api-key': apiKey,
+        },
+        body: form,
+        signal: requestSignal,
+      });
+      if (!response.ok) throw await readHttpError(response);
+      const data = await response.json().catch(() => null) as { text?: unknown } | null;
+      if (typeof data?.text === 'string' && data.text.trim()) pieces.push(data.text.trim());
+    }
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forwardAbort);
+  }
+  return pieces.join('\n');
+}
+
+type VideoReadCallItem = {
+  type?: string;
+  call_id?: string;
+  start_seconds?: number;
+  end_seconds?: number;
+  modalities?: string[];
+  frames?: {
+    fps?: number;
+    size?: { width?: number; height?: number };
+    crop?: { x?: number; y?: number; width?: number; height?: number };
+  };
+  compression?: number;
+};
+
+interface DescribeVideoClientReadsOptions {
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  video: UploadedVideoTemp;
+  question: string;
+  signal?: AbortSignal;
+}
+
+function extractResponsesOutputText(data: unknown): string {
+  const record = data as {
+    output_text?: unknown;
+    output?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+  };
+  if (typeof record?.output_text === 'string') return record.output_text.trim();
+  return (record?.output ?? [])
+    .flatMap(item => (item.type === 'message' ? item.content ?? [] : []))
+    .filter(part => part.type === 'output_text' && typeof part.text === 'string')
+    .map(part => part.text as string)
+    .join('')
+    .trim();
+}
+
+/**
+ * 客户端 video_read 协议：
+ * 1) 用 video_id 引用本机临时视频；2) 模型按需请求时间段/帧率/音频；
+ * 3) 本地后端用 ffmpeg 抽帧取音，作为 tool output 回传；4) 多轮直到模型给出结论。
+ */
+export async function describeVideoClientReads(
+  options: DescribeVideoClientReadsOptions,
+): Promise<string> {
+  const { apiKey, model, baseUrl, video, question, signal } = options;
+  if (!apiKey || !baseUrl || !model || !video.id) throw new Error(t('agent.errors.needVideoModel'));
+  const tools = [{ type: 'video_read', execution: 'client' }];
+  let input: Array<Record<string, unknown>> = [
+    {
+      role: 'user',
+      content: [
+        { type: 'input_video_reference', execution: 'client', video_id: video.id },
+        { type: 'input_text', text: buildAgentVideoUnderstandingPrompt(question, getLocale()) },
+      ],
+    },
+  ];
+  let lastText = '';
+  const maxRounds = 6;
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const requestBody = {
+      model,
+      store: false,
+      include: ['reasoning.encrypted_content'],
+      tools,
+      input,
+    };
+    const data = await runAgentRequestWithRetry(async attemptSignal => {
+      const response = await fetch('/api/nova/proxy/text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          protocol: 'openai-responses',
+          baseUrl,
+          apiKey,
+          model,
+          stream: false,
+          requestBody,
+        }),
+        signal: attemptSignal,
+      });
+      if (!response.ok) throw await readHttpError(response);
+      const payload = await response.json().catch(() => null);
+      if (!payload) throw new Error(t('agent.errors.videoDescribeEmpty'));
+      if (typeof payload === 'object' && 'error' in payload) {
+        const err = (payload as { error?: { message?: string } }).error;
+        if (err?.message) throw new Error(err.message);
+      }
+      return payload as Record<string, unknown>;
+    }, signal, AGENT_VIDEO_DESCRIBE_ATTEMPT_TIMEOUT_MS);
+
+    const output = Array.isArray(data.output) ? data.output as Array<Record<string, unknown> & VideoReadCallItem> : [];
+    const calls = output.filter(item => item.type === 'video_metadata_call' || item.type === 'video_read_call');
+    const text = extractResponsesOutputText(data);
+    if (text) lastText = text;
+    if (calls.length === 0) return lastText || t('agent.errors.videoDescribeEmpty');
+
+    const callOutputs: Array<Record<string, unknown>> = [];
+    for (const call of calls) {
+      if (!call.call_id) continue;
+      if (call.type === 'video_metadata_call') {
+        callOutputs.push({
+          type: 'video_metadata_call_output',
+          execution: 'client',
+          call_id: call.call_id,
+          output: {
+            duration_seconds: video.durationSeconds,
+            width: video.width,
+            height: video.height,
+            source_fps: video.sourceFps || 30,
+            has_audio: video.hasAudio,
+          },
+        });
+        continue;
+      }
+      const startSeconds = Number(call.start_seconds) || 0;
+      const endSeconds = Number(call.end_seconds) || Math.min(video.durationSeconds, startSeconds + 3);
+      const fps = Number(call.frames?.fps) || 2;
+      const width = Number(call.frames?.size?.width) || 768;
+      const height = Number(call.frames?.size?.height) || 432;
+      const modalities = Array.isArray(call.modalities) && call.modalities.length > 0 ? call.modalities : ['frames'];
+      const readResponse = await fetch(`/api/nova/video/temp/${encodeURIComponent(video.id)}/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startSeconds,
+          endSeconds,
+          fps,
+          width,
+          height,
+          crop: call.frames?.crop,
+          modalities,
+        }),
+        signal,
+      });
+      if (!readResponse.ok) throw await readHttpError(readResponse);
+      const readData = await readResponse.json().catch(() => null) as {
+        frames?: Array<{ timestampSeconds?: number; imageUrl?: string }>;
+        audio?: { startSeconds?: number; audioUrl?: string } | null;
+        note?: string;
+      } | null;
+      if (!readData) throw new Error(t('agent.errors.videoDescribeEmpty'));
+      if (readData.note && (!readData.frames?.length) && !readData.audio) {
+        callOutputs.push({
+          type: 'video_read_call_output',
+          execution: 'client',
+          call_id: call.call_id,
+          status: 'completed',
+          output: readData.note,
+        });
+        continue;
+      }
+      callOutputs.push({
+        type: 'video_read_call_output',
+        execution: 'client',
+        call_id: call.call_id,
+        status: 'completed',
+        output: {
+          frames: (readData.frames || []).map(frame => ({
+            timestamp_seconds: Number(frame.timestampSeconds) || 0,
+            image_url: frame.imageUrl || '',
+          })),
+          ...(readData.audio?.audioUrl ? {
+            audio: {
+              start_seconds: Number(readData.audio.startSeconds) || startSeconds,
+              audio_url: readData.audio.audioUrl,
+            },
+          } : {}),
+          ...(typeof call.compression === 'number' ? { compression: call.compression } : {}),
+        },
+      });
+    }
+    input = [...input, ...output, ...callOutputs];
+  }
+
+  return lastText || t('agent.errors.videoDescribeEmpty');
+}
+
 function buildAgentRequestBody(
   protocol: TextProviderProtocol,
   model: string,
@@ -1137,7 +1545,7 @@ function buildAgentRequestBody(
   enableNativeWebSearch: boolean,
   enableCdpTools: boolean,
   extraTools: NovaAgentToolDef[] = [],
-  reasoningEffort: AgentReasoningEffort = 'medium',
+  reasoningEffort: AgentReasoningEffort = 'low',
   disableProposalTool = false,
   reasoningEfforts?: readonly AgentReasoningEffort[],
 ) {

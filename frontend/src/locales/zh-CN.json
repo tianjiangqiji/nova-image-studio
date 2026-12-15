@@ -1842,6 +1842,7 @@
   "agent": {
     "statusLoading": "正在加载图片...",
     "statusDescribing": "正在识别图片...",
+    "statusDescribingVideo": "正在用 GPT 6.3 Astra 识别视频...",
     "statusStreaming": "正在思考...",
     "statusGenerating": "正在生成图片...",
     "taskDoneFetching": "生成完成，正在取回图片…",
@@ -2527,6 +2528,9 @@
   "novaNav": {
     "menu": "主导航",
     "studio": "创作中心",
+    "imageWorkbench": "图片工作台",
+    "videoWorkbench": "视频工作台",
+    "digitalHuman": "数字人",
     "assets": "素材管理",
     "gallery": "画廊",
     "tools": "更多工具",

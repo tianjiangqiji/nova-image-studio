@@ -105,6 +105,7 @@ beforeEach(() => {
       sliceDecomposition: '',
       sliceReconstruct: '',
       sliceImageEdit: '',
+      videoUnderstanding: '',
     },
   });
   syncDynamicModelExports();
@@ -187,6 +188,7 @@ describe('submitTextToImage', () => {
         sliceDecomposition: '',
         sliceReconstruct: '',
         sliceImageEdit: '',
+        videoUnderstanding: '',
       },
     });
     syncDynamicModelExports();

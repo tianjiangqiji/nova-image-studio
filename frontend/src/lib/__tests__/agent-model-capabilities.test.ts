@@ -30,6 +30,13 @@ describe('Agent text model capabilities', () => {
     expect(agentReasoningRequestFields('anthropic-messages', 'claude-sonnet-4-6', 'low')).toMatchObject({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
     expect(agentReasoningRequestFields('anthropic-messages', 'claude-3-7-sonnet-latest', 'high')).toEqual({ thinking: { type: 'enabled', budget_tokens: 3072 } });
   });
+
+  it('gives DeepSeek models low/medium/high/max reasoning levels', () => {
+    expect(getAgentReasoningEfforts('openai-chat-completions', 'deepseek-v4.1-flash')).toEqual(['low', 'medium', 'high', 'max']);
+    expect(getAgentReasoningEfforts('openai-chat-completions', 'deepseek-v4-pro')).toEqual(['low', 'medium', 'high', 'max']);
+    expect(agentReasoningRequestFields('openai-chat-completions', 'deepseek-v4.1-flash', 'max')).toEqual({ reasoning_effort: 'max' });
+    expect(agentReasoningRequestFields('openai-chat-completions', 'deepseek-v4.1-flash', 'xhigh')).toEqual({ reasoning_effort: 'low' });
+  });
 });
 
 

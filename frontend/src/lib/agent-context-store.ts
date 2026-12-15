@@ -67,11 +67,8 @@ export function setAgentSession(id: string): void {
   currentSessionId = id;
 }
 
-/** 删除非默认会话数据库及其图片字节；任何失败都向调用方暴露。 */
+/** 删除会话数据库及其图片字节；任何失败都向调用方暴露。 */
 export async function deleteAgentSessionDatabase(id: string): Promise<void> {
-  if (id === DEFAULT_SESSION_ID) {
-    throw new Error(t('agent.errors.defaultSessionLocked'));
-  }
   if (typeof indexedDB === 'undefined') {
     throw new Error(t('agent.errors.idbUnavailable'));
   }
@@ -462,7 +459,8 @@ export async function deleteAgentImageBytes(imgId: string, sessionId?: string): 
 export async function sweepAgentOrphanBlobs(): Promise<number> {
   if (typeof indexedDB === 'undefined') return 0;
   const validJobIds = new Set<string>();
-  const sessionIds = [...new Set([DEFAULT_SESSION_ID, ...listAgentSessions().map(s => s.id)])];
+  // 只清扫注册表里仍存在的会话；默认会话被删除后不再强行打开它的数据库。
+  const sessionIds = [...new Set(listAgentSessions().map(s => s.id))];
   for (const sessionId of sessionIds) {
     const db = await openAgentDB(sessionId);
     if (!db) continue;

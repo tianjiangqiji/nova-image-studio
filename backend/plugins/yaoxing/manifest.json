@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "yaoxing",
   "name": "Nova Space",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "provider",
   "capabilities": [
     "text",
@@ -38,7 +38,7 @@
     "highlights": [
       "图像：GPT-Image 2.6 / 2.6 Flare / 2.6 Sunburst / 2.5 / 2（OpenAI 协议，支持参考图与高级参数）",
       "视频：Seedance 2.5 / 2.5 Fast、Wan 3 T、Muse Video、Magi 2、Omni 1.2 Flash，统一 OpenAI Video 协议",
-      "文本：DeepSeek V4 Pro / V4.1 Flash（Chat Completions 协议）"
+      "文本：DeepSeek V4 Pro / V4.1 Flash（Chat Completions，支持低/中/高/最高思考）与 GPT 6.3 Astra（Responses 协议）"
     ],
     "perks": {
       "title": "控制台令牌",
@@ -121,7 +121,13 @@
         "uses": [
           "text"
         ],
-        "textProtocol": "openai-chat-completions"
+        "textProtocol": "openai-chat-completions",
+        "reasoningEfforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ]
       },
       {
         "modelId": "deepseek-v4.1-flash",
@@ -129,7 +135,26 @@
         "uses": [
           "text"
         ],
-        "textProtocol": "openai-chat-completions"
+        "textProtocol": "openai-chat-completions",
+        "reasoningEfforts": [
+          "low",
+          "medium",
+          "high",
+          "max"
+        ]
+      },
+      {
+        "modelId": "gpt-6.3-astra",
+        "name": "GPT 6.3 Astra",
+        "uses": [
+          "text"
+        ],
+        "textProtocol": "openai-responses",
+        "reasoningEfforts": [
+          "low",
+          "medium",
+          "high"
+        ]
       }
     ],
     "modelRules": [

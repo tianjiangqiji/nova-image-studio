@@ -29,7 +29,8 @@ beforeEach(() => {
     ],
     textModels: [],
     defaults: { textToImage: 'custom-26', imageToImage: 'custom-26', reversePrompt: '', agent: '',
-      promptOptimize: '', layoutSpec: '', imageDescribe: '', sliceDecomposition: '', sliceReconstruct: '', sliceImageEdit: '' },
+      promptOptimize: '', layoutSpec: '', imageDescribe: '', sliceDecomposition: '', sliceReconstruct: '', sliceImageEdit: '',
+      videoUnderstanding: '' },
   });
   syncDynamicModelExports();
 });

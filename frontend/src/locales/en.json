@@ -1842,6 +1842,7 @@
   "agent": {
     "statusLoading": "Loading image...",
     "statusDescribing": "Analyzing image...",
+    "statusDescribingVideo": "Analyzing video with GPT 6.3 Astra...",
     "statusStreaming": "Thinking...",
     "statusGenerating": "Generating image...",
     "taskDoneFetching": "Generation complete; fetching image…",
@@ -2527,6 +2528,9 @@
   "novaNav": {
     "menu": "Main navigation",
     "studio": "Studio",
+    "imageWorkbench": "Image Studio",
+    "videoWorkbench": "Video Studio",
+    "digitalHuman": "Digital Human",
     "assets": "Assets",
     "gallery": "Gallery",
     "tools": "More tools",

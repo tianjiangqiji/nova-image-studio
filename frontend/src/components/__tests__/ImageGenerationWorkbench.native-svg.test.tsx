@@ -23,6 +23,7 @@ beforeEach(() => {
       textToImage: 'custom-sunburst', imageToImage: 'custom-sunburst', reversePrompt: '',
       agent: '', promptOptimize: '', layoutSpec: '', imageDescribe: '',
       sliceDecomposition: '', sliceReconstruct: '', sliceImageEdit: '',
+      videoUnderstanding: '',
     },
   });
   syncDynamicModelExports();

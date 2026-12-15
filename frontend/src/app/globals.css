@@ -915,6 +915,7 @@ body {
 }
 
 /* Boot / launch animation (same timing as nova-space) */
+/* 启动层保持到 WorkspaceShell 挂载完成后再淡出，避免动画结束后首屏 chunk 还没到导致黑屏 */
 .nova-launch {
   position: fixed;
   inset: 0;
@@ -925,18 +926,30 @@ body {
   gap: 14px;
   background: var(--background);
   pointer-events: none;
+  visibility: visible;
+  opacity: 1;
+}
+.nova-launch.is-leaving {
+  animation: launch-exit 260ms ease-in-out forwards;
+}
+html[data-motion='off'] .nova-launch.is-leaving {
+  animation: none;
+  opacity: 0;
   visibility: hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion='off']) .nova-launch {
-    animation: launch-exit 260ms 660ms ease-in-out backwards;
-  }
   html:not([data-motion='off']) .nova-launch img:first-child {
     animation: launch-bear 630ms var(--nova-ease-out) both;
   }
   html:not([data-motion='off']) .nova-launch .nova-launch-wordmark {
     animation: launch-title 420ms 140ms var(--nova-ease-out) both;
   }
+}
+.nova-launch-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--muted-foreground);
 }
 .nova-launch img:first-child {
   border-radius: 18px;
@@ -970,6 +983,11 @@ body {
   .nova-launch,
   .nova-launch img {
     animation: none !important;
+  }
+  /* 无动画偏好时直接隐藏，否则启动层会一直盖住页面 */
+  .nova-launch.is-leaving {
+    opacity: 0;
+    visibility: hidden;
   }
   .nova-pill,
   .nova-icon-btn,
@@ -1078,6 +1096,37 @@ body {
 .nova-field:focus {
   border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+/* ===== Agent 提示词模板变量 ===== */
+.prompt-var {
+  display: inline-flex;
+  align-items: baseline;
+  vertical-align: baseline;
+  margin: 0 3px;
+}
+.prompt-var-input {
+  box-sizing: border-box;
+  height: 1.65em;
+  min-width: 2ch;
+  max-width: 24ch;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+  color: var(--foreground);
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+}
+.prompt-var-input::placeholder {
+  color: color-mix(in srgb, var(--primary) 60%, var(--muted-foreground));
+  opacity: 1;
+}
+.prompt-var-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
 }
 
 /* ===== Canvas home (Nova Space CanvasHome style) ===== */

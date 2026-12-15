@@ -15,6 +15,7 @@ import {
   migrateLegacyProviders,
   normalizeProviderBaseUrl,
   type ProviderConfig,
+  type ProviderModelEntry,
 } from '@/lib/provider-registry';
 
 export type ProviderProtocol = 'google' | 'openai' | 'grok' | 'doubao' | 'alibaba-dashscope';
@@ -139,6 +140,8 @@ export interface NovaModelRegistry {
 }
 
 const REGISTRY_KEY = 'nova-model-registry';
+const BUILTIN_DEFAULTS_REVISION_KEY = 'nova-builtin-defaults-revision';
+const BUILTIN_DEFAULTS_REVISION = '2026-12-15-low-defaults';
 
 /** 注册表更新事件：saveRegistry 派发，useModelRegistrySync 订阅（保存后免刷新） */
 export const MODEL_REGISTRY_UPDATED_EVENT = 'nova-model-registry-updated';
@@ -492,20 +495,26 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
   const completeTextModels = textModels.filter(isCompleteTextModel);
   const firstImageModelId = completeImageModels[0]?.id || '';
   const firstTextModelId = completeTextModels[0]?.id || '';
+  const preferredDefaultTextModel = completeTextModels.find((model) => model.modelId === 'deepseek-v4.1-flash');
+  const defaultTextModelId = preferredDefaultTextModel?.id || firstTextModelId;
   const next = { ...DEFAULT_DEFAULTS, ...raw };
   next.reasoningEfforts = sanitizeReasoningEfforts(raw?.reasoningEfforts);
+  if (!next.reasoningEfforts) next.reasoningEfforts = {};
+  for (const task of TEXT_DEFAULT_TASKS) {
+    if (!next.reasoningEfforts[task]) next.reasoningEfforts[task] = 'low';
+  }
 
   if (!completeImageModels.some((model) => model.id === next.textToImage)) next.textToImage = firstImageModelId;
   if (!completeImageModels.some((model) => model.id === next.imageToImage)) next.imageToImage = firstImageModelId;
   for (const task of TEXT_DEFAULT_TASKS) {
-    if (!completeTextModels.some((model) => model.id === next[task])) next[task] = firstTextModelId;
+    if (!completeTextModels.some((model) => model.id === next[task])) next[task] = defaultTextModelId;
   }
   // 视频理解默认使用 gpt-6.3-astra（若该模型在文本模型目录中且已配置 Key）
   const preferredVideoModel = completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra');
   if (preferredVideoModel && !completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
     next.videoUnderstanding = preferredVideoModel.id;
   } else if (!completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
-    next.videoUnderstanding = firstTextModelId;
+    next.videoUnderstanding = defaultTextModelId;
   }
 
   // 切图的图片编辑只能落在支持带 mask 编辑的模型上；没有这类模型时留空，
@@ -541,16 +550,37 @@ export function getSliceCapableImageModels(registry: NovaModelRegistry): ImageMo
   return getCompleteImageModels(registry).filter(isSliceCapableImageModel);
 }
 
+const BUILTIN_MODEL_DISPLAY_NAMES: Record<string, string> = {
+  'gpt-image-2': 'GPT Image 2',
+  'gpt-image-2.5': 'GPT Image 2.5',
+  'gpt-image-2.6': 'GPT Image 2.6',
+  'gpt-image-2.6-flare': 'GPT Image 2.6 Flare',
+  'gpt-image-2.6-sunburst': 'GPT Image 2.6 Sunburst',
+  'deepseek-v4-pro': 'DeepSeek V4 Pro',
+  'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash',
+  'gpt-6.3-astra': 'GPT 6.3 Astra',
+};
+
+function getBuiltinModelDisplayName(modelId: string): string {
+  return BUILTIN_MODEL_DISPLAY_NAMES[modelId] || modelId;
+}
+
 function getSeedProviders(): ProviderConfig[] {
   const apiKey = '';
   // 站点不预置 Key，但内置供应商条目必须始终存在：用户打开设置就能看到它并填自己的 Key。
   const imageIds = ['gpt-image-2', 'gpt-image-2.5', 'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'];
   const textIds = ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'gpt-6.3-astra'];
   const models: ProviderConfig['models'] = [];
-  for (const modelId of imageIds) models.push({ modelId, name: modelId, uses: ['image'] });
+  for (const modelId of imageIds) models.push({ modelId, name: getBuiltinModelDisplayName(modelId), uses: ['image'] });
   for (const modelId of textIds) {
     const textProtocol: TextProviderProtocol = modelId === 'gpt-6.3-astra' ? 'openai-responses' : 'openai-chat-completions';
-    models.push({ modelId, name: modelId, uses: ['text'], textProtocol });
+    models.push({
+      modelId,
+      name: getBuiltinModelDisplayName(modelId),
+      uses: ['text'],
+      textProtocol,
+      reasoningEfforts: [...getAgentReasoningEfforts(textProtocol, modelId)],
+    });
   }
   return [
     {
@@ -708,25 +738,39 @@ export function deriveImageAndTextModels(providers: ProviderConfig[]): {
   };
 }
 
-/** 老版本本地注册表补齐内置文本模型 gpt-6.3-astra（视频理解 + 文本对话均可用）。 */
-function ensureBuiltinTextModels(providers: ProviderConfig[]): ProviderConfig[] {
-  const index = providers.findIndex((provider) => provider.id === 'prov_yaoxing');
-  if (index < 0) return providers;
-  const provider = providers[index];
-  if (provider.models.some((entry) => entry.modelId === 'gpt-6.3-astra')) return providers;
-  const next = [...providers];
-  next[index] = {
-    ...provider,
-    models: [
-      ...provider.models,
-      { modelId: 'gpt-6.3-astra', name: 'gpt-6.3-astra', uses: ['text'], textProtocol: 'openai-responses' },
-    ],
+/** 老版本本地注册表补齐内置模型：友好名称、gpt-6.3-astra、DeepSeek 思考档位。 */
+function ensureBuiltinProviderModels(providers: ProviderConfig[]): ProviderConfig[] {
+  const builtinGptModel: ProviderModelEntry = {
+    modelId: 'gpt-6.3-astra',
+    name: getBuiltinModelDisplayName('gpt-6.3-astra'),
+    uses: ['text'],
+    textProtocol: 'openai-responses',
+    reasoningEfforts: [...getAgentReasoningEfforts('openai-responses', 'gpt-6.3-astra')],
   };
-  return next;
+  return providers.map((provider) => {
+    const isYaoxingProvider = provider.id === 'prov_yaoxing' || provider.pluginId === 'yaoxing';
+    if (!isYaoxingProvider) return provider;
+
+    let modelsChanged = false;
+    const models = provider.models.map((entry) => {
+      const builtinName = BUILTIN_MODEL_DISPLAY_NAMES[entry.modelId];
+      if (!builtinName) return entry;
+      const currentName = String(entry.name || '').trim();
+      if (currentName && currentName !== entry.modelId) return entry;
+      if (currentName === builtinName) return entry;
+      modelsChanged = true;
+      return { ...entry, name: builtinName };
+    });
+
+    const hasBuiltinGpt = models.some((entry) => entry.modelId === builtinGptModel.modelId);
+    const nextModels = hasBuiltinGpt ? models : [...models, { ...builtinGptModel, uses: [...builtinGptModel.uses] }];
+    if (!modelsChanged && hasBuiltinGpt) return provider;
+    return { ...provider, models: nextModels };
+  });
 }
 
 function hydrateRegistry(parsed: Partial<NovaModelRegistry>): NovaModelRegistry {
-  let providers = ensureBuiltinTextModels(ensureProviders(parsed.providers));
+  let providers = ensureBuiltinProviderModels(ensureProviders(parsed.providers));
   const legacyImageModels = ensureImageModels(parsed.imageModels);
   const legacyTextModels = ensureTextModels(parsed.textModels);
   if (providers.length === 0 && (legacyImageModels.length > 0 || legacyTextModels.length > 0)) {
@@ -747,6 +791,25 @@ function hydrateRegistry(parsed: Partial<NovaModelRegistry>): NovaModelRegistry 
   };
 }
 
+/** 一次性将线上默认值切到：视频理解 GPT 6.3 Astra、其余文本任务 DeepSeek V4.1 Flash，思考档位均为低。 */
+function applyBuiltinTaskDefaults(registry: NovaModelRegistry): NovaModelRegistry {
+  const completeTextModels = registry.textModels.filter(isCompleteTextModel);
+  const flash = completeTextModels.find((model) => model.modelId === 'deepseek-v4.1-flash');
+  const astra = completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra');
+  const defaults: DefaultModels = { ...registry.defaults };
+  for (const task of TEXT_DEFAULT_TASKS) {
+    if (task === 'videoUnderstanding') {
+      if (astra) defaults.videoUnderstanding = astra.id;
+    } else if (flash) {
+      defaults[task] = flash.id;
+    }
+  }
+  const reasoningEfforts = { ...(defaults.reasoningEfforts || {}) };
+  for (const task of TEXT_DEFAULT_TASKS) reasoningEfforts[task] = 'low';
+  defaults.reasoningEfforts = reasoningEfforts;
+  return { ...registry, defaults };
+}
+
 export function loadRegistry(): NovaModelRegistry {
   if (typeof window === 'undefined') {
     return getInitialRegistry();
@@ -756,6 +819,16 @@ export function loadRegistry(): NovaModelRegistry {
   const registry = raw ? hydrateRegistry(JSON.parse(raw) as Partial<NovaModelRegistry>) : getInitialRegistry();
   const legacy = AGENT_REASONING_EFFORTS.find(effort => effort === localStorage.getItem('nova-agent-reasoning-effort'));
   if (legacy && !registry.defaults.reasoningEfforts?.agent) registry.defaults = { ...registry.defaults, reasoningEfforts: { ...registry.defaults.reasoningEfforts, agent: legacy } };
+  if (localStorage.getItem(BUILTIN_DEFAULTS_REVISION_KEY) !== BUILTIN_DEFAULTS_REVISION) {
+    const migrated = applyBuiltinTaskDefaults(registry);
+    try {
+      localStorage.setItem(REGISTRY_KEY, JSON.stringify(migrated));
+      localStorage.setItem(BUILTIN_DEFAULTS_REVISION_KEY, BUILTIN_DEFAULTS_REVISION);
+    } catch {
+      // 存储不可用时保持内存中的新默认值
+    }
+    return migrated;
+  }
   return registry;
 }
 

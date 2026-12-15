@@ -16,10 +16,12 @@ import { Input } from '@/components/ui/input';
 import { deleteAgentSessionDatabase } from '@/lib/agent-context-store';
 import {
   AGENT_SESSIONS_UPDATED_EVENT,
+  createAgentSession,
   createDraftAgentSessionId,
   deleteAgentSession,
   listAgentSessions,
   renameAgentSession,
+  setActiveAgentSessionId,
   type AgentSession,
 } from '@/lib/agent-sessions';
 import { cn } from '@/lib/utils';
@@ -109,15 +111,26 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
 
   const handleDelete = async () => {
     const target = deleteTarget;
-    if (!target || target.id === 'default' || busy) return;
+    if (!target || busy) return;
 
     setDeleteError(null);
     setBusy(true);
-    let switchedToDefault = false;
+    const wasActive = target.id === activeSessionId;
+    let fallbackId: string | null = null;
+    let createdSessionId: string | null = null;
     try {
-      if (target.id === activeSessionId) {
-        await onSessionChange('default');
-        switchedToDefault = true;
+      if (wasActive) {
+        const remaining = listAgentSessions().filter(session => session.id !== target.id);
+        if (remaining.length === 0) {
+          // 删掉最后一个会话（通常就是默认会话）时立刻补一个可用的新会话。
+          const created = createAgentSession(t('agent.sessionsNewName'));
+          createdSessionId = created.id;
+          fallbackId = created.id;
+        } else {
+          fallbackId = remaining[0].id;
+        }
+        await onSessionChange(fallbackId);
+        setActiveAgentSessionId(fallbackId);
       }
       await deleteAgentSessionDatabase(target.id);
       deleteAgentSession(target.id);
@@ -125,8 +138,13 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
       setDeleteTarget(null);
       setMobileOpenState(false);
     } catch {
-      if (switchedToDefault) {
+      if (wasActive && fallbackId) {
         try { await onSessionChange(target.id); } catch { /* keep the deletion error visible */ }
+        setActiveAgentSessionId(target.id);
+      }
+      if (createdSessionId) {
+        deleteAgentSession(createdSessionId);
+        try { await deleteAgentSessionDatabase(createdSessionId); } catch { /* best effort */ }
       }
       setDeleteError(t('agent.sessionsDeleteFailed'));
     } finally {
@@ -186,26 +204,24 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
           >
             <Pencil className="size-3.5" />
           </button>
-          {session.id !== 'default' && (
-            <button
-              type="button"
-              aria-label={t('agent.sessionsDeleteAria', { name: session.name })}
-              title={t('common.delete')}
-              disabled={busy}
-              onClick={() => {
-                setDeleteError(null);
-                setDeleteTarget(session);
-              }}
-              className={cn(
-                'shrink-0 rounded-md p-1 transition-colors disabled:opacity-40',
-                isActive
-                  ? 'text-primary/70 hover:bg-destructive/10 hover:text-destructive'
-                  : 'text-muted-foreground/60 hover:bg-background hover:text-destructive opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100',
-              )}
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            aria-label={t('agent.sessionsDeleteAria', { name: session.name })}
+            title={t('common.delete')}
+            disabled={busy}
+            onClick={() => {
+              setDeleteError(null);
+              setDeleteTarget(session);
+            }}
+            className={cn(
+              'shrink-0 rounded-md p-1 transition-colors disabled:opacity-40',
+              isActive
+                ? 'text-primary/70 hover:bg-destructive/10 hover:text-destructive'
+                : 'text-muted-foreground/60 hover:bg-background hover:text-destructive opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100',
+            )}
+          >
+            <Trash2 className="size-3.5" />
+          </button>
         </div>
       );
     })

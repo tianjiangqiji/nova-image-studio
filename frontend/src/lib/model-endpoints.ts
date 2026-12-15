@@ -63,13 +63,13 @@ export function getDefaultConfiguredTextModel(task: TextDefaultTask): TextModelC
 
 /** 未单独设置时各文本任务沿用的内置档位（与改造前各客户端硬编码一致） */
 export const TASK_REASONING_FALLBACKS: Partial<Record<TextDefaultTask, AgentReasoningEffort>> = {
-  reversePrompt: 'high',
-  agent: 'medium',
+  reversePrompt: 'low',
+  agent: 'low',
   promptOptimize: 'low',
   layoutSpec: 'low',
   imageDescribe: 'low',
-  sliceDecomposition: 'medium',
-  sliceReconstruct: 'high',
+  sliceDecomposition: 'low',
+  sliceReconstruct: 'low',
   videoUnderstanding: 'low',
 };
 
@@ -84,7 +84,7 @@ export function resolveTaskReasoningEffort(
   configured?: readonly AgentReasoningEffort[],
 ): AgentReasoningEffort | undefined {
   const stored = loadRegistry().defaults.reasoningEfforts?.[task];
-  const wanted = stored ?? TASK_REASONING_FALLBACKS[task] ?? 'medium';
+  const wanted = stored ?? TASK_REASONING_FALLBACKS[task] ?? 'low';
   return resolveAgentReasoningEffort(protocol, modelId, wanted, configured);
 }
 

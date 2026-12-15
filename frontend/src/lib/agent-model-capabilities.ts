@@ -3,6 +3,7 @@ import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 export const AGENT_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type AgentReasoningEffort = typeof AGENT_REASONING_EFFORTS[number];
 export const DEFAULT_AGENT_REASONING_EFFORTS: AgentReasoningEffort[] = ['low', 'medium', 'high'];
+export const DEEPSEEK_REASONING_EFFORTS: AgentReasoningEffort[] = ['low', 'medium', 'high', 'max'];
 export const EFFORT_KEYS = { low: 'agent.effortLow', medium: 'agent.effortMedium', high: 'agent.effortHigh', xhigh: 'agent.effortXHigh', max: 'agent.effortMax' } as const;
 
 export function normalizeReasoningEfforts(raw: unknown): AgentReasoningEffort[] {
@@ -31,6 +32,7 @@ function reasoningKind(protocol: TextProviderProtocol, modelId: string): Reasoni
 
 export function getAgentReasoningEfforts(protocol: TextProviderProtocol, modelId: string, configured?: readonly AgentReasoningEffort[]): readonly AgentReasoningEffort[] {
   if (configured !== undefined) return configured;
+  if (/deepseek/i.test(modelId)) return DEEPSEEK_REASONING_EFFORTS;
   const kind = reasoningKind(protocol, modelId);
   if (kind === 'gemini-level' && /gemini-3[^/]*pro/i.test(modelId)) return ['low', 'high'];
   return kind ? DEFAULT_AGENT_REASONING_EFFORTS : [];
@@ -38,10 +40,10 @@ export function getAgentReasoningEfforts(protocol: TextProviderProtocol, modelId
 
 export function resolveAgentReasoningEffort(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort, configured?: readonly AgentReasoningEffort[]): AgentReasoningEffort | undefined {
   const allowed = getAgentReasoningEfforts(protocol, modelId, configured);
-  return allowed.includes(effort) ? effort : allowed.includes('medium') ? 'medium' : allowed[0];
+  return allowed.includes(effort) ? effort : allowed.includes('low') ? 'low' : allowed.includes('medium') ? 'medium' : allowed[0];
 }
 
-export function agentReasoningRequestFields(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort = 'medium', summary = true, configured?: readonly AgentReasoningEffort[]) {
+export function agentReasoningRequestFields(protocol: TextProviderProtocol, modelId: string, effort: AgentReasoningEffort = 'low', summary = true, configured?: readonly AgentReasoningEffort[]) {
   const selected = resolveAgentReasoningEffort(protocol, modelId, effort, configured);
   if (!selected) return {};
   const kind = reasoningKind(protocol, modelId) ?? (protocol === 'google-gemini' ? 'gemini-level' : protocol === 'anthropic-messages' ? 'anthropic-adaptive' : 'openai');

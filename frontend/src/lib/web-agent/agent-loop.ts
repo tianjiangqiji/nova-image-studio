@@ -21,11 +21,7 @@ import { requireSliceTextModel, type SliceTextModel } from '@/lib/slice-model-co
 import { t } from '@/lib/i18n';
 import type { SliceWorkspaceDraft, WebAgentMessage } from '@/lib/slice-types';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
-import {
-  createIdleTimeoutSignal,
-  isRetryableAgentError,
-  normalizeStreamError,
-} from '@/lib/stream-reliability';
+import { isRetryableAgentError, normalizeStreamError } from '@/lib/stream-reliability';
 import { buildAssetContactSheet } from './asset-sheet';
 import { CONTEXT_REFUSE_TOKENS, contextLevel } from './context';
 import { extractStreamingEditContent, extractStreamingPath } from './partial-json';
@@ -36,7 +32,6 @@ import type { ReplicaFiles } from './vfs';
 /** 单轮最多跑几步工具调用。超出说明模型陷入了循环，停下来让用户介入。 */
 export const MAX_AGENT_STEPS = 12;
 const AGENT_MAX_OUTPUT_TOKENS = 8_192;
-const AGENT_IDLE_TIMEOUT_MS = 90_000;
 const AGENT_MAX_ATTEMPTS = 3;
 
 export type WebAgentStatus = 'thinking' | 'reading' | 'editing';
@@ -259,8 +254,7 @@ export async function runWebAgentTurn(params: {
 /**
  * 发一次请求并读完流，失败按可重试性退避重试。
  *
- * 空闲超时用 SSE 每一帧（含 keepalive）续时：推理模型可能几十秒不吐 token，
- * 墙钟超时会把这种完全正常的请求误杀。
+ * 网页复刻不设空闲超时：模型思考与输出耗时长属正常情况，只在用户主动取消时中止。
  */
 async function requestWithRetry(params: {
   textModel: SliceTextModel;
@@ -284,7 +278,6 @@ async function requestWithRetry(params: {
 
   let lastError: unknown;
   for (let attempt = 1; attempt <= AGENT_MAX_ATTEMPTS; attempt += 1) {
-    const idle = createIdleTimeoutSignal(params.signal, AGENT_IDLE_TIMEOUT_MS);
     try {
       const response = await postNovaProxyText({
         protocol: params.protocol,
@@ -293,15 +286,14 @@ async function requestWithRetry(params: {
         model: params.textModel.modelId,
         stream: true,
         requestBody,
-        signal: idle.signal,
+        signal: params.signal,
       });
       if (!response.ok) {
         throw await readWebAgentHttpError(response);
       }
 
       let activeEditPath: string | null = null;
-      return await readNovaAgentStream(response, params.protocol, idle.signal, {
-        onActivity: idle.touch,
+      return await readNovaAgentStream(response, params.protocol, params.signal, {
         onPhase: (phase) => params.emit({ type: 'phase', phase }),
         onReasoningDelta: (_delta, accumulated) =>
           params.emit({ type: 'reasoning', text: accumulated }),
@@ -336,8 +328,6 @@ async function requestWithRetry(params: {
         throw normalizeStreamError(error, AGENT_MAX_ATTEMPTS);
       }
       await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
-    } finally {
-      idle.cleanup();
     }
   }
 

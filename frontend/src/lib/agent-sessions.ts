@@ -45,9 +45,12 @@ function normalizeSessions(values: unknown[]): AgentSession[] {
     unique.set(value.id, cloneSession(value));
   }
 
-  const defaultSession = unique.get(DEFAULT_SESSION_ID) || getDefaultSession();
-  const otherSessions = [...unique.values()].filter(session => session.id !== DEFAULT_SESSION_ID);
-  return [defaultSession, ...otherSessions];
+  const sessions = [...unique.values()];
+  if (sessions.length === 0) return [getDefaultSession()];
+  // 默认会话不再强制补回：删掉后就从列表消失，由删除方负责新建会话。
+  const defaultSession = unique.get(DEFAULT_SESSION_ID);
+  if (!defaultSession) return sessions;
+  return [defaultSession, ...sessions.filter(session => session.id !== DEFAULT_SESSION_ID)];
 }
 
 function getStoredSessions(): AgentSession[] {
@@ -149,14 +152,24 @@ export function renameAgentSession(id: string, name: string): boolean {
 }
 
 export function deleteAgentSession(id: string): boolean {
-  if (id === DEFAULT_SESSION_ID) return false;
-
   const sessions = getStoredSessions();
   if (!sessions.some(session => session.id === id)) return false;
   const wasActive = getActiveAgentSessionId() === id;
+  const remaining = sessions.filter(session => session.id !== id);
 
-  saveSessions(sessions.filter(session => session.id !== id));
-  if (wasActive) setActiveAgentSessionId(DEFAULT_SESSION_ID);
+  saveSessions(remaining);
+  if (wasActive) {
+    const next = remaining[0];
+    if (next) {
+      setActiveAgentSessionId(next.id);
+    } else {
+      try {
+        getStorage()?.removeItem(ACTIVE_SESSION_KEY);
+      } catch {
+        // 存储不可用时保持内存行为一致
+      }
+    }
+  }
   notifySessionsUpdated();
   return true;
 }
@@ -166,9 +179,11 @@ export function getActiveAgentSessionId(): string {
   if (!storage) return DEFAULT_SESSION_ID;
 
   try {
+    const sessions = getStoredSessions();
+    const fallback = sessions[0]?.id ?? DEFAULT_SESSION_ID;
     const activeId = storage.getItem(ACTIVE_SESSION_KEY);
-    if (!activeId || !getStoredSessions().some(session => session.id === activeId)) {
-      return DEFAULT_SESSION_ID;
+    if (!activeId || !sessions.some(session => session.id === activeId)) {
+      return fallback;
     }
     return activeId;
   } catch {

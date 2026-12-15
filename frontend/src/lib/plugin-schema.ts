@@ -9,6 +9,7 @@
  */
 
 import { getLocale, translate, type Locale } from '@/lib/i18n';
+import type { AgentReasoningEffort } from '@/lib/agent-model-capabilities';
 
 export type MediaKind = 'images' | 'videos' | 'audios';
 
@@ -147,6 +148,7 @@ export interface PluginPresetModel {
   name?: string;
   uses?: ('text' | 'image' | 'video' | 'audio')[];
   textProtocol?: 'openai-responses' | 'openai-chat-completions' | 'anthropic-messages' | 'google-gemini';
+  reasoningEfforts?: AgentReasoningEffort[];
   imageProtocol?: 'google' | 'openai' | 'grok' | 'doubao' | 'alibaba-dashscope';
   maxRefImages?: number;
   maxOutputSize?: '512' | '1K' | '2K' | '4K' | '8K';

@@ -127,10 +127,10 @@ interface AgentChatWorkspaceProps {
   onOpenEditor?: (binding: AgentWorkbenchBinding) => void;
 }
 
-function phaseLabel(phase: AgentPhase): string | null {
+function phaseLabel(phase: AgentPhase, describingVideo = false): string | null {
   switch (phase) {
     case 'loading': return t('agent.statusLoading');
-    case 'describing': return t('agent.statusDescribing');
+    case 'describing': return t(describingVideo ? 'agent.statusDescribingVideo' : 'agent.statusDescribing');
     case 'routing': return t('agent.workbench.routing');
     case 'streaming': return t('agent.statusStreaming');
     case 'generating': return t('agent.statusGenerating');
@@ -630,7 +630,7 @@ export function AgentChatWorkspace({
     setOptimizeError(null);
   }, [optimizedText]);
 
-  const phaseHint = phaseLabel(agent.phase);
+  const phaseHint = phaseLabel(agent.phase, agent.describingVideo);
 
   // 生成计时器
   const [elapsedNow, setElapsedNow] = useState(() => Date.now());

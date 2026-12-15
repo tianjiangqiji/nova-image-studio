@@ -6,6 +6,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { ImageGenerationWorkbench } from '@/components/ImageGenerationWorkbench';
 import { PluginWorkbench } from '@/components/plugin/PluginWorkbench';
 import { PluginHistoryList } from '@/components/plugin/PluginHistoryList';
+import { DigitalHumanWorkspace } from '@/components/digital-human/DigitalHumanWorkspace';
 import { ReversePromptForm } from '@/components/ReversePromptForm';
 import { GifGenerationWorkspace } from '@/components/GifGenerationWorkspace';
 import { AgentChatWorkspace } from '@/components/agent/AgentChatWorkspace';
@@ -27,7 +28,7 @@ import { usePromptGalleryConfig } from '@/hooks/usePromptGalleryConfig';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Bot, Frame, Grid2X2, Images, LibraryBig, Sparkles } from 'lucide-react';
+import { ArrowLeft, Bot, Film, Frame, Grid2X2, Image as ImageIcon, Images, LibraryBig, Sparkles, UserRound } from 'lucide-react';
 import { syncLocaleFromBrowser, useI18n } from '@/lib/i18n';
 import { getNovaTask } from '@/lib/ccode-task-client';
 import { finalizeCompletedServerTask } from '@/lib/workspace-task-service';
@@ -45,13 +46,26 @@ import { getActiveAgentSessionId, isAgentSessionStored, setActiveAgentSessionId 
 import { setAgentSession } from '@/lib/agent-context-store';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
-type WorkspaceTab = 'image-generation' | 'video-generation' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery' | 'tools';
-const TOOL_TABS: readonly ToolTabValue[] = ['image-generation', 'video-generation', 'image-to-slice', 'reverse-prompt', 'gif'];
+type WorkspaceTab = 'image-generation' | 'video-generation' | 'digital-human' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery' | 'tools';
+const TOOL_TABS: readonly ToolTabValue[] = ['image-to-slice', 'reverse-prompt', 'gif'];
 
 export function WorkspaceShell() {
   const { t } = useI18n();
   useEffect(() => {
     syncLocaleFromBrowser();
+  }, []);
+  // 首屏挂载完成后再让启动层淡出：启动动画不再按固定时长结束，避免 chunk 未到时黑屏。
+  useEffect(() => {
+    const loader = document.getElementById('app-boot-loader');
+    if (!loader) return;
+    let secondFrame = 0;
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => loader.classList.add('is-leaving'));
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+    };
   }, []);
   const queueStatus = useQueueStatus();
   const wideMode = true;
@@ -295,6 +309,27 @@ export function WorkspaceShell() {
       },
     },
     {
+      key: 'image-generation',
+      icon: ImageIcon,
+      label: t('novaNav.imageWorkbench'),
+      active: activeTab === 'image-generation',
+      onClick: () => navigateTab('image-generation'),
+    },
+    {
+      key: 'video-generation',
+      icon: Film,
+      label: t('novaNav.videoWorkbench'),
+      active: activeTab === 'video-generation',
+      onClick: () => navigateTab('video-generation'),
+    },
+    {
+      key: 'digital-human',
+      icon: UserRound,
+      label: t('novaNav.digitalHuman'),
+      active: activeTab === 'digital-human',
+      onClick: () => navigateTab('digital-human'),
+    },
+    {
       key: 'assets',
       icon: Images,
       label: t('novaNav.assets'),
@@ -322,7 +357,7 @@ export function WorkspaceShell() {
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden lg:pl-[200px]">
-      {/* 左侧栏（桌面端）：只保留 创作中心 / 素材管理 / 画廊 / 更多工具 */}
+      {/* 左侧栏（桌面端）：创作中心 / 图片工作台 / 视频工作台 / 素材管理 / 画廊 / 更多工具 */}
       <aside className="nova-shell-sidebar fixed inset-y-0 left-0 z-40 hidden w-[200px] flex-col bg-[var(--nova-chrome)] lg:flex">
         <div className="flex h-[60px] shrink-0 items-center px-[21px]">
           <button
@@ -381,7 +416,7 @@ export function WorkspaceShell() {
         <div
           className={cn(
             'mx-auto flex min-h-0 w-full min-w-0 flex-1 flex-col px-[21px] pt-2 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-6',
-            isChatTab || activeTab === 'canvas' || activeTab === 'image-generation' || activeTab === 'video-generation'
+            isChatTab || activeTab === 'canvas' || activeTab === 'image-generation' || activeTab === 'video-generation' || activeTab === 'digital-human'
               ? 'overflow-hidden'
               : 'overflow-y-auto'
           )}
@@ -485,6 +520,13 @@ export function WorkspaceShell() {
                     }}
                   />
                 </div>
+              </TabsContent>
+
+              <TabsContent value="digital-human" keepMounted className="min-h-0 overflow-hidden">
+                <DigitalHumanWorkspace
+                  onConfigureCredential={() => openSettings('plugins')}
+                  showToast={showToast}
+                />
               </TabsContent>
 
               <TabsContent value="canvas" keepMounted className="flex min-h-0 flex-1 flex-col overflow-y-auto">

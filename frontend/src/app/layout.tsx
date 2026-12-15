@@ -92,7 +92,11 @@ export default function RootLayout({
         <div id="app-boot-loader" className="nova-launch" aria-hidden="true" suppressHydrationWarning>
           <img src="/favicon.png" width={84} height={84} alt="" fetchPriority="high" />
           <div className="nova-launch-wordmark">遥星创悦</div>
+          <div className="nova-launch-hint">正在加载工作台…</div>
         </div>
+        <noscript>
+          <style>{`#app-boot-loader{display:none}`}</style>
+        </noscript>
         <TooltipProvider>
           <ServiceWorkerManager />
           <ErrorBoundary>

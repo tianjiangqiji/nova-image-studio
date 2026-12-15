@@ -231,6 +231,8 @@ export function useAgentChat(sessionId = 'default') {
   const sessionIdRef = useRef(sessionId);
   const [ready, setReady] = useState(false);
   const [phase, setPhase] = useState<AgentPhase>('idle');
+  /** 当前 describing 阶段是否在处理视频附件（用于显示“识别视频”而不是“识别图片”） */
+  const [describingVideo, setDescribingVideo] = useState(false);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [images, setImages] = useState<AgentImageRecord[]>([]);
   const [proposal, setProposal] = useState<AgentProposal | null>(null);
@@ -257,7 +259,7 @@ export function useAgentChat(sessionId = 'default') {
       ? localStorage.getItem('nova-agent-text-model') || '' : ''
   );
   const [reasoningEffort, setReasoningEffortState] = useState<AgentReasoningEffort>(() => {
-    return loadRegistry().defaults.reasoningEfforts?.agent ?? 'medium';
+    return loadRegistry().defaults.reasoningEfforts?.agent ?? 'low';
   });
   const [error, setError] = useState<string | null>(null);
   const [generatingTaskId, setGeneratingTaskId] = useState<string | null>(null);
@@ -337,7 +339,7 @@ export function useAgentChat(sessionId = 'default') {
         setImageModelState(resolved);
       }
       const registry = loadRegistry();
-      const effort = registry.defaults.reasoningEfforts?.agent ?? 'medium';
+      const effort = registry.defaults.reasoningEfforts?.agent ?? 'low';
       reasoningEffortRef.current = effort;
       setReasoningEffortState(effort);
       const complete = getCompleteTextModels(registry);
@@ -1145,33 +1147,6 @@ export function useAgentChat(sessionId = 'default') {
             setError(err instanceof Error ? err.message : t('agent.errors.imageProcessFailed'));
           }
         }
-        // 视频附件：交给设置里单独配置的视频理解模型分析，结果作为隐藏上下文随消息下发
-        for (const upload of videoUploads) {
-          if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
-            await cleanupUploads();
-            return null;
-          }
-          if (!upload.file) {
-            videoContexts.push(`【视频「${upload.name}」理解失败】${t('agent.errors.videoUploadFailed')}`);
-            continue;
-          }
-          try {
-            const analysis = await analyzeVideoWithUnderstandingModel(upload.file, trimmed, descController.signal);
-            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
-              await cleanupUploads();
-              return null;
-            }
-            videoContexts.push(`【视频「${upload.name}」理解结果】\n${analysis}`);
-          } catch (err) {
-            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
-              await cleanupUploads();
-              return null;
-            }
-            const message = err instanceof Error ? err.message : t('agent.errors.videoDescribeEmpty');
-            setError(message);
-            videoContexts.push(`【视频「${upload.name}」理解失败】${message}`);
-          }
-        }
       } finally {
         if (describeAbortRef.current === descController) {
           describeAbortRef.current = null;
@@ -1193,7 +1168,6 @@ export function useAgentChat(sessionId = 'default') {
     const videoNoteSuffix = videoUploads.length > 0
       ? `\n${t('agent.chatLog.uploadedVideosTag', { names: videoUploads.map(upload => upload.name).join('、') })}`
       : '';
-    const videoContext = videoContexts.join('\n\n');
     // 多链接批量轮：显式提醒模型一次出齐所有商品提案（排队确认），避免只出一个再等续跑
     const batchSuffix = links.length > 1
       ? `\n${t('agent.chatLog.batchLinksHint', { count: links.length })}`
@@ -1203,15 +1177,53 @@ export function useAgentChat(sessionId = 'default') {
       role: 'user',
       text: `${trimmed}${refSuffix}${noteSuffix}${videoNoteSuffix}${batchSuffix}`.trim(),
       imageIds: allIds.length > 0 ? allIds : undefined,
-      videoContext: videoContext || undefined,
       drawRequest: options?.draw,
       createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
     };
+    // 先把用户消息落到界面与存储，视频理解可能需要较长时间，不能让它看起来“点击发送没反应”
     if (!await appendMessage(userMessage, sessionGeneration)) {
       await cleanupUploads();
       return null;
     }
     if (controller.signal.aborted) return null;
+
+    // 视频附件：始终交给视频理解模型（优先 GPT 6.3 Astra）分析，结果作为隐藏上下文回填到这条消息
+    if (videoUploads.length > 0) {
+      setDescribingVideo(true);
+      const descController = new AbortController();
+      describeAbortRef.current = descController;
+      try {
+        for (const upload of videoUploads) {
+          if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+          if (!upload.file) {
+            videoContexts.push(`【视频「${upload.name}」理解失败】${t('agent.errors.videoUploadFailed')}`);
+            continue;
+          }
+          try {
+            const analysis = await analyzeVideoWithUnderstandingModel(upload.file, trimmed, descController.signal);
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+            videoContexts.push(`【视频「${upload.name}」理解结果】\n${analysis}`);
+          } catch (err) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+            const message = err instanceof Error ? err.message : t('agent.errors.videoDescribeEmpty');
+            setError(message);
+            videoContexts.push(`【视频「${upload.name}」理解失败】${message}`);
+          }
+        }
+      } finally {
+        if (describeAbortRef.current === descController) {
+          describeAbortRef.current = null;
+        }
+        setDescribingVideo(false);
+      }
+      const videoContext = videoContexts.join('\n\n');
+      if (videoContext) {
+        userMessage.videoContext = videoContext;
+        setMessages(prev => prev.map(message => (message.id === userMessage.id ? userMessage : message)));
+        await putMessage(userMessage, sessionIdRef.current, sessionGeneration);
+      }
+    }
+    if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
     return dispatchUserTurn(userMessage, controller, sessionGeneration, options?.draw, trimmed);
   }, [appendMessage, dispatchUserTurn, ingestImage, isSessionCurrent, ready]);
 
@@ -2173,6 +2185,7 @@ export function useAgentChat(sessionId = 'default') {
     ready,
     hasApiKey,
     phase,
+    describingVideo,
     messages,
     images,
     proposal,

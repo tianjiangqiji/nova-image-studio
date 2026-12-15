@@ -316,7 +316,7 @@ function CreateSkillDialog({
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="nova-skill-title">
+            <label className="block text-xs font-medium text-muted-foreground" htmlFor="nova-skill-title">
               名称
             </label>
             <Input
@@ -327,7 +327,7 @@ function CreateSkillDialog({
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="nova-skill-desc">
+            <label className="block text-xs font-medium text-muted-foreground" htmlFor="nova-skill-desc">
               简介
             </label>
             <Input
@@ -338,13 +338,13 @@ function CreateSkillDialog({
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="nova-skill-cat">
+            <div className="min-w-0 space-y-1.5">
+              <label className="block text-xs font-medium text-muted-foreground" htmlFor="nova-skill-cat">
                 分类
               </label>
               <select
                 id="nova-skill-cat"
-                className="nova-field h-10 text-sm"
+                className="nova-field block h-10 w-full min-w-0 px-3 text-sm"
                 style={{ minHeight: 40 }}
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -356,13 +356,13 @@ function CreateSkillDialog({
                 ))}
               </select>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="nova-skill-type">
+            <div className="min-w-0 space-y-1.5">
+              <label className="block text-xs font-medium text-muted-foreground" htmlFor="nova-skill-type">
                 类型
               </label>
               <select
                 id="nova-skill-type"
-                className="nova-field h-10 text-sm"
+                className="nova-field block h-10 w-full min-w-0 px-3 text-sm"
                 style={{ minHeight: 40 }}
                 value={mediaType}
                 onChange={(e) => setMediaType(e.target.value as NovaSkillMediaType)}
@@ -373,12 +373,12 @@ function CreateSkillDialog({
             </div>
           </div>
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="nova-skill-prompt">
+            <label className="block text-xs font-medium text-muted-foreground" htmlFor="nova-skill-prompt">
               提示词模板
             </label>
             <textarea
               id="nova-skill-prompt"
-              className="nova-field h-28 text-sm"
+              className="nova-field block h-28 w-full min-w-0 resize-y px-3 py-2 text-sm"
               value={promptTemplate}
               onChange={(e) => setPromptTemplate(e.target.value)}
               placeholder="以 {{product}} 为主体，……"

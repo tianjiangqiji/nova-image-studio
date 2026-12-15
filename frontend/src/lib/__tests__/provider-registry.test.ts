@@ -297,6 +297,7 @@ describe('provider registry', () => {
         sliceDecomposition: '',
         sliceReconstruct: '',
         sliceImageEdit: '',
+        videoUnderstanding: '',
       },
     });
     expect(localStorage.getItem('nova-model-registry') || '').not.toMatch(/alibb123|ccwu\.cc/);
@@ -481,6 +482,7 @@ describe('provider registry', () => {
         sliceDecomposition: '',
         sliceReconstruct: '',
         sliceImageEdit: '',
+        videoUnderstanding: '',
       },
     });
 
@@ -491,4 +493,3 @@ describe('provider registry', () => {
     expect(loaded.imageModels.find((m) => m.modelId === 'gpt-image-2')?.omitResponseFormat).toBeUndefined();
   });
 });
-
