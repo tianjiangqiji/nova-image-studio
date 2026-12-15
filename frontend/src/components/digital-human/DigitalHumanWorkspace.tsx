@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AgentAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { getAssetBlob, getAssetFileExtension, touchAsset, type ImageAsset } from '@/lib/asset-store';
 import { getPluginCredential, getCredentialVersion, loadPluginRegistry, subscribePluginCredentials } from '@/lib/plugin-registry-client';
@@ -459,40 +460,35 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
             {tierFacet && (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground">模型</span>
-                <select
-                  aria-label="选择数字人视频模型"
+                <Select
+                  ariaLabel="选择数字人视频模型"
                   value={String(facets[tierFacet.key] ?? '')}
-                  onChange={event => chooseModel(event.target.value)}
+                  onValueChange={chooseModel}
                   disabled={generating}
-                  className="nova-field h-8 max-w-[220px] px-2 text-xs"
-                >
-                  {tierOptions.map(option => (
-                    <option key={String(option.value)} value={String(option.value)}>
-                      {option.fullLabel ?? option.label}
-                    </option>
-                  ))}
-                </select>
+                  className="h-8 w-[190px] rounded-lg border-border/70 bg-muted/30 px-3 text-xs hover:bg-muted/50"
+                  contentClassName="min-w-[230px]"
+                  options={tierOptions.map(option => ({
+                    value: String(option.value),
+                    label: option.fullLabel ?? option.label,
+                  }))}
+                />
               </div>
             )}
             {resolutionFacet && resolutionOptions.length > 1 && (
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-muted-foreground">清晰度</span>
-                <select
-                  aria-label="选择数字人视频清晰度"
+                <Select
+                  ariaLabel="选择数字人视频清晰度"
                   value={selectedResolution}
-                  onChange={event => chooseResolution(event.target.value)}
+                  onValueChange={chooseResolution}
                   disabled={generating}
-                  className="nova-field h-8 max-w-[140px] px-2 text-xs"
-                >
-                  {resolutionOptions.map(option => {
+                  className="h-8 w-[104px] rounded-lg border-border/70 bg-muted/30 px-3 text-xs hover:bg-muted/50"
+                  contentClassName="min-w-[120px]"
+                  options={resolutionOptions.map(option => {
                     const declared = findFacetOption(schema!, resolutionFacet.key, option);
-                    return (
-                      <option key={String(option)} value={String(option)}>
-                        {declared?.label ?? String(option)}
-                      </option>
-                    );
+                    return { value: String(option), label: declared?.label ?? String(option) };
                   })}
-                </select>
+                />
               </div>
             )}
           </div>
