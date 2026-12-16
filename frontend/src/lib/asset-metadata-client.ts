@@ -1,6 +1,6 @@
 'use client';
 
-import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
+import { getConfiguredTextModel, getDefaultConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildSimpleProxyTextRequestBody,
   extractTextOutput,
@@ -8,7 +8,7 @@ import {
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { getLocale, t } from '@/lib/i18n';
 
-const ASSET_METADATA_MODEL = 'gpt-5.4-mini';
+const ASSET_METADATA_MODEL = 'deepseek-v4.1-flash';
 
 export interface AssetMetadataSuggestion {
   name: string;
@@ -43,8 +43,10 @@ function parseSuggestion(text: string): AssetMetadataSuggestion {
 }
 
 export async function generateAssetMetadata(input: GenerateAssetMetadataInput): Promise<AssetMetadataSuggestion> {
-  const configured = getConfiguredTextModel(input.model || ASSET_METADATA_MODEL);
-  const protocol = (configured?.protocol || 'openai-responses') as TextProviderProtocol;
+  const configured =
+    (input.model ? getConfiguredTextModel(input.model) : getDefaultConfiguredTextModel('imageDescribe')) ||
+    getConfiguredTextModel(ASSET_METADATA_MODEL);
+  const protocol = (configured?.protocol || 'openai-chat-completions') as TextProviderProtocol;
   const actualModel = configured?.modelId || input.model || ASSET_METADATA_MODEL;
   const baseUrl = configured?.baseUrl || input.baseUrl || 'https://api.openai.com';
 

@@ -88,7 +88,14 @@ vi.mock('@/lib/nova-models', () => ({
   loadRegistry: vi.fn(() => ({ defaults: {} })),
   saveRegistry: vi.fn(),
 }));
-vi.mock('@/lib/agent-chat-client', () => client);
+vi.mock('@/lib/agent-chat-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/agent-chat-client')>();
+  return {
+    ...actual,
+    streamAgentChat: client.streamAgentChat,
+    describeImage: client.describeImage,
+  };
+});
 vi.mock('@/lib/ccode-task-client', () => taskClient);
 vi.mock('@/lib/image-downloader', () => imageDownloader);
 vi.mock('@/lib/agent-cdp-tools', () => ({
@@ -856,145 +863,27 @@ describe('useAgentChat session binding', () => {
     expect(result.current.error).toMatch(/参考图下载失败/);
   });
 
-  it('CDP 抓图登记消息携带 imageIds，重试/撤回时可被孤儿清理', async () => {
+  it('CDP 能力已从界面移除并固定关闭，即便本地存在开启标记也不会挂载 cdpExecutor', async () => {
     localStorage.setItem('nova-agent-cdp', 'true');
     try {
-      const { executeAgentCdpTool } = await import('@/lib/agent-cdp-tools');
-      const mockedExec = vi.mocked(executeAgentCdpTool);
-      mockedExec.mockResolvedValue({
-        text: '商品标题：测试商品',
-        localUrls: ['/api/nova/cdp/products/a.jpg'],
-        sourceKey: 'https://item.taobao.com/item.htm?id=1',
-        sourceTitle: '测试商品',
-        sourceUrl: 'https://item.taobao.com/item.htm?id=1',
-      } as Awaited<ReturnType<typeof executeAgentCdpTool>>);
-      imageDownloader.fetchImageAsBlob.mockResolvedValue(new Blob(['x'], { type: 'image/jpeg' }));
-      client.streamAgentChat.mockImplementation((input, callbacks) => {
-        const promise = (async () => {
-          await input.cdpExecutor?.('browser_read_taobao', {});
-          callbacks.onDone('完成', null);
-        })();
-        return { abort: vi.fn(), promise };
+      client.streamAgentChat.mockImplementation((_input, callbacks) => {
+        callbacks.onDone('完成', null);
+        return { abort: vi.fn(), promise: Promise.resolve() };
       });
 
       const { result } = renderHook(() => useAgentChat('session-42'));
       await waitFor(() => expect(result.current.ready).toBe(true));
 
+      expect(result.current.cdpEnabled).toBe(false);
       await act(async () => {
-        await result.current.sendMessage('抓取这个链接 https://item.taobao.com/item.htm?id=1', [], []);
+        await result.current.sendMessage('测试禁用 CDP', [], []);
       });
 
-      await waitFor(() => expect(mockedExec).toHaveBeenCalled());
-      await waitFor(() => expect(store.putMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          role: 'assistant',
-          text: expect.stringContaining('已从浏览器抓取'),
-          imageIds: ['img_1'],
-        }),
-        'session-42',
-        0,
-      ));
-    } finally {
-      localStorage.removeItem('nova-agent-cdp');
-    }
-  });
-
-  it('CDP 重复抓取同一 URL 时复用已登记图片，不重复下载/登记', async () => {
-    localStorage.setItem('nova-agent-cdp', 'true');
-    try {
-      store.loadAgentSession.mockResolvedValueOnce({
-        messages: [],
-        images: [{
-          imgId: 'img_1',
-          source: 'uploaded',
-          thumbnail: 'data:image/jpeg;base64,AA==',
-          description: '商品《测试商品》的图',
-          mimeType: 'image/jpeg',
-          remoteUrl: '/api/nova/cdp/products/a.jpg',
-          createdAt: 1,
-        }],
-        imageModel: null,
-      });
-      const { executeAgentCdpTool } = await import('@/lib/agent-cdp-tools');
-      const mockedExec = vi.mocked(executeAgentCdpTool);
-      mockedExec.mockResolvedValue({
-        text: '商品标题：测试商品',
-        localUrls: ['/api/nova/cdp/products/a.jpg'],
-        sourceKey: 'https://item.taobao.com/item.htm?id=1',
-        sourceTitle: '测试商品',
-        sourceUrl: 'https://item.taobao.com/item.htm?id=1',
-      } as Awaited<ReturnType<typeof executeAgentCdpTool>>);
-      client.streamAgentChat.mockImplementation((input, callbacks) => {
-        const promise = (async () => {
-          await input.cdpExecutor?.('browser_read_taobao', {});
-          callbacks.onDone('完成', null);
-        })();
-        return { abort: vi.fn(), promise };
-      });
-
-      const { result } = renderHook(() => useAgentChat('session-42'));
-      await waitFor(() => expect(result.current.ready).toBe(true));
-
-      await act(async () => {
-        await result.current.sendMessage('再抓一次 https://item.taobao.com/item.htm?id=1', [], []);
-      });
-
-      // 复用已登记的 img_1：不再下载缩略图、不再写登记记录，消息仍引用同一图片
-      await waitFor(() => expect(store.putMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          role: 'assistant',
-          text: expect.stringContaining('已从浏览器抓取'),
-          imageIds: ['img_1'],
-        }),
-        'session-42',
-        0,
-      ));
-      expect(imageDownloader.fetchImageAsBlob).not.toHaveBeenCalled();
-      expect(store.putImageRecord).not.toHaveBeenCalled();
-    } finally {
-      localStorage.removeItem('nova-agent-cdp');
-    }
-  });
-
-  it('does not register CDP images whose download finishes after clear', async () => {
-    localStorage.setItem('nova-agent-cdp', 'true');
-    try {
-      const { executeAgentCdpTool } = await import('@/lib/agent-cdp-tools');
-      const mockedExec = vi.mocked(executeAgentCdpTool);
-      const secondDownload = deferred<Blob>();
-      mockedExec.mockResolvedValue({
-        text: '商品标题：测试商品',
-        localUrls: ['/api/nova/cdp/products/first.jpg', '/api/nova/cdp/products/late.jpg'],
-        sourceTitle: '测试商品',
-      } as Awaited<ReturnType<typeof executeAgentCdpTool>>);
-      imageDownloader.fetchImageAsBlob
-        .mockResolvedValueOnce(new Blob(['first'], { type: 'image/jpeg' }))
-        .mockReturnValueOnce(secondDownload.promise);
-      client.streamAgentChat.mockImplementation((input, callbacks) => {
-        const promise = (async () => {
-          await input.cdpExecutor?.('browser_read_taobao', {});
-          callbacks.onDone('完成', null);
-        })();
-        return { abort: vi.fn(), promise };
-      });
-
-      const { result } = renderHook(() => useAgentChat('session-42'));
-      await waitFor(() => expect(result.current.ready).toBe(true));
-      await act(async () => result.current.sendMessage('抓图', [], []));
-      await waitFor(() => expect(imageDownloader.fetchImageAsBlob).toHaveBeenCalledTimes(2));
-
-      await act(async () => result.current.clearSession());
-      await act(async () => secondDownload.resolve(new Blob(['late'], { type: 'image/jpeg' })));
-
-      await waitFor(() => expect(result.current.phase).toBe('idle'));
-      expect(result.current.images).toEqual([]);
-      expect(store.putImageRecord).toHaveBeenCalledTimes(1);
-      expect(store.deleteAgentImageIfUnreferenced).toHaveBeenCalledWith(
-        expect.objectContaining({ imgId: 'img_1', remoteUrl: '/api/nova/cdp/products/first.jpg' }),
-        'session-42',
-        0,
+      expect(client.streamAgentChat).toHaveBeenCalledWith(
+        expect.objectContaining({ cdp: false, cdpExecutor: undefined }),
+        expect.any(Object),
+        expect.anything(),
       );
-      expect(store.putMessage.mock.calls.some(([message]) => message.imageIds?.includes('img_1'))).toBe(false);
     } finally {
       localStorage.removeItem('nova-agent-cdp');
     }

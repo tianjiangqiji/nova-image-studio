@@ -141,7 +141,7 @@ export interface NovaModelRegistry {
 
 const REGISTRY_KEY = 'nova-model-registry';
 const BUILTIN_DEFAULTS_REVISION_KEY = 'nova-builtin-defaults-revision';
-const BUILTIN_DEFAULTS_REVISION = '2026-12-15-low-defaults';
+const BUILTIN_DEFAULTS_REVISION = '2026-12-16-sunburst-deepseek-flash-low';
 
 /** 注册表更新事件：saveRegistry 派发，useModelRegistrySync 订阅（保存后免刷新） */
 export const MODEL_REGISTRY_UPDATED_EVENT = 'nova-model-registry-updated';
@@ -495,6 +495,8 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
   const completeTextModels = textModels.filter(isCompleteTextModel);
   const firstImageModelId = completeImageModels[0]?.id || '';
   const firstTextModelId = completeTextModels[0]?.id || '';
+  const preferredDefaultImageModel = completeImageModels.find((model) => model.modelId === 'gpt-image-2.6-sunburst');
+  const defaultImageModelId = preferredDefaultImageModel?.id || firstImageModelId;
   const preferredDefaultTextModel = completeTextModels.find((model) => model.modelId === 'deepseek-v4.1-flash');
   const defaultTextModelId = preferredDefaultTextModel?.id || firstTextModelId;
   const next = { ...DEFAULT_DEFAULTS, ...raw };
@@ -504,24 +506,18 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
     if (!next.reasoningEfforts[task]) next.reasoningEfforts[task] = 'low';
   }
 
-  if (!completeImageModels.some((model) => model.id === next.textToImage)) next.textToImage = firstImageModelId;
-  if (!completeImageModels.some((model) => model.id === next.imageToImage)) next.imageToImage = firstImageModelId;
+  if (!completeImageModels.some((model) => model.id === next.textToImage)) next.textToImage = defaultImageModelId;
+  if (!completeImageModels.some((model) => model.id === next.imageToImage)) next.imageToImage = defaultImageModelId;
   for (const task of TEXT_DEFAULT_TASKS) {
     if (!completeTextModels.some((model) => model.id === next[task])) next[task] = defaultTextModelId;
-  }
-  // 视频理解默认使用 gpt-6.3-astra（若该模型在文本模型目录中且已配置 Key）
-  const preferredVideoModel = completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra');
-  if (preferredVideoModel && !completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
-    next.videoUnderstanding = preferredVideoModel.id;
-  } else if (!completeTextModels.some((model) => model.id === next.videoUnderstanding)) {
-    next.videoUnderstanding = defaultTextModelId;
   }
 
   // 切图的图片编辑只能落在支持带 mask 编辑的模型上；没有这类模型时留空，
   // 由 UI 提示用户去添加，而不是硬塞一个注定 400 的模型。
   const sliceCapable = completeImageModels.filter(isSliceCapableImageModel);
   if (!sliceCapable.some((model) => model.id === next.sliceImageEdit)) {
-    next.sliceImageEdit = sliceCapable[0]?.id || '';
+    const preferredSliceImageModel = sliceCapable.find((model) => model.modelId === 'gpt-image-2.6-sunburst');
+    next.sliceImageEdit = preferredSliceImageModel?.id || sliceCapable[0]?.id || '';
   }
 
   return next;
@@ -791,16 +787,23 @@ function hydrateRegistry(parsed: Partial<NovaModelRegistry>): NovaModelRegistry 
   };
 }
 
-/** 一次性将线上默认值切到：视频理解 GPT 6.3 Astra、其余文本任务 DeepSeek V4.1 Flash，思考档位均为低。 */
+/** 一次性将线上默认值切到：图片 GPT Image 2.6 Sunburst、所有文本任务 DeepSeek V4.1 Flash，思考档位均为低。 */
 function applyBuiltinTaskDefaults(registry: NovaModelRegistry): NovaModelRegistry {
+  const completeImageModels = registry.imageModels.filter(isCompleteImageModel);
   const completeTextModels = registry.textModels.filter(isCompleteTextModel);
+  const sunburst = completeImageModels.find((model) => model.modelId === 'gpt-image-2.6-sunburst');
+  const sliceCapableSunburst = sunburst && isSliceCapableImageModel(sunburst) ? sunburst : undefined;
   const flash = completeTextModels.find((model) => model.modelId === 'deepseek-v4.1-flash');
-  const astra = completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra');
   const defaults: DefaultModels = { ...registry.defaults };
-  for (const task of TEXT_DEFAULT_TASKS) {
-    if (task === 'videoUnderstanding') {
-      if (astra) defaults.videoUnderstanding = astra.id;
-    } else if (flash) {
+  if (sunburst) {
+    defaults.textToImage = sunburst.id;
+    defaults.imageToImage = sunburst.id;
+  }
+  if (sliceCapableSunburst) {
+    defaults.sliceImageEdit = sliceCapableSunburst.id;
+  }
+  if (flash) {
+    for (const task of TEXT_DEFAULT_TASKS) {
       defaults[task] = flash.id;
     }
   }

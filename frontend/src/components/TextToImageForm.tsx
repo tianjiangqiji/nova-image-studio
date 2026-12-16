@@ -76,7 +76,7 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
 
   const disabledMessage = t('imageGen.disabledMessage');
 
-  const [model, setModel] = useState<ModelId>('gemini-3-pro-image-preview');
+  const [model, setModel] = useState<ModelId>('gpt-image-2.6-sunburst');
   const [outputSize, setOutputSize] = useState<OutputSize>('1K');
   const [customSize, setCustomSize] = useState<string | undefined>(undefined);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');

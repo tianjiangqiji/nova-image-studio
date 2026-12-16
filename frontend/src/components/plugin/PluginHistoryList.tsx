@@ -38,15 +38,13 @@ import {
   getPluginJobsServerSnapshot,
   getPluginJobsSnapshot,
   isActivePluginJob,
-  loadPluginJobs,
   primaryAsset,
   removePluginJob,
   subscribePluginJobs,
-  updatePluginJob,
-  updatePluginSubTask,
   type PluginJob,
 } from '@/lib/plugin-job-store';
-import { ackPluginTask, getPluginTask, probeMediaUrl } from '@/lib/plugin-task-client';
+import { probeMediaUrl } from '@/lib/plugin-task-client';
+import { downloadPluginAsset, pollAllActivePluginJobs } from '@/lib/plugin-job-poller';
 import { canRetry, getUploadProgress, reconcileInterruptedUploads, retryPluginJob } from '@/lib/plugin-upload-runner';
 import { PluginJobProgressPanel, PluginJobTimings } from '@/components/plugin/PluginJobProgressPanel';
 import { GenerationConfirmDialog } from '@/components/workspace/dialogs/GenerationConfirmDialog';
@@ -104,101 +102,13 @@ export function PluginHistoryList({
   const pollingRef = useRef(false);
   const pollActiveJobs = useCallback(async () => {
     if (pollingRef.current) return;
-    // uploading 阶段还没有 serverTaskId，由 runner 自己驱动，这里只管已提交到后端的
-    const activeJobs = loadPluginJobs().filter(job => isActivePluginJob(job) && (job.serverTaskId || job.subTasks?.some(st => st.serverTaskId)));
-    if (activeJobs.length === 0) return;
-
     pollingRef.current = true;
     try {
-      for (const job of activeJobs) {
-        // 并发子任务模式：轮询每个子任务
-        if (job.subTasks && job.subTasks.length > 0) {
-          for (const sub of job.subTasks) {
-            if (!sub.serverTaskId || sub.serverTaskId.startsWith('failed_')) continue;
-            if (sub.status === 'completed' || sub.status === 'failed') continue;
-            try {
-              const res = await getPluginTask(sub.serverTaskId);
-              if (res.status === 'completed') {
-                updatePluginSubTask(job.id, sub.serverTaskId, {
-                  status: 'completed',
-                  assets: res.result?.assets?.length ? res.result.assets : sub.assets,
-                  completedAt: new Date().toISOString(),
-                  progress: 100,
-                  upstreamStatus: 'completed',
-                });
-                void ackPluginTask(sub.serverTaskId);
-              } else if (res.status === 'failed' || res.status === 'expired') {
-                updatePluginSubTask(job.id, sub.serverTaskId, {
-                  status: 'failed',
-                  error: res.error || t('plugins.history.generateFailedFallback'),
-                  completedAt: new Date().toISOString(),
-                });
-              } else {
-                const nextStatus = res.status === 'queued' || res.status === '排队中' ? 'queued' : 'processing';
-                const nextProgress = typeof res.progress === 'number' ? res.progress : undefined;
-                updatePluginSubTask(job.id, sub.serverTaskId, {
-                  status: nextStatus,
-                  progress: nextProgress,
-                  upstreamStatus: res.upstreamStatus,
-                });
-              }
-            } catch (err) {
-              console.warn(`[PluginHistoryList] 轮询子任务 ${sub.serverTaskId} 错误:`, err);
-            }
-          }
-          // 检查是否全部完成
-          const updatedJob = loadPluginJobs().find(j => j.id === job.id);
-          if (updatedJob?.status === 'completed' && updatedJob.subTasks) {
-            const successCount = updatedJob.subTasks.filter(st => st.status === 'completed').length;
-            showToast?.(t('plugins.history.subtaskAllCompleted', { success: successCount, total: updatedJob.subTasks.length }), 'success');
-          }
-        } else if (job.serverTaskId) {
-          // 单任务模式（原有逻辑）
-          try {
-            const res = await getPluginTask(job.serverTaskId);
-            if (res.status === 'completed') {
-              updatePluginJob(job.id, {
-                status: 'completed',
-                assets: res.result?.assets?.length ? res.result.assets : job.assets,
-                completedAt: new Date().toISOString(),
-                progress: 100,
-                upstreamStatus: 'completed',
-              });
-              void ackPluginTask(job.serverTaskId);
-              showToast?.(t('plugins.history.generateSuccessToast'), 'success');
-            } else if (res.status === 'failed' || res.status === 'expired') {
-              updatePluginJob(job.id, {
-                status: 'failed',
-                error: res.error || t('plugins.history.generateFailedFallback'),
-                completedAt: new Date().toISOString(),
-              });
-              showToast?.(res.error || t('plugins.history.generateFailedFallback'), 'error');
-            } else {
-              // 本机队列状态与上游进度都可能变，逐字段比对后再写——每 5 秒无脑写一次
-              // localStorage 会让整个历史列表跟着重渲染
-              const nextStatus = res.status === 'queued' || res.status === '排队中' ? 'queued' : 'processing';
-              const nextProgress = typeof res.progress === 'number' ? res.progress : undefined;
-              if (
-                job.status !== nextStatus
-                || job.progress !== nextProgress
-                || job.upstreamStatus !== res.upstreamStatus
-              ) {
-                updatePluginJob(job.id, {
-                  status: nextStatus,
-                  progress: nextProgress,
-                  upstreamStatus: res.upstreamStatus,
-                });
-              }
-            }
-          } catch (error) {
-            console.warn(`[PluginHistoryList] 轮询任务 ${job.id} 错误:`, error);
-          }
-        }
-      }
+      await pollAllActivePluginJobs(showToast);
     } finally {
       pollingRef.current = false;
     }
-  }, [showToast, t]);
+  }, [showToast]);
 
   useEffect(() => {
     if (!active) return;
@@ -258,29 +168,7 @@ export function PluginHistoryList({
     if (!(await ensureUsable(job))) return;
     setDownloadingId(job.id);
     try {
-      const filename = `${job.pluginId}_${job.model}_${Date.now()}.mp4`;
-      const response = await fetch(asset.url, { mode: 'cors' }).catch(() => null);
-      if (response && response.ok) {
-        const blob = await response.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = blobUrl;
-        anchor.download = filename;
-        document.body.appendChild(anchor);
-        anchor.click();
-        document.body.removeChild(anchor);
-        URL.revokeObjectURL(blobUrl);
-      } else {
-        // 跨域拿不到 blob 时退回直接下载
-        const anchor = document.createElement('a');
-        anchor.href = asset.url;
-        anchor.download = filename;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        document.body.appendChild(anchor);
-        anchor.click();
-        document.body.removeChild(anchor);
-      }
+      await downloadPluginAsset(asset, `${job.pluginId}_${job.model}`);
       showToast?.(t('plugins.history.downloadStarted'), 'success');
     } catch {
       window.open(asset.url, '_blank');

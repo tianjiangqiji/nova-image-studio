@@ -15,11 +15,21 @@ export type AssetSourceKind =
   | 'prompt-gallery'
   | 'manual';
 
-export type AssetKind = 'image' | 'text';
+export type AssetKind = 'image' | 'video' | 'audio' | 'text';
+
+export const ASSET_CHARACTER_TAG = '角色';
+export const ASSET_PROMPT_TAG = '提示词模板';
+export const ASSET_STYLE_TAG = '风格预设';
+
+export interface AssetFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
 
 export interface ImageAsset {
   id: string;
-  kind?: 'image';
+  kind?: 'image' | 'video' | 'audio';
   blobKey: string;
   hash: string;
   name: string;
@@ -29,6 +39,9 @@ export interface ImageAsset {
   height?: number;
   tags: string[];
   note: string;
+  folderId?: string;
+  isFavorite?: boolean;
+  trashedAt?: number;
   sourceKind: AssetSourceKind;
   sourceLabel: string;
   sourceRef?: string;
@@ -42,7 +55,12 @@ export interface TextAsset {
   id: string;
   kind: 'text';
   hash: string;
+  title?: string;
   content: string;
+  tags?: string[];
+  folderId?: string;
+  isFavorite?: boolean;
+  trashedAt?: number;
   sizeBytes: number;
   sourceKind: AssetSourceKind;
   sourceLabel: string;
@@ -71,6 +89,8 @@ export interface AddImageAssetInput {
   name?: string;
   tags?: string[];
   note?: string;
+  folderId?: string;
+  isFavorite?: boolean;
   sourceKind: AssetSourceKind;
   sourceLabel?: string;
   sourceRef?: string;
@@ -81,10 +101,16 @@ export interface UpdateImageAssetInput {
   name?: string;
   tags?: string[];
   note?: string;
+  folderId?: string | null;
+  isFavorite?: boolean;
 }
 
 export interface AddTextAssetInput {
+  title?: string;
   content: string;
+  tags?: string[];
+  folderId?: string;
+  isFavorite?: boolean;
   sourceKind: AssetSourceKind;
   sourceLabel?: string;
   sourceRef?: string;
@@ -94,6 +120,7 @@ const DB_NAME = 'nova-assets-db';
 const DB_VERSION = 1;
 const ASSETS_STORE = 'assets';
 const BLOBS_STORE = 'asset-blobs';
+const FOLDERS_STORAGE_KEY = 'yaoxing-asset-folders';
 const THUMB_MAX_SIDE = 512;
 
 function now(): number {
@@ -160,7 +187,22 @@ export function getAssetFileExtension(mimeType: string): string {
   if (normalized.includes('svg')) return 'svg';
   if (normalized.includes('gif')) return 'gif';
   if (normalized.includes('avif')) return 'avif';
+  if (normalized.includes('mp4')) return 'mp4';
+  if (normalized.includes('webm')) return 'webm';
+  if (normalized.includes('quicktime')) return 'mov';
+  if (normalized.includes('mpeg') || normalized.includes('mp3')) return 'mp3';
+  if (normalized.includes('wav')) return 'wav';
+  if (normalized.includes('ogg')) return 'ogg';
+  if (normalized.includes('flac')) return 'flac';
+  if (normalized.includes('aac') || normalized.includes('m4a')) return 'm4a';
   return 'png';
+}
+
+function detectMediaKind(mimeType: string): 'image' | 'video' | 'audio' {
+  const normalized = mimeType.toLowerCase();
+  if (normalized.startsWith('video/')) return 'video';
+  if (normalized.startsWith('audio/')) return 'audio';
+  return 'image';
 }
 
 function sanitizeTags(tags?: string[]): string[] {
@@ -312,6 +354,7 @@ async function putAssetAndBlob(asset: AssetItem, blobRecord: AssetBlobRecord | n
 export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAsset> {
   const sourceBlob = await normalizeImageBlob(input.blob);
   const mimeType = sourceBlob.type || 'image/png';
+  const mediaKind = detectMediaKind(mimeType);
   const hash = await hashBlob(sourceBlob);
   const key = hash;
   const createdAt = now();
@@ -337,8 +380,11 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
       ...sameSourceAsset,
       lastUsedAt: createdAt,
       updatedAt: createdAt,
+      trashedAt: undefined,
       tags: sanitizeTags([...sameSourceAsset.tags, ...(input.tags || [])]),
       note: input.note || sameSourceAsset.note,
+      folderId: input.folderId ?? sameSourceAsset.folderId,
+      isFavorite: input.isFavorite ?? sameSourceAsset.isFavorite,
     };
     await putAssetAndBlob(updated, null);
     return updated;
@@ -346,7 +392,9 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
   const dimensions: { width?: number; height?: number; thumbnailBlob?: Blob } = existingBlob
     ? { width: existingBlob.width, height: existingBlob.height }
-    : await getImageDimensionsAndThumbnail(sourceBlob);
+    : mediaKind === 'image'
+      ? await getImageDimensionsAndThumbnail(sourceBlob)
+      : {};
   const blobRecord: AssetBlobRecord | null = existingBlob
     ? null
     : {
@@ -363,7 +411,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
   const asset: ImageAsset = {
     id: makeId(),
-    kind: 'image',
+    kind: mediaKind,
     blobKey: key,
     hash,
     name: input.name?.trim() || t('assets.errors.defaultNamePrefix', { time: new Date(createdAt).toLocaleString(getIntlLocale(getLocale())) }),
@@ -373,6 +421,8 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
     height: dimensions.height,
     tags: sanitizeTags(input.tags),
     note: input.note?.trim() || '',
+    folderId: input.folderId,
+    isFavorite: input.isFavorite,
     sourceKind: input.sourceKind,
     sourceLabel: input.sourceLabel || getSourceKindLabel(input.sourceKind),
     sourceRef: input.sourceRef,
@@ -401,6 +451,11 @@ export async function addTextAsset(input: AddTextAssetInput): Promise<TextAsset>
   if (existing && isTextAsset(existing)) {
     const updated: TextAsset = {
       ...existing,
+      title: input.title?.trim() || existing.title,
+      tags: input.tags ? sanitizeTags([...(existing.tags || []), ...input.tags]) : existing.tags,
+      folderId: input.folderId ?? existing.folderId,
+      isFavorite: input.isFavorite ?? existing.isFavorite,
+      trashedAt: undefined,
       lastUsedAt: createdAt,
       updatedAt: createdAt,
     };
@@ -412,7 +467,11 @@ export async function addTextAsset(input: AddTextAssetInput): Promise<TextAsset>
     id: makeId('text-asset'),
     kind: 'text',
     hash,
+    title: input.title?.trim() || undefined,
     content,
+    tags: sanitizeTags(input.tags),
+    folderId: input.folderId,
+    isFavorite: input.isFavorite,
     sizeBytes: new TextEncoder().encode(content).byteLength,
     sourceKind: input.sourceKind,
     sourceLabel: input.sourceLabel || getSourceKindLabel(input.sourceKind),
@@ -460,16 +519,20 @@ export async function findImageAssetByBlob(blob: Blob): Promise<ImageAsset | nul
   return assets.filter(isImageAsset).find(asset => asset.hash === hash) || null;
 }
 
-export async function listAssets(kind?: AssetKind): Promise<AssetItem[]> {
+export async function listAssets(
+  kind?: AssetKind,
+  options?: { includeTrashed?: boolean },
+): Promise<AssetItem[]> {
   const db = await openAssetsDB();
   if (!db) return [];
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
   db.close();
   return assets
     .filter(asset => {
+      if (!options?.includeTrashed && asset.trashedAt) return false;
       if (!kind) return true;
-      if (kind === 'image') return isImageAsset(asset);
-      return isTextAsset(asset);
+      if (kind === 'text') return isTextAsset(asset);
+      return isImageAsset(asset) && (asset.kind ?? 'image') === kind;
     })
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
@@ -528,9 +591,110 @@ export async function updateImageAsset(assetId: string, input: UpdateImageAssetI
     name: input.name?.trim() || current.name,
     tags: input.tags ? sanitizeTags(input.tags) : current.tags,
     note: typeof input.note === 'string' ? input.note : current.note,
+    folderId: input.folderId === null ? undefined : (input.folderId !== undefined ? input.folderId : current.folderId),
+    isFavorite: input.isFavorite !== undefined ? input.isFavorite : current.isFavorite,
     updatedAt: now(),
   };
   await putAssetAndBlob(updated, null);
+}
+
+export async function patchAssetItem(
+  assetId: string,
+  patch: {
+    name?: string;
+    title?: string;
+    tags?: string[];
+    note?: string;
+    folderId?: string | null;
+    isFavorite?: boolean;
+    trashedAt?: number | null;
+  },
+): Promise<AssetItem> {
+  const db = await openAssetsDB();
+  if (!db) throw new Error(t('assets.errors.idbUnsupported'));
+  const current = await getFromStore<AssetItem>(db, ASSETS_STORE, assetId);
+  db.close();
+  if (!current) throw new Error(t('assets.errors.notFound'));
+
+  const nextFolder = patch.folderId === null ? undefined : (patch.folderId !== undefined ? patch.folderId : current.folderId);
+  const nextFav = patch.isFavorite !== undefined ? patch.isFavorite : current.isFavorite;
+  const nextTrashed = patch.trashedAt === null ? undefined : (patch.trashedAt !== undefined ? patch.trashedAt : current.trashedAt);
+
+  if (isTextAsset(current)) {
+    const updated: TextAsset = {
+      ...current,
+      title: patch.title !== undefined ? (patch.title.trim() || undefined) : (patch.name !== undefined ? (patch.name.trim() || undefined) : current.title),
+      tags: patch.tags ? sanitizeTags(patch.tags) : current.tags,
+      folderId: nextFolder,
+      isFavorite: nextFav,
+      trashedAt: nextTrashed,
+      updatedAt: now(),
+    };
+    await putAssetAndBlob(updated, null);
+    return updated;
+  }
+
+  const updated: ImageAsset = {
+    ...current,
+    name: patch.name?.trim() || current.name,
+    tags: patch.tags ? sanitizeTags(patch.tags) : current.tags,
+    note: typeof patch.note === 'string' ? patch.note : current.note,
+    folderId: nextFolder,
+    isFavorite: nextFav,
+    trashedAt: nextTrashed,
+    updatedAt: now(),
+  };
+  await putAssetAndBlob(updated, null);
+  return updated;
+}
+
+export function listAssetFolders(): AssetFolder[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AssetFolder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAssetFolders(folders: AssetFolder[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function createAssetFolder(name: string): AssetFolder {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('请输入文件夹名称');
+  const folders = listAssetFolders();
+  const folder: AssetFolder = { id: makeId('folder'), name: trimmed, createdAt: now() };
+  saveAssetFolders([folder, ...folders]);
+  return folder;
+}
+
+export async function deleteAssetFolder(folderId: string): Promise<void> {
+  saveAssetFolders(listAssetFolders().filter(f => f.id !== folderId));
+  const assets = await listAssets(undefined, { includeTrashed: true });
+  await Promise.all(
+    assets
+      .filter(asset => asset.folderId === folderId)
+      .map(asset => patchAssetItem(asset.id, { folderId: null })),
+  );
+}
+
+export async function emptyAssetTrash(): Promise<void> {
+  const assets = await listAssets(undefined, { includeTrashed: true });
+  for (const asset of assets) {
+    if (asset.trashedAt) {
+      await deleteAsset(asset.id);
+    }
+  }
 }
 
 export async function touchImageAsset(assetId: string): Promise<void> {

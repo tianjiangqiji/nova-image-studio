@@ -18,6 +18,7 @@ export function PluginPicker({
   className?: string;
 }) {
   const { t } = useI18n();
+  if (plugins.length <= 1) return null;
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5 border-b border-border/50 pb-3', className)}>
       <span className="mr-0.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">

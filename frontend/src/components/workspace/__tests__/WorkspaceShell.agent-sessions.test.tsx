@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '../WorkspaceShell';
 
 const sessionApi = vi.hoisted(() => ({
+  AGENT_SESSIONS_UPDATED_EVENT: 'nova-agent-sessions-updated',
+  listAgentSessions: vi.fn(() => []),
+  isAgentSessionStored: vi.fn(() => true),
   getActiveAgentSessionId: vi.fn(),
   setActiveAgentSessionId: vi.fn(),
 }));
@@ -14,15 +17,21 @@ const mounts = vi.hoisted(() => ({
   lastSessionId: undefined as string | undefined,
 }));
 
-vi.mock('@/lib/agent-sessions', () => sessionApi);
+vi.mock('@/lib/agent-sessions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/agent-sessions')>();
+  return {
+    ...actual,
+    ...sessionApi,
+  };
+});
 vi.mock('@/lib/agent-context-store', () => contextStore);
 
-vi.mock('@/components/agent/SessionSwitcher', () => ({
-  SessionSwitcher: ({ activeSessionId, onSessionChange }: {
+vi.mock('@/components/workspace/SidebarProjectsPanel', () => ({
+  SidebarProjectsPanel: ({ activeSessionId, onSelectAgentSession }: {
     activeSessionId: string;
-    onSessionChange: (sessionId: string) => Promise<void>;
+    onSelectAgentSession: (sessionId: string) => Promise<void>;
   }) => (
-    <button type="button" onClick={() => void onSessionChange('design')}>
+    <button type="button" onClick={() => void onSelectAgentSession('design')}>
       session:{activeSessionId}
     </button>
   ),

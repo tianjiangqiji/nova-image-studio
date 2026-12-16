@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowRight, ChevronLeft, ChevronRight, Download, Frame, PanelLeftOpen, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Bot, ChevronLeft, ChevronRight, Download, Frame, PanelLeftOpen, Pencil, Plus, Trash2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { HitokotoLine } from "@/components/HitokotoLine";
 import { CanvasEditor } from "./CanvasEditor";
+import { CanvasProjectAgent } from "./CanvasProjectAgent";
 import { CanvasThumbnail } from "./components/canvas-thumbnail";
 import { useCanvasStore } from "./stores/use-canvas-store";
 import { exportCanvasProjects, importCanvasProjectsFromZip } from "./utils/canvas-export";
@@ -22,11 +23,26 @@ type CanvasWorkspaceProps = {
   showToast: (message: string, type: "success" | "error" | "info") => void;
   showPromptGallery?: boolean;
   agentTask?: AgentWorkbenchBinding;
+  onOpenEditor?: (task: AgentWorkbenchBinding) => void;
+  selectedProjectId?: string | null;
+  onSelectProjectId?: (id: string | null) => void;
+  onOpenAllProjects?: () => void;
 };
 
 type SortMode = "updated" | "created" | "name";
 
-export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode, showToast, showPromptGallery, agentTask }: CanvasWorkspaceProps) {
+export function CanvasWorkspace({
+  wideMode,
+  onConfigureApiKey,
+  onEnableWideMode,
+  showToast,
+  showPromptGallery,
+  agentTask,
+  onOpenEditor,
+  selectedProjectId,
+  onSelectProjectId,
+  onOpenAllProjects,
+}: CanvasWorkspaceProps) {
   const { locale, t } = useI18n();
   const intlLocale = getIntlLocale(locale);
   const sortOptions: { value: SortMode; label: string }[] = [
@@ -41,7 +57,15 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
   const deleteProjects = useCanvasStore((state) => state.deleteProjects);
   const importProject = useCanvasStore((state) => state.importProject);
 
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [internalProjectId, setInternalProjectId] = useState<string | null>(null);
+  const activeProjectId = selectedProjectId !== undefined ? selectedProjectId : internalProjectId;
+  const setActiveProjectId = (next: string | null | ((current: string | null) => string | null)) => {
+    const resolved = typeof next === "function" ? next(activeProjectId) : next;
+    if (onSelectProjectId) onSelectProjectId(resolved);
+    else setInternalProjectId(resolved);
+  };
+  const [agentOpen, setAgentOpen] = useState(true);
+  const [agentWidth, setAgentWidth] = useState(400);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -108,6 +132,8 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
     return list;
   }, [locale, projects, sortMode]);
 
+  const activeCanvasSessionId = activeProjectId ? `canvas:${activeProjectId}` : "";
+
   const formatRelativeTime = (value: string) => {
     const time = Date.parse(value);
     if (!Number.isFinite(time)) return "";
@@ -152,9 +178,40 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
   }
 
   if (activeProjectId) {
+    const activeProject = projects.find((project) => project.id === activeProjectId);
     return (
-      <div className="relative h-full min-h-[70vh] w-full overflow-hidden rounded-2xl border border-border bg-card">
-        <CanvasEditor projectId={activeProjectId} onBack={() => setActiveProjectId(null)} onRequireApiKey={onConfigureApiKey} showToast={showToast} showPromptGallery={showPromptGallery} agentTask={agentTask && taskProjects[agentTask.task.id] === activeProjectId ? agentTask : undefined} importedTaskIds={importedTaskIds} />
+      <div className="flex h-full min-h-[70vh] w-full overflow-hidden bg-background">
+        <div className="relative min-w-0 flex-1">
+          <CanvasEditor projectId={activeProjectId} onBack={() => setActiveProjectId(null)} onRequireApiKey={onConfigureApiKey} showToast={showToast} showPromptGallery={showPromptGallery} agentTask={agentTask && taskProjects[agentTask.task.id] === activeProjectId ? agentTask : undefined} importedTaskIds={importedTaskIds} hideFloatingHeader={Boolean(onSelectProjectId)} />
+          {!agentOpen && (
+            <Button type="button" className="absolute right-4 top-4 z-30 gap-2 shadow-lg" size="sm" onClick={() => setAgentOpen(true)}>
+              <Bot className="size-4" />画布 Agent
+            </Button>
+          )}
+        </div>
+        {agentOpen && activeProject && (
+          <aside className="relative hidden h-full shrink-0 border-l border-border/80 bg-[#111114] xl:block" style={{ width: agentWidth }}>
+            <div
+              className="absolute -left-1 inset-y-0 z-40 w-2 cursor-col-resize transition-colors hover:bg-primary/50"
+              title="拖动调整 Agent 宽度，双击复原"
+              onDoubleClick={() => setAgentWidth(400)}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                const startX = event.clientX;
+                const startWidth = agentWidth;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const move = (moveEvent: PointerEvent) => setAgentWidth(Math.max(340, Math.min(680, startWidth + startX - moveEvent.clientX)));
+                const up = () => {
+                  window.removeEventListener('pointermove', move);
+                  window.removeEventListener('pointerup', up);
+                };
+                window.addEventListener('pointermove', move);
+                window.addEventListener('pointerup', up, { once: true });
+              }}
+            />
+            <CanvasProjectAgent key={activeCanvasSessionId} project={activeProject} sessionId={activeCanvasSessionId} onClose={() => setAgentOpen(false)} />
+          </aside>
+        )}
       </div>
     );
   }
@@ -235,10 +292,14 @@ export function CanvasWorkspace({ wideMode, onConfigureApiKey, onEnableWideMode,
               <Upload size={13} />
               {t("canvas.import")}
             </button>
-            <span className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onOpenAllProjects?.()}
+              className="flex items-center gap-1 transition-colors hover:text-foreground"
+            >
               {t("canvas.homeAll")}
               <ArrowRight size={14} />
-            </span>
+            </button>
           </div>
 
           {!ready ? (

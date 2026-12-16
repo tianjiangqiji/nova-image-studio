@@ -1,7 +1,7 @@
 {
   "apiVersion": 1,
   "id": "yaoxing",
-  "name": "Nova Space",
+  "name": "遥星创悦",
   "version": "1.0.1",
   "kind": "provider",
   "capabilities": [
@@ -10,8 +10,8 @@
     "video"
   ],
   "mode": "script",
-  "description": "Nova Space 自营模型网关，直连 GPT-Image 2.6、Seedance 2.5、Wan 3、Muse、Magi 与 DeepSeek 系列模型",
-  "author": "Nova Space",
+  "description": "遥星创悦自营模型网关，直连 GPT-Image 2.6、Seedance 2.5、Wan 3、Muse、Magi 与 DeepSeek 系列模型",
+  "author": "遥星创悦",
   "homepage": "https://www.yaoxingai.best",
   "outputs": [
     "text",
@@ -20,7 +20,7 @@
   ],
   "credential": {
     "source": "client",
-    "label": "Nova Space API Key",
+    "label": "遥星创悦 API Key",
     "defaultBaseUrl": "https://www.yaoxingai.best",
     "baseUrlEditable": false,
     "helpUrl": "https://www.yaoxingai.best/console/token"
@@ -34,7 +34,7 @@
   "sponsor": {
     "priority": 0,
     "badge": "官方直连",
-    "summary": "Nova Space 自营网关：GPT-Image 2.6 系列出图、Seedance 2.5 / Wan 3 / Muse / Magi 视频生成、DeepSeek V4 文本对话，一个密钥全站可用。",
+    "summary": "遥星创悦自营网关：GPT-Image 2.6 系列出图、Seedance 2.5 / Wan 3 / Muse / Magi 视频生成、DeepSeek V4 文本对话，一个密钥全站可用。",
     "highlights": [
       "图像：GPT-Image 2.6 / 2.6 Flare / 2.6 Sunburst / 2.5 / 2（OpenAI 协议，支持参考图与高级参数）",
       "视频：Seedance 2.5 / 2.5 Fast、Wan 3 T、Muse Video、Magi 2、Omni 1.2 Flash，统一 OpenAI Video 协议",
@@ -42,12 +42,12 @@
     ],
     "perks": {
       "title": "控制台令牌",
-      "description": "登录Nova Space 控制台创建令牌后，可在「模型配置」用于对话/出图，并在「插件」配置视频密钥",
+      "description": "登录遥星创悦控制台创建令牌后，可在「模型配置」用于对话/出图，并在「插件」配置视频密钥",
       "url": "https://www.yaoxingai.best/console/token"
     },
     "links": [
       {
-        "label": "Nova Space 控制台",
+        "label": "遥星创悦控制台",
         "url": "https://www.yaoxingai.best"
       },
       {

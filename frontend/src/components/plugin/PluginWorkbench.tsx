@@ -1,14 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Loader2, PackageOpen, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowUp, Film, Image as ImageIcon, ImagePlus, Loader2, Music, PackageOpen, RotateCcw, Sparkles, Upload, Video, X } from 'lucide-react';
+import type { StudioMode } from '@/components/workspace/StudioModeSwitch';
+import { AgentAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
+import { PromptOptimizeDialog } from '@/components/PromptOptimizeDialog';
+import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { streamPromptOptimize, type StreamPromptOptimizeHandle } from '@/lib/prompt-optimize-client';
+import { getAssetBlob, type ImageAsset } from '@/lib/asset-store';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { SchemaToolbar, SchemaIcon } from '@/components/plugin/SchemaToolbar';
-import { SchemaMediaField } from '@/components/plugin/SchemaMediaField';
 import { PluginTotalPrice } from '@/components/plugin/PluginPriceTag';
 import { PluginEmptyState } from '@/components/plugin/PluginEmptyState';
 import { PluginPicker } from '@/components/plugin/PluginPicker';
@@ -49,7 +54,7 @@ import {
   type PluginField,
   type VideoInstalledPlugin,
 } from '@/lib/plugin-schema';
-import { describeRejections, getMediaConfig, selectFiles } from '@/lib/plugin-media-config';
+import { describeRejections, formatBytes, getAcceptAttribute, getMediaConfig, selectFiles } from '@/lib/plugin-media-config';
 import { compressImageToWebp } from '@/lib/image-compress';
 import { startPluginJob, type PendingMedia } from '@/lib/plugin-upload-runner';
 import type { PluginJob, PluginParamChip } from '@/lib/plugin-job-store';
@@ -58,10 +63,14 @@ import { loadWorkbenchDraft, saveWorkbenchDraft } from '@/lib/workbench-task-dra
 
 interface PluginWorkbenchProps {
   wideMode?: boolean;
+  studioMode?: StudioMode;
+  onSwitchStudioMode?: (mode: StudioMode) => void;
   onConfigureCredential?: () => void;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob?: PluginJob | null;
   agentTask?: AgentWorkbenchBinding;
+  skillPromptDraft?: { id: number; prompt: string } | null;
+  onJobStarted?: (jobId: string) => void;
 }
 
 /** 截断到上限，并回收被丢弃项的本地预览地址（切档位会缩小名额） */
@@ -87,10 +96,14 @@ function findPromptField(plugin: InstalledPlugin): PluginField | undefined {
 
 export function PluginWorkbench({
   wideMode = false,
+  studioMode = 'video',
+  onSwitchStudioMode,
   onConfigureCredential,
   showToast,
   initialJob,
   agentTask,
+  skillPromptDraft,
+  onJobStarted,
 }: PluginWorkbenchProps) {
   const { locale, t } = useI18n();
   const registry = useSyncExternalStore(
@@ -122,15 +135,25 @@ export function PluginWorkbench({
 
   if (loading && plugins.length === 0) {
     return (
-      <div className="flex items-center justify-center rounded-2xl border border-border bg-card p-12 text-sm text-muted-foreground">
-        <Loader2 className="mr-2 size-4 animate-spin" />
-        {t('plugins.loadingInstalled')}
+      <div className="nova-composer studio-composer nova-blur-in">
+        <div className="flex flex-1 items-center justify-center p-10 text-sm text-muted-foreground">
+          <Loader2 className="mr-2 size-4 animate-spin" />
+          {t('plugins.loadingInstalled')}
+        </div>
       </div>
     );
   }
 
   if (!plugin) {
-    return <PluginEmptyState registry={registry} />;
+    return (
+      <PluginEmptyState
+        registry={registry}
+        onRetry={() => {
+          setLoading(true);
+          void loadPluginRegistry(true).finally(() => setLoading(false));
+        }}
+      />
+    );
   }
 
   return (
@@ -139,6 +162,8 @@ export function PluginWorkbench({
       plugin={plugin}
       plugins={plugins}
       wideMode={wideMode}
+      studioMode={studioMode}
+      onSwitchStudioMode={onSwitchStudioMode}
       onSelectPlugin={id => {
         setPickedPluginId(id);
         if (taskKey) localStorage.setItem(`nova-plugin-choice:${taskKey}`, id);
@@ -148,6 +173,8 @@ export function PluginWorkbench({
       showToast={showToast}
       initialJob={initialJob && initialJob.pluginId === plugin.id ? initialJob : null}
       agentTask={agentTask}
+      skillPromptDraft={skillPromptDraft}
+      onJobStarted={onJobStarted}
     />
   );
 }
@@ -156,11 +183,15 @@ interface PluginFormProps {
   plugin: VideoInstalledPlugin;
   plugins: VideoInstalledPlugin[];
   wideMode: boolean;
+  studioMode?: StudioMode;
+  onSwitchStudioMode?: (mode: StudioMode) => void;
   onSelectPlugin: (id: string) => void;
   onConfigureCredential?: () => void;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob: PluginJob | null;
   agentTask?: AgentWorkbenchBinding;
+  skillPromptDraft?: { id: number; prompt: string } | null;
+  onJobStarted?: (jobId: string) => void;
 }
 
 /**
@@ -174,11 +205,15 @@ function PluginForm({
   plugin,
   plugins,
   wideMode,
+  studioMode = 'video',
+  onSwitchStudioMode,
   onSelectPlugin,
   onConfigureCredential,
   showToast,
   initialJob,
   agentTask,
+  skillPromptDraft,
+  onJobStarted,
 }: PluginFormProps) {
   const { locale, t } = useI18n();
   const schema = plugin.uiSchema;
@@ -491,8 +526,9 @@ function PluginForm({
         submitLock.current = true;
         setSubmitting(true);
       }
+      const submittedJob = { ...job, createdAt: new Date().toISOString() };
       startPluginJob({
-        job: { ...job, createdAt: new Date().toISOString() },
+        job: submittedJob,
         items,
         parallelCount,
         buildPayload: () => ({
@@ -504,7 +540,8 @@ function PluginForm({
           fields: submitFields,
         }),
       });
-      agentTask?.onUpdate({ status: 'running', resourceId: job.id, error: undefined, result: undefined });
+      onJobStarted?.(submittedJob.id);
+      agentTask?.onUpdate({ status: 'running', resourceId: submittedJob.id, error: undefined, result: undefined });
 
       // 素材已交给 runner，清空表单并回收本地预览地址。
       for (const item of items) URL.revokeObjectURL(item.previewUrl);
@@ -518,12 +555,124 @@ function PluginForm({
     };
     pendingRef.current = true;
     setPending({ summary, submit });
-  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
+  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, onJobStarted, parallelCount, plugin, promptField, schema, showToast, t]);
 
   const body = bodyEntries(schema);
+  const activePromptField = promptField;
+  const promptMaxLength = activePromptField?.maxLength || 0;
+  const promptValue = activePromptField ? String(fields[activePromptField.key] ?? '') : '';
+  const visibleMediaFields = mediaFields.filter(entry => body.includes(entry.field.key));
+  const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const mediaInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [assetPickerSlot, setAssetPickerSlot] = useState<{ key: string; maxCount: number } | null>(null);
+  const [optimizeOpen, setOptimizeOpen] = useState(false);
+  const [optimizedText, setOptimizedText] = useState('');
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeError, setOptimizeError] = useState<string | null>(null);
+  const optimizeHandleRef = useRef<StreamPromptOptimizeHandle | null>(null);
+
+  useEffect(() => () => {
+    optimizeHandleRef.current?.abort();
+  }, []);
+
+  const handleOptimize = useCallback(() => {
+    if (!activePromptField) return;
+    const textModel = getDefaultConfiguredTextModel('promptOptimize');
+    if (!textModel?.apiKey || !textModel.baseUrl || !textModel.modelId) {
+      showToast?.(t('errors.configureDefaultTextModel'), 'error');
+      onConfigureCredential?.();
+      return;
+    }
+    const currentPrompt = String(fields[activePromptField.key] ?? '').trim();
+    if (!currentPrompt) return;
+
+    optimizeHandleRef.current?.abort();
+    setOptimizedText('');
+    setOptimizeError(null);
+    setOptimizing(true);
+    setOptimizeOpen(true);
+
+    const handle = streamPromptOptimize(
+      { apiKey: textModel.apiKey, model: textModel.id, mode: 'video', prompt: currentPrompt },
+      {
+        onDelta(token) { setOptimizedText(prev => prev + token); },
+        onDone() { setOptimizing(false); },
+        onError(err) { setOptimizeError(err.message); setOptimizing(false); },
+      },
+      textModel.baseUrl,
+    );
+    optimizeHandleRef.current = handle;
+  }, [activePromptField, fields, onConfigureCredential, showToast, t]);
+
+  const handleOptimizeCancel = useCallback(() => {
+    optimizeHandleRef.current?.abort();
+    optimizeHandleRef.current = null;
+    setOptimizing(false);
+    setOptimizedText('');
+    setOptimizeError(null);
+  }, []);
+
+  const handleOptimizeAccept = useCallback(() => {
+    if (activePromptField && optimizedText) {
+      const next = promptMaxLength > 0 ? optimizedText.slice(0, promptMaxLength) : optimizedText;
+      handleFieldChange(activePromptField.key, next);
+    }
+    optimizeHandleRef.current = null;
+    setOptimizedText('');
+    setOptimizeError(null);
+  }, [activePromptField, handleFieldChange, optimizedText, promptMaxLength]);
+
+  const handleImportAssetsForSlot = async (assets: ImageAsset[]) => {
+    if (!assetPickerSlot || assets.length === 0) return;
+    const { key, maxCount } = assetPickerSlot;
+    setAssetPickerSlot(null);
+    const files: File[] = [];
+    for (const asset of assets) {
+      try {
+        const blob = await getAssetBlob(asset.id);
+        if (!blob) continue;
+        files.push(new File([blob], asset.name || `${asset.id}.png`, { type: asset.mimeType || blob.type || 'image/png' }));
+      } catch {
+        // Ignore single broken blob
+      }
+    }
+    if (files.length > 0) {
+      await handleFilesPick(key, 'images', maxCount, files);
+    }
+  };
+
+  useEffect(() => {
+    if (!skillPromptDraft || !activePromptField) return;
+    handleFieldChange(
+      activePromptField.key,
+      promptMaxLength > 0 ? skillPromptDraft.prompt.slice(0, promptMaxLength) : skillPromptDraft.prompt,
+    );
+    promptTextareaRef.current?.focus();
+    promptTextareaRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skillPromptDraft]);
+
+  const handleComposerDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragOver(false);
+    const dropped = Array.from(event.dataTransfer.files || []);
+    if (dropped.length === 0) return;
+    const kindToMime: Record<MediaKind, string> = { images: 'image/', videos: 'video/', audios: 'audio/' };
+    for (const entry of visibleMediaFields) {
+      const kind = (entry.field.kind || 'images') as MediaKind;
+      const matched = dropped.filter(file => file.type.startsWith(kindToMime[kind]));
+      if (matched.length > 0) {
+        void handleFilesPick(entry.field.key, kind, entry.maxCount, matched);
+      }
+    }
+  };
+
+  const hasAnyMedia = visibleMediaFields.some(entry => (media[entry.field.key]?.length ?? 0) > 0);
+  const submitDisabled = !draftReady || submitting || agentTask?.task.status === 'running' || !check.ok || Boolean(compressingSlot);
 
   return (
-    <div className={cn('flex flex-col gap-4', wideMode && 'xl:min-h-full')}>
+    <div className="w-full space-y-2">
       {pending && (
         <GenerationConfirmDialog
           summary={pending.summary}
@@ -540,31 +689,18 @@ function PluginForm({
         />
       )}
       {draftSaveError && <p role="alert">{t('agent.workbench.saveFailed')}</p>}
+
       <div
-        className={cn(
-          'space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5',
-          // 宽屏下卡片撑满高度，主提示词吃掉剩余空间，和右侧历史卡片上下对齐
-          wideMode && 'xl:flex xl:min-h-full xl:flex-1 xl:flex-col xl:gap-4 xl:space-y-0',
-        )}
+        onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={handleComposerDrop}
+        className={cn('nova-composer studio-composer nova-blur-in', isDragOver && 'ring-2 ring-primary/40')}
       >
-        <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
-
-        <SchemaToolbar
-          plugin={plugin}
-          facets={facets}
-          fields={fields}
-          model={model}
-          onFacetChange={handleFacetChange}
-          onFieldChange={handleFieldChange}
-          parallelCount={parallelCount}
-          onParallelChange={setParallelCount}
-        />
-
         {!credential.apiKey && (
           <button
             type="button"
             onClick={onConfigureCredential}
-            className="flex w-full items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-400"
+            className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-400"
           >
             <PackageOpen className="size-3.5 shrink-0" />
             <span>
@@ -573,99 +709,255 @@ function PluginForm({
           </button>
         )}
 
-        {/* 素材区：显示哪些槽、每槽几个名额，全部由 schema + 当前 facet 求出 */}
-        {mediaFields.length > 0 && (
-          <div className="space-y-3 rounded-2xl border border-border/50 bg-muted/30 p-3.5">
-            {mediaFields
-              .filter(entry => body.includes(entry.field.key))
-              .map(entry => (
-                <SchemaMediaField
-                  key={entry.field.key}
-                  field={entry.field}
-                  maxCount={entry.maxCount}
-                  required={entry.required}
-                  items={media[entry.field.key] || []}
-                  busy={compressingSlot === entry.field.key}
-                  onPick={files => void handleFilesPick(
-                    entry.field.key,
-                    (entry.field.kind || 'images') as MediaKind,
-                    entry.maxCount,
-                    files,
+        {visibleMediaFields.length > 0 && (
+          <div className="nova-composer-attachments">
+            {visibleMediaFields.map(entry => {
+              const kind = (entry.field.kind || 'images') as MediaKind;
+              const items = media[entry.field.key] || [];
+              const busy = compressingSlot === entry.field.key;
+              const Icon = kind === 'videos' ? Video : kind === 'audios' ? Music : ImageIcon;
+              const label = entry.field.label || entry.field.key;
+              return (
+                <div key={entry.field.key} className="inline-flex items-center">
+                  <input
+                    ref={el => { mediaInputRefs.current[entry.field.key] = el; }}
+                    type="file"
+                    accept={getAcceptAttribute(kind)}
+                    multiple={entry.maxCount > 1}
+                    className="hidden"
+                    onChange={event => {
+                      const picked = Array.from(event.target.files ?? []);
+                      if (picked.length > 0) void handleFilesPick(entry.field.key, kind, entry.maxCount, picked);
+                      event.target.value = '';
+                    }}
+                  />
+                  {kind === 'images' ? (
+                    <div
+                      className={cn(
+                        'studio-split-attach',
+                        (busy || items.length >= entry.maxCount) && 'opacity-45 pointer-events-none',
+                      )}
+                      title={entry.field.hint || label}
+                    >
+                      <div className="studio-split-attach-base">
+                        {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5" />}
+                        <span>{label}</span>
+                        <span className={cn(
+                          'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums',
+                          items.length > 0 ? 'bg-primary/15 font-semibold text-primary' : 'bg-foreground/[0.06] text-muted-foreground',
+                        )}>
+                          {items.length}/{entry.maxCount}
+                        </span>
+                      </div>
+                      <div className="studio-split-attach-actions">
+                        <button
+                          type="button"
+                          onClick={() => mediaInputRefs.current[entry.field.key]?.click()}
+                          disabled={busy || items.length >= entry.maxCount}
+                          title="本地上传参考图"
+                        >
+                          <Upload className="size-3" />
+                          <span>上传</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAssetPickerSlot({ key: entry.field.key, maxCount: entry.maxCount })}
+                          disabled={busy || items.length >= entry.maxCount}
+                          title="从素材库导入"
+                        >
+                          <ImagePlus className="size-3" />
+                          <span>素材库</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="studio-attach-pill"
+                      disabled={busy || items.length >= entry.maxCount}
+                      onClick={() => mediaInputRefs.current[entry.field.key]?.click()}
+                      title={entry.field.hint || label}
+                    >
+                      {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5" />}
+                      <span>{label}</span>
+                      <span className={cn(
+                        'rounded-full px-1.5 py-0.5 text-[10px] tabular-nums',
+                        items.length > 0 ? 'bg-primary/15 font-semibold text-primary' : 'bg-foreground/[0.06] text-muted-foreground',
+                      )}>
+                        {items.length}/{entry.maxCount}
+                      </span>
+                    </button>
                   )}
-                  onRemove={index => handleRemoveMedia(entry.field.key, index)}
-                />
-              ))}
+                </div>
+              );
+            })}
+
+            {hasAnyMedia && (
+              <div className="flex w-full flex-wrap items-center gap-2 pt-1.5">
+                {visibleMediaFields.flatMap(entry => {
+                  const kind = (entry.field.kind || 'images') as MediaKind;
+                  const items = media[entry.field.key] || [];
+                  return items.map((item, index) => (
+                    kind === 'images' ? (
+                      <div key={item.id} className="group relative size-12 shrink-0 overflow-hidden rounded-lg border border-border bg-black">
+                        <img src={item.previewUrl} alt={item.file.name} className="size-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMedia(entry.field.key, index)}
+                          aria-label={t('plugins.mediaField.removeFileAria', { name: item.file.name })}
+                          className="absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-destructive group-hover:opacity-100"
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div key={item.id} className="flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-xs">
+                        {kind === 'videos' ? <Film className="size-3 text-blue-400" /> : <Music className="size-3 text-emerald-400" />}
+                        <span className="max-w-[9rem] truncate font-mono text-[11px]">{item.file.name}</span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMedia(entry.field.key, index)}
+                          aria-label={t('plugins.mediaField.removeFileAria', { name: item.file.name })}
+                          className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-destructive"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    )
+                  ));
+                })}
+              </div>
+            )}
           </div>
         )}
 
-        {/* 文本与开关字段。宽屏下主提示词吃掉剩余高度 */}
-        {body.map(key => {
-          const field = findField(schema, key);
-          if (!field || field.type === 'media') return null;
-          if (field.type !== 'text' && field.type !== 'textarea' && field.type !== 'switch') return null;
-          if (!isFieldVisible(field, buildScope(facets, fields))) return null;
-          if (field.type === 'switch') {
-            return (
-              <SwitchFieldControl
-                key={field.key}
-                field={field}
-                value={fields[field.key] === true}
-                onChange={value => handleFieldChange(field.key, value)}
-              />
-            );
-          }
-          const isPrompt = promptField?.key === field.key;
-          return (
-            <TextFieldControl
-              key={field.key}
-              field={field}
-              value={String(fields[field.key] ?? '')}
-              stretch={isPrompt && wideMode}
-              onChange={value => handleFieldChange(field.key, value)}
+        {activePromptField && (
+          <div className="nova-composer-text">
+            <Textarea
+              ref={promptTextareaRef}
+              value={promptValue}
+              onChange={event => {
+                const raw = event.target.value;
+                handleFieldChange(activePromptField.key, promptMaxLength > 0 ? raw.slice(0, promptMaxLength) : raw);
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && (event.shiftKey || event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  if (!submitDisabled) handleSubmit();
+                }
+              }}
+              placeholder={activePromptField.placeholder || t('plugins.startGenerate')}
+              rows={3}
+              className="min-h-[68px] max-h-44 flex-1 resize-none border-0 bg-transparent px-0 py-1 text-[15px] leading-[26px] placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0"
             />
-          );
-        })}
+            <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-lg text-muted-foreground hover:text-foreground"
+                onClick={handleOptimize}
+                disabled={!promptValue.trim() || optimizing}
+                title={t('imageGen.optimizePromptTitle')}
+              >
+                <Sparkles className="h-4 w-4" />
+              </Button>
+              {promptValue.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  onClick={() => handleFieldChange(activePromptField.key, '')}
+                  title={t('plugins.clearField')}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
-        {/* 提交栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3">
-          {/* 插件没申报价格时整行不出现，留一个「预估计费：」空标签更像故障 */}
-          {model && cost !== null ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>{t('plugins.estimatedCost')}</span>
+        {body.some(key => {
+          const field = findField(schema, key);
+          return field && field.key !== activePromptField?.key && (field.type === 'text' || field.type === 'textarea' || field.type === 'switch') && isFieldVisible(field, buildScope(facets, fields));
+        }) && (
+          <div className="space-y-2 px-4 pb-2">
+            {body.map(key => {
+              const field = findField(schema, key);
+              if (!field || field.key === activePromptField?.key || field.type === 'media') return null;
+              if (field.type !== 'text' && field.type !== 'textarea' && field.type !== 'switch') return null;
+              if (!isFieldVisible(field, buildScope(facets, fields))) return null;
+              if (field.type === 'switch') {
+                return (
+                  <SwitchFieldControl
+                    key={field.key}
+                    field={field}
+                    value={fields[field.key] === true}
+                    onChange={value => handleFieldChange(field.key, value)}
+                  />
+                );
+              }
+              return (
+                <TextFieldControl
+                  key={field.key}
+                  field={field}
+                  value={String(fields[field.key] ?? '')}
+                  stretch={false}
+                  onChange={value => handleFieldChange(field.key, value)}
+                />
+              );
+            })}
+          </div>
+        )}
+
+        <div className="nova-composer-toolbar studio-pill-controls">
+          <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
+          <SchemaToolbar
+            plugin={plugin}
+            facets={facets}
+            fields={fields}
+            model={model}
+            onFacetChange={handleFacetChange}
+            onFieldChange={handleFieldChange}
+            parallelCount={parallelCount}
+            onParallelChange={setParallelCount}
+          />
+          {model && cost !== null && (
+            <div className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
               <PluginTotalPrice plugin={plugin} modelId={model} cost={cost} parallelCount={parallelCount} />
             </div>
-          ) : (
-            <span />
           )}
-
-          <Button
+          <button
             type="button"
-            variant="default"
-            size="default"
-            disabled={!draftReady || submitting || agentTask?.task.status === 'running' || !check.ok || Boolean(compressingSlot)}
+            className="nova-send ml-auto shrink-0"
+            disabled={submitDisabled}
             onClick={handleSubmit}
-            title={check.reason ?? undefined}
-            className="h-10 rounded-xl px-6 text-xs font-bold shadow-md shadow-primary/20 transition-all hover:scale-[1.01] sm:text-sm"
+            title={check.reason ?? t('plugins.startGenerate')}
           >
-            {compressingSlot ? (
-              <>
-                <Loader2 className="mr-2 size-4 animate-spin" />
-                {t('plugins.processingMedia')}
-              </>
-            ) : (
-              <>
-                <Sparkles className="mr-2 size-4" />
-                {t('plugins.startGenerate')}{parallelCount > 1 ? ` ×${parallelCount}` : ''}
-              </>
-            )}
-          </Button>
+            {compressingSlot ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+          </button>
         </div>
-
-        <p className="text-[11px] text-muted-foreground/80">
-          {t('plugins.currentCombo')}{buildParamSummary(plugin, facets, fields).map(chip => chip.value).join(' · ')}
-          {model && <span className="ml-1 font-mono opacity-70">({model})</span>}
-        </p>
       </div>
+
+      <PromptOptimizeDialog
+        open={optimizeOpen}
+        onOpenChange={(open) => { if (!open) handleOptimizeCancel(); setOptimizeOpen(open); }}
+        originalPrompt={promptValue}
+        optimizedPrompt={optimizedText}
+        loading={optimizing}
+        error={optimizeError}
+        onAccept={handleOptimizeAccept}
+        onCancel={handleOptimizeCancel}
+      />
+
+      <AgentAssetPickerDialog
+        open={Boolean(assetPickerSlot)}
+        maxSelected={assetPickerSlot ? Math.max(1, assetPickerSlot.maxCount - (media[assetPickerSlot.key]?.length ?? 0)) : 1}
+        onOpenChange={(open) => { if (!open) setAssetPickerSlot(null); }}
+        onConfirm={(assets) => void handleImportAssetsForSlot(assets)}
+      />
     </div>
   );
 }

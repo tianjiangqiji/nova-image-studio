@@ -22,10 +22,9 @@ vi.mock('@/lib/plugin-registry-client', () => {
 });
 vi.mock('@/components/plugin/SchemaToolbar', () => ({
   SchemaIcon: () => null,
-  SchemaToolbar: ({ onFacetChange }: { onFacetChange: (key: string, value: string) => void }) => <button onClick={() => onFacetChange('tier', 'b')}>switch model</button>,
-}));
-vi.mock('@/components/plugin/SchemaMediaField', () => ({
-  SchemaMediaField: ({ items, field }: { items: { file: File }[]; field: { key: string } }) => <div data-testid={`media-${field.key}`}>{items.map(item => item.file.name).join(',')}</div>,
+  SchemaToolbar: ({ model, onFacetChange }: { model?: string; onFacetChange: (key: string, value: string) => void }) => (
+    <button onClick={() => onFacetChange('tier', 'b')}>switch model ({model})</button>
+  ),
 }));
 vi.mock('@/lib/image-compress', () => ({ compressImageToWebp: async (file: File) => ({ file }) }));
 vi.mock('@/lib/plugin-upload-runner', () => ({ startPluginJob: vi.fn() }));
@@ -64,10 +63,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('restores the task prompt, selected model and media without affecting another task', async () => {
   const first = render(<PluginWorkbench agentTask={binding('one')} />);
-  await waitFor(() => expect(screen.getByTestId('media-images').textContent).toContain('source.png'));
+  await waitFor(() => expect(screen.getByAltText('source.png')).toBeTruthy());
   const prompt = screen.getByRole('textbox');
   fireEvent.change(prompt, { target: { value: 'edited' } });
-  fireEvent.click(screen.getByText('switch model'));
+  fireEvent.click(screen.getByText(/switch model/));
   await waitFor(() => expect(screen.getByText(/model-b/)).toBeTruthy());
   first.unmount();
   const other = render(<PluginWorkbench agentTask={binding('two')} />);
@@ -76,19 +75,21 @@ it('restores the task prompt, selected model and media without affecting another
   render(<PluginWorkbench agentTask={binding('one')} />);
   await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('edited'));
   expect(screen.getByText(/model-b/)).toBeTruthy();
-  expect(screen.getByTestId('media-images').textContent).toContain('source.png');
+  expect(screen.getByAltText('source.png')).toBeTruthy();
 });
 
 it('distributes images across slots and retains unassigned images in the draft', async () => {
   const task = binding('multiple');
   task.images = [0, 1, 2].map(index => ({ ...task.images[0], id: String(index), name: `${index}.png` }));
   const view = render(<PluginWorkbench agentTask={task} />);
-  await waitFor(() => expect(screen.getByTestId('media-last').textContent).toBe('1.png'));
-  expect(screen.getByTestId('media-images').textContent).toBe('0.png');
+  await waitFor(() => expect(screen.getByAltText('1.png')).toBeTruthy());
+  expect(screen.getByAltText('0.png')).toBeTruthy();
+  expect(screen.queryByAltText('2.png')).toBeNull();
   await waitFor(async () => expect(await loadWorkbenchDraft('plugin:["session","multiple","test"]')).toEqual(expect.objectContaining({ seedApplied: false, seedAppliedCount: 2 })));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBeTruthy());
   view.unmount();
   render(<PluginWorkbench agentTask={task} />);
-  await waitFor(() => expect(screen.getByTestId('media-last').textContent).toBe('1.png'));
-  expect(screen.getByTestId('media-images').textContent).toBe('0.png');
+  await waitFor(() => expect(screen.getByAltText('1.png')).toBeTruthy());
+  expect(screen.getByAltText('0.png')).toBeTruthy();
+  expect(screen.queryByAltText('2.png')).toBeNull();
 });

@@ -1,29 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import {
   ArrowUp,
   Bot,
   Brain,
   Check,
-  CloudUpload,
   Eraser,
   FileText,
   Globe,
+  Image as ImageIcon,
   ImagePlus,
   Layers,
   Loader2,
   Maximize,
-  PanelLeft,
   RectangleHorizontal,
   RefreshCw,
   RotateCcw,
   Save,
-  ScrollText,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Thermometer,
+  Upload,
   Video,
   X,
 } from 'lucide-react';
@@ -38,6 +38,7 @@ import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { AgentProposalCard } from '@/components/agent/AgentProposalCard';
 import { MemoizedAgentMessageBubble } from '@/components/agent/AgentMessageBubble';
 import { AgentInputEditor, type AgentInputEditorHandle } from '@/components/agent/AgentInputEditor';
+import { StudioModeSwitch, type StudioMode } from '@/components/workspace/StudioModeSwitch';
 import { AgentSkillHub } from '@/components/agent/AgentSkillHub';
 import { HitokotoLine } from '@/components/HitokotoLine';
 import type { NovaSkill } from '@/lib/nova-skills';
@@ -48,7 +49,7 @@ import { renderReasoning, renderMarkdown } from '@/lib/render-reasoning';
 import { handleMarkdownCodeCopyButtonClick } from '@/lib/markdown-code-copy';
 import { generateUUID } from '@/lib/uuid';
 import { prepareUploadImage, getOptimizationBadge } from '@/lib/upload-image-cache';
-import { useAgentChat, type PendingUpload, type AgentPhase } from '@/hooks/useAgentChat';
+import { useAgentChat, type PendingUpload, type AgentPhase, type AgentChatExtension } from '@/hooks/useAgentChat';
 import { MODEL_OPTIONS, type ModelId } from '@/lib/gemini-config';
 import { addTextAsset, getAssetBlob, type ImageAsset, type TextAsset } from '@/lib/asset-store';
 import type { OutputSize, AspectRatio } from '@/lib/job-store';
@@ -93,6 +94,7 @@ import { AgentWorkbenchCard, AgentWorkbenchDialog } from '@/components/agent/Age
 import { AgentTextModelControls } from '@/components/agent/AgentTextModelControls';
 import type { AgentWorkbenchBinding, AgentWorkbenchUpdate } from '@/lib/agent-workbench';
 import { updateAgentWorkbenchMessage } from '@/lib/agent-context-store';
+import { StudioEngineeringRail, type StudioRailTab } from '@/components/agent/StudioEngineeringRail';
 
 import { MAX_UPLOAD_SIZE_BYTES, MAX_VIDEO_UPLOAD_SIZE_BYTES } from '@/lib/constants';
 import { prepareVideoUpload } from '@/lib/video-upload';
@@ -117,7 +119,14 @@ interface AgentParamsSettings {
 
 interface AgentChatWorkspaceProps {
   activeSessionId: string;
+  title?: string;
+  extension?: AgentChatExtension;
+  sessionSwitcher?: ReactNode;
+  variant?: 'full' | 'panel';
+  onClosePanel?: () => void;
   wideMode?: boolean;
+  studioMode?: StudioMode;
+  onSwitchStudioMode?: (mode: StudioMode) => void;
   disabled?: boolean;
   onConfigureApiKey?: () => void;
   onToggleSidebar?: () => void;
@@ -140,7 +149,14 @@ function phaseLabel(phase: AgentPhase, describingVideo = false): string | null {
 
 export function AgentChatWorkspace({
   activeSessionId,
+  title = 'Agent',
+  extension,
+  sessionSwitcher,
+  variant = 'full',
+  onClosePanel,
   wideMode = false,
+  studioMode = 'agent',
+  onSwitchStudioMode,
   disabled = false,
   onConfigureApiKey,
   onToggleSidebar,
@@ -151,7 +167,9 @@ export function AgentChatWorkspace({
 }: AgentChatWorkspaceProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t: tr, locale } = useI18n();
-  const agent = useAgentChat(activeSessionId);
+  const agent = useAgentChat(activeSessionId, extension);
+  const [studioRailTab, setStudioRailTab] = useState<StudioRailTab>('prompts');
+  const [engineeringOpen, setEngineeringOpen] = useState(false);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [uploading, setUploading] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
@@ -653,32 +671,92 @@ export function AgentChatWorkspace({
     && lastMessageRole !== 'context-divider';
   const canClearContext = !agent.messageActionsDisabled && hasContextToClear;
 
-  // 右上角「系统与上下文」预览：系统指令全文 + 当前上下文统计 + 最近消息
-  const [contextView, setContextView] = useState<'current' | 'request'>('current');
-  const [contextOpen, setContextOpen] = useState(false);
-  const systemContext = contextOpen ? (() => {
+  // 右侧工程栏上下文查看与上下文工程共用同一份真实请求上下文统计。
+  const contextSnapshot = useMemo(() => {
     const modelCatalog = getCompleteImageModels(loadRegistry()).map(m => ({ id: m.id, name: m.name, maxOutputSize: m.maxOutputSize }));
     const active = prepareChatContext(agent.messages, agent.images);
     const catalog = active.catalog.map(img => ({ imgId: img.imgId, description: img.description, productKey: img.productKey, productName: img.productName }));
     const instructions = buildAgentSystemInstructions(catalog, modelCatalog, agent.cdpEnabled);
     const fitted = fitAgentHistoryToBudget(active.history, Math.max(0, AGENT_CONTEXT_TARGET_TOKENS - estimateAgentTokens(instructions)));
     return { instructions, tokens: fitted.estimatedTokens + estimateAgentTokens(instructions), messages: fitted.history, images: catalog.length };
-  })() : null;
+  }, [agent.messages, agent.images, agent.cdpEnabled]);
 
   const isEmpty = agent.messages.length === 0 && !agent.streamingText;
 
+  const uploadedImageCount = uploads.filter(u => !u.mimeType.startsWith('video/')).length;
+  const uploadedVideoCount = uploads.filter(u => u.mimeType.startsWith('video/')).length;
+  const uploadDisabled = busy || uploading || interactionDisabled;
+
   const composer = (
-      <div className={cn('nova-composer nova-blur-in agent-nova-composer', isDragOver && 'ring-2 ring-primary/40')}>
-        {uploads.length > 0 && (
-          <div className="nova-composer-attachments">
-            <AttachmentChips
-              files={uploads}
-              onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
-              sourceKind="agent"
-              sourceLabel={tr('agent.agentUploadSource')}
-            />
+      <div className={cn('nova-composer studio-composer nova-blur-in agent-nova-composer', isDragOver && 'ring-2 ring-primary/40')}>
+        <div className="nova-composer-attachments">
+          <div className="inline-flex items-center">
+            <div
+              className={cn(
+                'studio-split-attach',
+                uploadDisabled && 'opacity-45 pointer-events-none',
+              )}
+              title="传图"
+            >
+              <div className="studio-split-attach-base">
+                {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <ImageIcon className="size-3.5" />}
+                <span>传图</span>
+                {uploadedImageCount > 0 && (
+                  <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
+                    {uploadedImageCount}
+                  </span>
+                )}
+              </div>
+              <div className="studio-split-attach-actions">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadDisabled}
+                  title={tr('agent.uploadImage')}
+                >
+                  <Upload className="size-3" />
+                  <span>上传</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssetPickerOpen(true)}
+                  disabled={uploadDisabled}
+                  title={tr('agent.importImageAsset')}
+                >
+                  <ImagePlus className="size-3" />
+                  <span>素材库</span>
+                </button>
+              </div>
+            </div>
           </div>
-        )}
+
+          <button
+            type="button"
+            className="studio-attach-pill"
+            disabled={uploadDisabled}
+            onClick={() => videoInputRef.current?.click()}
+            title={tr('agent.uploadVideo')}
+          >
+            {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Video className="size-3.5" />}
+            <span>传视频</span>
+            {uploadedVideoCount > 0 && (
+              <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
+                {uploadedVideoCount}
+              </span>
+            )}
+          </button>
+
+          {uploads.length > 0 && (
+            <div className="flex w-full flex-wrap items-center gap-2 pt-1.5">
+              <AttachmentChips
+                files={uploads}
+                onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
+                sourceKind="agent"
+                sourceLabel={tr('agent.agentUploadSource')}
+              />
+            </div>
+          )}
+        </div>
         <div className="nova-composer-text">
           <input
             ref={fileInputRef}
@@ -704,86 +782,48 @@ export function AgentChatWorkspace({
             onSubmit={handleEditorSubmit}
             onInputChange={(hasContent) => setHasEditorContent(hasContent)}
           />
-          {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' ? (
-            <button
-              type="button"
-              className="nova-send shrink-0"
-              onClick={() => setStopConfirmOpen(true)}
-              title={tr('agent.stopBtn')}
-            >
-              <Square className="h-3.5 w-3.5" />
-            </button>
-          ) : (
-            <>
+          {!(agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating') && (
+            <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="shrink-0"
+                className="rounded-lg text-muted-foreground hover:text-foreground"
                 onClick={handleOptimize}
                 disabled={!hasEditorContent || interactionDisabled || busy}
                 title={tr('imageGen.optimizePromptTitle')}
               >
                 <Sparkles className="h-4 w-4" />
               </Button>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                className="shrink-0"
-                onClick={handleClearDraft}
-                disabled={!hasEditorContent && uploads.length === 0 || interactionDisabled}
-                title={tr('agent.clearInputTitle')}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-              <button
-                type="button"
-                className="nova-send shrink-0"
-                onClick={handleSend}
-                disabled={!canSend || interactionDisabled}
-                title={tr('agent.sendTitle')}
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-            </>
+              {(hasEditorContent || uploads.length > 0) && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  onClick={handleClearDraft}
+                  disabled={interactionDisabled}
+                  title={tr('agent.clearInputTitle')}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           )}
         </div>
 
-        {/* 第二行：上传、联网、意图识别 + 参数控件 */}
-        <div className="nova-composer-toolbar">
-          {/* 上传图片 */}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0 gap-1.5 text-muted-foreground"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={busy || uploading || interactionDisabled}
-            title={tr('agent.uploadImage')}
-          >
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
-            <span className="text-xs">{tr('agent.uploadImage')}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0 gap-1.5 text-muted-foreground"
-            onClick={() => videoInputRef.current?.click()}
-            disabled={busy || uploading || interactionDisabled}
-            title={tr('agent.uploadVideo')}
-          >
-            <Video className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.uploadVideo')}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="shrink-0 gap-1.5 text-muted-foreground"
-            onClick={() => setAssetPickerOpen(true)}
-            disabled={busy || uploading || interactionDisabled}
-            title={tr('agent.importImageAsset')}
-          >
-            <ImagePlus className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.imageAssetsBtn')}</span>
-          </Button>
+        {/* 第二行：模型选择、思考档位、工具按钮、上下文与发送 */}
+        <div className="nova-composer-toolbar studio-pill-controls">
+          {variant === 'full' && (
+            <AgentTextModelControls
+              models={agent.textModels}
+              modelId={agent.textModelId}
+              effectiveModel={agent.effectiveTextModel}
+              onModelChange={agent.setTextModelId}
+              effort={agent.reasoningEffort}
+              onEffortChange={agent.setReasoningEffort}
+              disabled={busy || interactionDisabled}
+              onConfigure={onConfigureApiKey}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -793,7 +833,7 @@ export function AgentChatWorkspace({
             title={tr('agent.importPromptAsset')}
           >
             <FileText className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.promptAssetsBtn')}</span>
+            <span className="hidden md:inline text-xs">提示词</span>
           </Button>
           <Button
             variant="ghost"
@@ -804,7 +844,7 @@ export function AgentChatWorkspace({
             title={tr('agent.savePromptAsset')}
           >
             <Save className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.savePromptBtn')}</span>
+            <span className="hidden md:inline text-xs">保存</span>
           </Button>
 
           {agent.agentSupportsWebSearch && (
@@ -822,7 +862,7 @@ export function AgentChatWorkspace({
               title={agent.webSearchEnabled ? tr('agent.webSearchOnTitle') : tr('agent.webSearchOffTitle')}
             >
               <Globe className="h-4 w-4" />
-              <span className="text-xs">{tr('agent.webSearchBtn')}</span>
+              <span className="hidden md:inline text-xs">联网</span>
             </Button>
           )}
 
@@ -831,7 +871,7 @@ export function AgentChatWorkspace({
             variant="outline"
             size="xs"
             className={cn(
-              'gap-1',
+              'gap-1 px-2.5',
               intentRecognition
                 ? 'border-primary/50 bg-primary/5 text-primary'
                 : 'border-destructive/30 bg-destructive/5 text-destructive'
@@ -840,14 +880,8 @@ export function AgentChatWorkspace({
             disabled={busy || interactionDisabled}
             title={intentRecognition ? tr('agent.intentOnTitle') : tr('agent.intentOffTitle')}
           >
-            <Brain className="h-3 w-3" />
-            {tr('agent.intentBtn')}
-            <span className={cn(
-              'ml-0.5 rounded-full px-1 text-[10px] font-medium',
-              intentRecognition ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'
-            )}>
-              {intentRecognition ? 'ON' : 'OFF'}
-            </span>
+            <Brain className="h-3.5 w-3.5" />
+            <span className="text-xs">{tr('agent.intentBtn')}</span>
           </Button>
 
           {/* 参数控件：意图识别关闭时显示 */}
@@ -1058,16 +1092,81 @@ export function AgentChatWorkspace({
               />
             </>
           )}
+
+          {variant === 'full' && (
+            <>
+              {canClearContext && (
+                <button
+                  type="button"
+                  className="nova-composer-tool"
+                  onClick={() => agent.clearContext()}
+                  title={tr('agent.clearContextTitle')}
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline text-xs">{tr('agent.clearContextBtn')}</span>
+                </button>
+              )}
+              {agent.images.length > 0 && (
+                <AgentImageGallery
+                  images={agent.images}
+                  sessionId={activeSessionId}
+                  onRedescribe={agent.redescribeImage}
+                />
+              )}
+              {(agent.messages.length > 0 || agent.images.length > 0) && (
+                <button
+                  type="button"
+                  className="nova-composer-tool"
+                  onClick={() => setClearDialogOpen(true)}
+                  title={tr('agent.resetSessionBtn')}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline text-xs">{tr('agent.resetSessionBtn')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="nova-composer-tool hidden lg:flex"
+                aria-pressed={engineeringOpen}
+                onClick={() => setEngineeringOpen(prev => !prev)}
+                title="提示词工程 & 上下文工程"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="text-xs">工程</span>
+              </button>
+            </>
+          )}
+
+          {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' ? (
+            <button
+              type="button"
+              className="nova-send ml-auto shrink-0"
+              onClick={() => setStopConfirmOpen(true)}
+              title={tr('agent.stopBtn')}
+            >
+              <Square className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nova-send ml-auto shrink-0"
+              onClick={handleSend}
+              disabled={!canSend || interactionDisabled}
+              title={tr('agent.sendTitle')}
+            >
+              <ArrowUp className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
   );
 
-  return (
+  const workspace = (
     <div
       ref={containerRef}
       className={cn(
         'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-        isEmpty ? 'rounded-none border-0 bg-transparent' : 'rounded-2xl border border-border bg-card/60',
+        isEmpty || variant === 'panel' ? 'rounded-none border-0 bg-transparent' : 'rounded-2xl border border-border bg-card/60',
         wideMode && 'w-full'
       )}
       onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
@@ -1078,119 +1177,61 @@ export function AgentChatWorkspace({
         void handleFiles(e.dataTransfer.files);
       }}
     >
-      <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-2.5', !isEmpty && 'border-b border-border')}>
-        <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
-          {onToggleSidebar && (
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              className="md:hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground active:scale-95 transition-all -ml-1 mr-0.5"
-              aria-label={tr('agent.openSessionsAria')}
-              title={tr('agent.switchSessionTitle')}
-            >
-              <PanelLeft className="h-4 w-4 text-primary" />
-            </button>
-          )}
-          <Bot className="h-4 w-4 text-primary" />
-          Agent
-        </div>
-        <AgentTextModelControls
-          models={agent.textModels}
-          modelId={agent.textModelId}
-          effectiveModel={agent.effectiveTextModel}
-          onModelChange={agent.setTextModelId}
-          effort={agent.reasoningEffort}
-          onEffortChange={agent.setReasoningEffort}
-          disabled={busy || interactionDisabled}
-          onConfigure={onConfigureApiKey}
-        />
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-          <Popover open={contextOpen} onOpenChange={setContextOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="gap-1 text-muted-foreground"
-                title={tr('agent.systemContextTitle')}
-              >
-                <ScrollText className="h-3.5 w-3.5" />
-                {tr('agent.systemContextBtn')}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-[min(36rem,calc(100vw-2rem))] p-0">
-              {systemContext && <div className="max-h-[60vh] overflow-y-auto p-3 space-y-3">
-                <p className="text-sm font-medium">{tr('agent.systemContextTitle')}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={contextView === 'current' ? 'default' : 'outline'} onClick={() => setContextView('current')}>{tr('agent.systemContextCurrent')}</Button>
-                  <Button size="sm" variant={contextView === 'request' ? 'default' : 'outline'} onClick={() => setContextView('request')}>{tr('agent.systemContextRequest')}</Button>
-                  <Button size="sm" variant="ghost" className="ml-auto" disabled={contextView === 'request' && !agent.lastRequest} onClick={() => {
-                    const text = contextView === 'request' ? agent.lastRequest?.body : [systemContext.instructions, ...systemContext.messages.map(message => `${message.role}: ${message.text}`)].join('\n\n');
-                    if (text) void navigator.clipboard.writeText(text).catch(() => {});
-                  }}>{tr('common.copy')}</Button>
-                </div>
-                {contextView === 'current' ? <>
-                  <p className="text-xs text-muted-foreground">{tr('agent.systemContextStats', { count: systemContext.messages.length, images: systemContext.images, tokens: systemContext.tokens })}</p>
-                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{systemContext.instructions}</pre>
-                  <p className="text-xs font-medium">{tr('agent.systemContextRecent')}</p>
-                  {systemContext.messages.length === 0 && <p className="text-xs text-muted-foreground">{tr('agent.systemContextEmpty')}</p>}
-                  {systemContext.messages.map(message => <div key={message.id} className="rounded-lg border p-2 text-xs">
-                    <p className="mb-1 font-medium">{message.role === 'user' ? tr('agent.roleUser') : tr('agent.roleAssistant')}</p>
-                    <p className="whitespace-pre-wrap break-words">{message.text}</p>
-                  </div>)}
-                </> : agent.lastRequest ? <>
-                  <p className="break-words text-xs text-muted-foreground">{agent.lastRequest.model} · {agent.lastRequest.protocol} · ~{agent.lastRequest.tokens} tokens</p>
-                  <p className="text-xs font-medium">{tr('agent.systemContextPrompt')}</p>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.instructions}</pre>
-                  <pre className="whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-2 text-xs">{agent.lastRequest.body}</pre>
-                </> : <p className="text-xs text-muted-foreground">{tr('agent.systemContextNoRequest')}</p>}
-              </div>}
-            </PopoverContent>
-          </Popover>
-
-          <Button
-            variant="ghost"
-            size="xs"
-            className="gap-1 text-muted-foreground"
-            onClick={() => agent.clearContext()}
-            disabled={!canClearContext}
-            title={tr('agent.clearContextTitle')}
-          >
-            <Eraser className="h-3.5 w-3.5" />
-            {tr('agent.clearContextBtn')}
-          </Button>
-          <AgentImageGallery
-            images={agent.images}
-            sessionId={activeSessionId}
-            onRedescribe={agent.redescribeImage}
+      {variant === 'panel' && (
+        <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-2.5', !isEmpty && 'border-b border-border')}>
+          <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
+            <Bot className="h-4 w-4 text-primary" />
+            {title}
+          </div>
+          <AgentTextModelControls
+            models={agent.textModels}
+            modelId={agent.textModelId}
+            effectiveModel={agent.effectiveTextModel}
+            onModelChange={agent.setTextModelId}
+            effort={agent.reasoningEffort}
+            onEffortChange={agent.setReasoningEffort}
+            disabled={busy || interactionDisabled}
+            onConfigure={onConfigureApiKey}
           />
-          <Button
-            variant="ghost"
-            size="xs"
-            className="gap-1 text-muted-foreground"
-            onClick={() => setClearDialogOpen(true)}
-            disabled={agent.messages.length === 0 && agent.images.length === 0}
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {tr('agent.resetSessionBtn')}
-          </Button>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              className="gap-1 text-muted-foreground"
+              onClick={() => setClearDialogOpen(true)}
+              disabled={agent.messages.length === 0 && agent.images.length === 0}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {tr('agent.resetSessionBtn')}
+            </Button>
+            {onClosePanel && (
+              <Button variant="ghost" size="icon-sm" onClick={onClosePanel} title="收起 Agent" aria-label="收起 Agent">
+                <X className="size-4" />
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div
         ref={scrollRef}
         className={cn(
           'min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto',
-          isEmpty ? 'agent-nova-home p-0' : 'space-y-4 px-4 py-4'
+          isEmpty ? (variant === 'panel' ? 'flex flex-col p-4' : 'agent-nova-home p-0') : 'space-y-4 px-4 py-4'
         )}
       >
         {isEmpty && (
           <>
-            <section className="nova-hero nova-page-enter">
+            <section className={variant === 'panel' ? 'flex flex-1 flex-col justify-end gap-4 py-4' : 'nova-hero nova-page-enter'}>
               <div className="nova-creation-guide">
-                <h1 className="nova-hero-title">遥星 Agent 从 Skill 开始创作</h1>
-                <HitokotoLine />
+                <h1 className={variant === 'panel' ? 'text-xl font-bold' : 'studio-greeting'}>{variant === 'panel' ? '画布 Agent' : '今天想要创作什么？'}</h1>
+                <p className={variant === 'panel' ? 'text-sm leading-6 text-muted-foreground' : 'max-w-xl text-center text-sm text-muted-foreground'}>
+                  {variant === 'panel' ? '描述你想创作的内容，或从画布节点选择图片、提示词和配置开始。' : '描述你的想法，Agent、图片、视频都在这里切换。'}
+                </p>
               </div>
+              {variant === 'full' && onSwitchStudioMode && (
+                <StudioModeSwitch mode={studioMode} onChange={onSwitchStudioMode} className="studio-mode-switch--lg" />
+              )}
               {agent.error && (
                 <div className="flex w-[min(800px,100%)] items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
                   <span>{agent.error}</span>
@@ -1200,8 +1241,9 @@ export function AgentChatWorkspace({
                 </div>
               )}
               {composer}
+              {variant === 'full' && <HitokotoLine />}
             </section>
-            <AgentSkillHub onUseSkill={handleUseSkill} selectedSkillId={selectedSkillId} />
+            {variant === 'full' && <AgentSkillHub onUseSkill={handleUseSkill} selectedSkillId={selectedSkillId} />}
           </>
         )}
 
@@ -1553,6 +1595,31 @@ export function AgentChatWorkspace({
         maxSide={getCustomSizeMaxSide(userModel) || 2048}
         onOpenChange={setCustomSizeDialogOpen}
         onApply={size => setUserCustomSize(size)}
+      />
+    </div>
+  );
+
+  if (variant !== 'full' || !engineeringOpen) return workspace;
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      {workspace}
+      <StudioEngineeringRail
+        side="right"
+        tabs={['prompts', 'context', 'system']}
+        activeTab={studioRailTab === 'history' ? 'prompts' : studioRailTab}
+        onTabChange={setStudioRailTab}
+        onClose={() => setEngineeringOpen(false)}
+        onInsertPrompt={prompt => {
+          editorRef.current?.setText(prompt);
+          setHasEditorContent(true);
+          editorRef.current?.focus();
+        }}
+        onOpenContext={() => setStudioRailTab('system')}
+        onClearContext={() => void agent.clearContext()}
+        canClearContext={canClearContext}
+        contextStats={{ messages: contextSnapshot.messages.length, images: contextSnapshot.images, tokens: contextSnapshot.tokens }}
+        systemContext={contextSnapshot}
+        lastRequest={agent.lastRequest}
       />
     </div>
   );

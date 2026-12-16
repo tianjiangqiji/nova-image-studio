@@ -25,7 +25,7 @@ function loadInitialJobs(): StoredJob[] {
   return loadJobs().map(job => ({
     ...job,
     ...(isWaitingJob(job) && !job.serverTaskId ? { status: 'failed' as const, error: t('errors.interruptedOnReload'), terminal: true } : {}),
-    ...(!job.model ? { model: 'gemini-3-pro-image-preview' as ModelId } : {}),
+    ...(!job.model ? { model: 'gpt-image-2.6-sunburst' as ModelId } : {}),
   }));
 }
 

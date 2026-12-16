@@ -53,7 +53,12 @@ function loadDiskPlugin(id: string): InstalledPlugin {
   } catch {
     uiSchema = null;
   }
-  const enLocale = JSON.parse(readFileSync(path.join(dir, 'locales', 'en.json'), 'utf8'));
+  let locales: InstalledPlugin['locales'] | undefined;
+  try {
+    locales = { en: JSON.parse(readFileSync(path.join(dir, 'locales', 'en.json'), 'utf8')) };
+  } catch {
+    locales = undefined;
+  }
   return {
     id: manifest.id,
     name: manifest.name,
@@ -77,7 +82,7 @@ function loadDiskPlugin(id: string): InstalledPlugin {
       price: model.price ?? null,
     })),
     uiSchema,
-    locales: { en: enLocale },
+    ...(locales ? { locales } : {}),
   } as InstalledPlugin;
 }
 
@@ -175,50 +180,100 @@ describe('host i18n system', () => {
 });
 
 describe('plugin i18n localization', () => {
-  it('localizes official ccode plugin fields, sponsor banner, models, and uiSchema to en and keeps zh-CN base', () => {
-    const ccode = loadDiskPlugin('ccode');
-    expect(localizePlugin(ccode, 'zh-CN')).toBe(ccode);
+  it('localizes plugin fields, sponsor banner, models, and uiSchema to en and keeps zh-CN base', () => {
+    const yaoxing = loadDiskPlugin('yaoxing');
+    const localizedPlugin: InstalledPlugin = {
+      ...yaoxing,
+      locales: {
+        en: {
+          description: 'Official self-hosted high-value API relay',
+          credential: { label: 'Video API Key' },
+          sponsor: {
+            badge: 'Official',
+            links: ['Console', 'API Token'],
+          },
+          models: {
+            'seedance-2.5': { description: '480P-720P · 2-30s · 30 images / 10 videos / 10 audio' },
+          },
+          uiSchema: {
+            modelSelector: {
+              facets: { tier: { label: 'Tier' } },
+            },
+            fields: {
+              seconds: { suffix: 's' },
+              prompt: { presets: ['Cinematic movement, 4K ultra HD quality'] },
+            },
+          },
+        },
+      },
+    };
+    expect(localizePlugin(localizedPlugin, 'zh-CN')).toBe(localizedPlugin);
 
-    const enPlugin = localizePlugin(ccode, 'en');
+    const enPlugin = localizePlugin(localizedPlugin, 'en');
     expect(enPlugin.description).toBe('Official self-hosted high-value API relay');
     expect(enPlugin.credential.label).toBe('Video API Key');
-    expect(enPlugin.sponsor?.badge).toBe('Nova Official');
-    expect(enPlugin.sponsor?.links?.map((l) => l.label)).toEqual(['Ccode Console', 'API Token']);
+    expect(enPlugin.sponsor?.badge).toBe('Official');
+    expect(enPlugin.sponsor?.links?.map((l) => l.label)).toEqual(['Console', 'API Token']);
     expect(enPlugin.models.find(model => model.id === 'seedance-2.5')?.description).toContain('30 images / 10 videos / 10 audio');
-    expect(enPlugin.models.find(model => model.id === 'wan-4')?.description).toContain('First/last frames');
     expect(enPlugin.uiSchema?.modelSelector.facets[0]?.label).toBe('Tier');
     expect(enPlugin.uiSchema?.fields.find((f) => f.key === 'seconds')?.suffix).toBe('s');
     expect(enPlugin.uiSchema?.fields.find((f) => f.key === 'prompt')?.presets?.[0]).toContain('4K ultra HD');
   });
 
-  it('localizes orcarouter provider plugin metadata and presetModels names in en', () => {
-    const orca = loadDiskPlugin('orcarouter');
-    const enOrca = localizePlugin(orca, 'en');
+  it('localizes provider plugin metadata and presetModels names in en', () => {
+    const providerPlugin: InstalledPlugin = {
+      id: 'sample-provider',
+      name: 'SampleProvider',
+      version: '1.0.0',
+      kind: 'provider',
+      capabilities: ['text', 'image'],
+      description: '统一网关',
+      author: 'Sample',
+      homepage: 'https://sample.test',
+      outputs: ['text', 'image'],
+      credential: { source: 'client', label: 'API Key', defaultBaseUrl: 'https://api.sample.test/v1' },
+      permissions: { hosts: ['api.sample.test'] },
+      sponsor: {
+        badge: '赞助',
+        links: [
+          { label: '注册', url: 'https://sample.test/signup' },
+          { label: '模型列表', url: 'https://sample.test/models' },
+        ],
+      },
+      provider: {
+        defaultKind: 'openai-compatible',
+        listProtocol: 'openai',
+        presetModels: [{ modelId: 'sample/free', name: '免费路由', uses: ['text'] }],
+      },
+      media: {},
+      models: [],
+      uiSchema: null,
+      locales: {
+        en: {
+          sponsor: { badge: 'Sponsor', links: ['Sign Up / Get Key', 'Model Catalog'] },
+          provider: { presetModels: { 'sample/free': { name: 'Sample Free (Free Route)' } } },
+        },
+      },
+    };
+    const enProvider = localizePlugin(providerPlugin, 'en');
 
-    expect(enOrca.sponsor?.badge).toBe('Sponsor');
-    expect(enOrca.sponsor?.links?.map((l) => l.label)).toEqual([
-      'Sign Up / Get Key',
-      'Model Catalog',
-      'Documentation',
-    ]);
-    expect(enOrca.provider?.presetModels?.find((m) => m.modelId === 'orcarouter/free')?.name).toBe(
-      'OrcaRouter Free (Free Route)',
-    );
-    expect(enOrca.provider?.presetModels?.find((m) => m.modelId === 'orcarouter/fusion')?.name).toBe(
-      'OrcaRouter Fusion',
+    expect(enProvider.sponsor?.badge).toBe('Sponsor');
+    expect(enProvider.sponsor?.links?.map((l) => l.label)).toEqual(['Sign Up / Get Key', 'Model Catalog']);
+    expect(enProvider.provider?.presetModels?.find((m) => m.modelId === 'sample/free')?.name).toBe(
+      'Sample Free (Free Route)',
     );
   });
 
   it('falls back to synthesized English defaults and base fields when locale bundle is absent', () => {
-    const orcaWithoutLocale: InstalledPlugin = {
-      ...loadDiskPlugin('orcarouter'),
+    const yaoxingWithoutLocale: InstalledPlugin = {
+      ...loadDiskPlugin('yaoxing'),
       locales: undefined,
     };
-    const fallbackOrca = localizePlugin(orcaWithoutLocale, 'en');
-    expect(fallbackOrca.description).toBe(orcaWithoutLocale.description);
+    const fallbackYaoxing = localizePlugin(yaoxingWithoutLocale, 'en');
+    expect(fallbackYaoxing.description).toBe(yaoxingWithoutLocale.description);
 
     const synthPlugin: InstalledPlugin = {
-      ...loadDiskPlugin('ccode'),
+      ...yaoxingWithoutLocale,
       locales: undefined,
       uiSchema: {
         apiVersion: 1,
@@ -226,7 +281,7 @@ describe('plugin i18n localization', () => {
           label: '模型选择',
           facets: [{ key: 'tier', label: '模型' }],
           facetOptions: { tier: [{ value: 'std', label: 'Std' }] },
-          variants: [{ model: 'seedance-2.5-pro-480p', tier: 'std' }],
+          variants: [{ model: 'seedance-2.5', tier: 'std' }],
         },
         fields: [
           {

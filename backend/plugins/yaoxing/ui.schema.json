@@ -4,13 +4,11 @@
   "layout": {
     "toolbar": [
       "$model",
-      "mode",
       "$resolution",
       "aspectRatio",
       "seconds"
     ],
     "body": [
-      "firstFrame",
       "multiImage",
       "multiVideo",
       "multiAudio",
@@ -19,7 +17,7 @@
   },
   "modelSelector": {
     "label": "模型与档位",
-    "familyLabel": "Nova Space · 视频模型",
+    "familyLabel": "遥星创悦 · 视频模型",
     "familyDescription": "Seedance / Wan / Muse / Magi 统一 OpenAI Video 协议，最高 4K",
     "facets": [
       {
@@ -126,23 +124,13 @@
       "type": "select",
       "label": "生成模式",
       "icon": "layers",
-      "default": "text-to-video",
+      "default": "multi-reference",
       "hideWhenSingle": true,
       "options": [
         {
-          "value": "text-to-video",
-          "label": "文生视频",
-          "description": "只用提示词生成，不导入素材"
-        },
-        {
           "value": "multi-reference",
           "label": "全能参考",
-          "description": "参考图片 / 视频 / 音频约束生成"
-        },
-        {
-          "value": "first-frame",
-          "label": "首帧驱动",
-          "description": "指定起始画面，生成延续视频"
+          "description": "参考图片 / 视频 / 音频或纯文本生成"
         }
       ]
     },
@@ -236,33 +224,6 @@
           "label": "30"
         }
       ]
-    },
-    {
-      "key": "firstFrame",
-      "type": "media",
-      "kind": "images",
-      "style": "frame",
-      "label": "首帧",
-      "hint": "起始画面",
-      "showIf": {
-        "mode": [
-          "first-frame"
-        ]
-      },
-      "maxCount": {
-        "byFacet": "tier",
-        "values": {
-          "seedance-2.5": 1,
-          "seedance-2.5-fast": 1,
-          "sd-2.5-t": 1,
-          "sd-2.0-t": 1,
-          "wan3-t": 1,
-          "magi-2": 1,
-          "muse-video": 1,
-          "omni-1.2-flash": 1
-        },
-        "default": 1
-      }
     },
     {
       "key": "multiImage",

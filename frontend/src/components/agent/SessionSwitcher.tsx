@@ -159,10 +159,10 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
         <div
           key={session.id}
           className={cn(
-            'group flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 transition-all text-sm',
+            'group flex h-8 items-center gap-1 rounded-lg px-2.5 text-[13px] transition-colors',
             isActive
-              ? 'bg-primary/10 text-primary font-medium border border-primary/20 shadow-xs dark:bg-primary/15'
-              : 'border border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+              ? 'bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] text-foreground font-medium'
+              : 'text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_5%,transparent)] hover:text-foreground',
           )}
         >
           <button
@@ -173,15 +173,15 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
               void handleSessionChange(session.id);
               if (isMobile) setMobileOpenState(false);
             }}
-            className={cn(
-              'min-w-0 flex-1 truncate text-left transition-colors',
-              isActive ? 'text-primary font-medium' : 'text-foreground/80 hover:text-foreground',
-            )}
+            className="min-w-0 flex-1 truncate text-left"
           >
-            <span className="flex items-center gap-1.5 truncate">
-              {isActive && (
-                <span className="size-1.5 rounded-full bg-primary shrink-0 animate-pulse" />
-              )}
+            <span className="flex items-center gap-2 truncate">
+              <span
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full transition-colors',
+                  isActive ? 'bg-primary' : 'bg-muted-foreground/35 group-hover:bg-muted-foreground/70',
+                )}
+              />
               <span className="truncate">
                 {session.id === 'default' && (session.name === '默认会话' || session.name === 'Default Session')
                   ? t('agent.sessionsDefaultName')
@@ -195,14 +195,9 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
             title={t('agent.sessionsRenameTitle')}
             disabled={busy}
             onClick={() => openRenameDialog(session)}
-            className={cn(
-              'shrink-0 rounded-md p-1 transition-colors disabled:opacity-40',
-              isActive
-                ? 'text-primary/70 hover:bg-primary/15 hover:text-primary'
-                : 'text-muted-foreground/60 hover:bg-background hover:text-foreground opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100',
-            )}
+            className="shrink-0 rounded p-1 text-muted-foreground/70 opacity-0 transition-opacity hover:bg-background/60 hover:text-foreground group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
           >
-            <Pencil className="size-3.5" />
+            <Pencil className="size-3" />
           </button>
           <button
             type="button"
@@ -213,14 +208,9 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
               setDeleteError(null);
               setDeleteTarget(session);
             }}
-            className={cn(
-              'shrink-0 rounded-md p-1 transition-colors disabled:opacity-40',
-              isActive
-                ? 'text-primary/70 hover:bg-destructive/10 hover:text-destructive'
-                : 'text-muted-foreground/60 hover:bg-background hover:text-destructive opacity-70 sm:opacity-0 group-hover:opacity-100 focus:opacity-100',
-            )}
+            className="shrink-0 rounded p-1 text-muted-foreground/70 opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100 disabled:opacity-40"
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-3" />
           </button>
         </div>
       );
@@ -229,32 +219,30 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
 
   return (
     <>
-      {/* 桌面端正常展示侧边栏 */}
-      <aside
+      {/* 桌面端左侧导航栏内嵌历史记录 */}
+      <div
         aria-label={t('agent.sessionsListAria')}
-        className="hidden md:flex w-52 shrink-0 flex-col self-stretch rounded-2xl border border-border bg-card/60"
+        className="hidden md:flex min-h-0 flex-1 flex-col px-3"
       >
-        <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <span className="text-sm font-medium">{t('agent.sessionsTitle')}</span>
-          <span className="text-xs text-muted-foreground">{sessions.length}</span>
-        </div>
-        <div className="border-b border-border p-2">
-          <Button
+        <div className="flex items-center justify-between px-1.5 pb-1.5">
+          <span className="text-[11px] font-medium tracking-wide text-muted-foreground/80">
+            {t('agent.sessionsTitle')}
+          </span>
+          <button
             type="button"
-            size="sm"
-            variant="outline"
-            className="w-full justify-center gap-2 rounded-xl border-dashed border-primary/35 bg-primary/5 hover:bg-primary/10 hover:border-primary/50 text-primary font-medium shadow-xs transition-all"
+            title={t('agent.sessionsNewBtn')}
+            aria-label={t('agent.sessionsNewBtn')}
             onClick={() => void handleCreateSession()}
             disabled={busy}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] hover:text-foreground disabled:opacity-40"
           >
-            <Plus className="size-4" />
-            {t('agent.sessionsNewBtn')}
-          </Button>
+            <Plus className="size-3.5" />
+          </button>
         </div>
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pb-3">
           {renderSessionItems(false)}
         </div>
-      </aside>
+      </div>
 
       {/* 移动端抽屉侧边栏（由 Agent 顶栏左侧按钮触发打开） */}
       {isMobileOpen && typeof document !== 'undefined' && createPortal(

@@ -225,7 +225,7 @@ function cleanupOldCdpImages() {
 cleanupOldCdpImages();
 setInterval(cleanupOldCdpImages, 60 * 60 * 1000);
 
-const app = IS_DEV ? next({ dev: IS_DEV, hostname: HOSTNAME, port: PORT, dir: path.join(__dirname, '..', 'frontend') }) : null;
+const app = IS_DEV ? next({ dev: IS_DEV, webpack: true, hostname: HOSTNAME, port: PORT, dir: path.join(__dirname, '..', 'frontend') }) : null;
 const handle = app ? app.getRequestHandler() : null;
 const db = new Database(DB_PATH);
 const apiKeys = new Map();
@@ -3504,6 +3504,7 @@ ensureImageDir();
 ensureCdpDir();
 cleanupExpiredTasks();
 pluginMedia.cleanupExpired();
+pluginOutputs.cleanupExpired();
 // 启动时把插件扫一遍：加载成功/失败都会打日志，管理员放错文件时立刻能看到
 pluginRegistry.listPlugins();
 /**
@@ -3563,6 +3564,7 @@ setInterval(() => {
 
 setInterval(cleanupExpiredTasks, CLEANUP_INTERVAL_MS).unref();
 setInterval(() => pluginMedia.cleanupExpired(), CLEANUP_INTERVAL_MS).unref();
+setInterval(() => pluginOutputs.cleanupExpired(), CLEANUP_INTERVAL_MS).unref();
 setInterval(cleanupRateLimitBuckets, CLEANUP_INTERVAL_MS).unref();
 
 const startServer = () => {
@@ -3579,7 +3581,7 @@ const startServer = () => {
       res.end('Not Found');
       return;
     }
-    handle(req, res, req.url || '/');
+    handle(req, res);
   });
 
   const nextUpgradeHandler = IS_DEV && typeof app.getUpgradeHandler === 'function'
@@ -3627,3 +3629,4 @@ if (IS_DEV) {
 } else {
   startServer();
 }
+

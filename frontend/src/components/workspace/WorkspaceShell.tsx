@@ -1,18 +1,24 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { ImageGenerationWorkbench } from '@/components/ImageGenerationWorkbench';
 import { PluginWorkbench } from '@/components/plugin/PluginWorkbench';
-import { PluginHistoryList } from '@/components/plugin/PluginHistoryList';
+import { VideoStudioStage } from '@/components/plugin/VideoStudioStage';
 import { DigitalHumanWorkspace } from '@/components/digital-human/DigitalHumanWorkspace';
 import { ReversePromptForm } from '@/components/ReversePromptForm';
 import { GifGenerationWorkspace } from '@/components/GifGenerationWorkspace';
 import { AgentChatWorkspace } from '@/components/agent/AgentChatWorkspace';
-import { SessionSwitcher } from '@/components/agent/SessionSwitcher';
+import { AgentSkillHub } from '@/components/agent/AgentSkillHub';
+import { SidebarProjectsPanel, type ProjectCategory } from '@/components/workspace/SidebarProjectsPanel';
+import { AllProjectsWorkspace } from '@/components/workspace/AllProjectsWorkspace';
+import { ImageStudioStage, type StageReferenceOption } from '@/components/workspace/ImageStudioStage';
+import { useCanvasStore } from '@/components/canvas/stores/use-canvas-store';
+import { HitokotoLine } from '@/components/HitokotoLine';
 import { AssetsWorkspace } from '@/components/assets/AssetsWorkspace';
 import { CanvasWorkspace } from '@/components/canvas/CanvasWorkspace';
+import { CanvasProjectHeaderBar } from '@/components/canvas/CanvasProjectHeaderBar';
 import { SliceWorkspace } from '@/components/slice/SliceWorkspace';
 import { PromptGallery } from '@/components/PromptGallery';
 import { SettingsModal, type SettingsTab } from '@/components/SettingsModal';
@@ -21,21 +27,27 @@ import { useQueueStatus } from '@/hooks/useQueueStatus';
 import { useServerTaskPolling } from '@/hooks/useServerTaskPolling';
 import { useWorkspaceJobs } from '@/hooks/useWorkspaceJobs';
 import { WorkspaceHeader } from '@/components/workspace/WorkspaceHeader';
+import { StudioModeSwitch, type StudioMode } from '@/components/workspace/StudioModeSwitch';
 import { MoreToolsPanel, type ToolTabValue } from '@/components/workspace/MoreToolsPanel';
-import { HistoryJobList, type GenerationHistoryFilter, type HistoryClearScope } from '@/components/workspace/results/HistoryJobList';
 import { PromptGalleryAccessDialog, usePromptGalleryAccess } from '@/components/workspace/PromptGalleryAccess';
 import { usePromptGalleryConfig } from '@/hooks/usePromptGalleryConfig';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Bot, Film, Frame, Grid2X2, Image as ImageIcon, Images, LibraryBig, Sparkles, UserRound } from 'lucide-react';
+import { ArrowLeft, Frame, Grid2X2, Images, LibraryBig, Sparkles, UserRound } from 'lucide-react';
 import { syncLocaleFromBrowser, useI18n } from '@/lib/i18n';
 import { getNovaTask } from '@/lib/ccode-task-client';
 import { finalizeCompletedServerTask } from '@/lib/workspace-task-service';
 import { classifyTaskFailure } from '@/lib/task-failure';
 import type { RefImageData, StoredJob } from '@/lib/job-store';
-import type { PluginJob } from '@/lib/plugin-job-store';
-import { subscribeImageActionToasts, subscribeLayoutSpecEdit, subscribeUseAsImageReference } from '@/lib/image-actions';
+import {
+  getPluginJobsServerSnapshot,
+  getPluginJobsSnapshot,
+  isActivePluginJob,
+  removePluginJob,
+  subscribePluginJobs,
+} from '@/lib/plugin-job-store';
+import { imagePayloadToRefData, subscribeImageActionToasts, subscribeLayoutSpecEdit, subscribeUseAsImageReference } from '@/lib/image-actions';
 import {
   submitImageToImage,
   submitTextToImage,
@@ -46,7 +58,7 @@ import { getActiveAgentSessionId, isAgentSessionStored, setActiveAgentSessionId 
 import { setAgentSession } from '@/lib/agent-context-store';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
-type WorkspaceTab = 'image-generation' | 'video-generation' | 'digital-human' | 'agent' | 'canvas' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery' | 'tools';
+type WorkspaceTab = 'image-generation' | 'video-generation' | 'digital-human' | 'agent' | 'canvas' | 'projects' | 'image-to-slice' | 'assets' | 'reverse-prompt' | 'gif' | 'prompt-gallery' | 'tools';
 const TOOL_TABS: readonly ToolTabValue[] = ['image-to-slice', 'reverse-prompt', 'gif'];
 
 export function WorkspaceShell() {
@@ -81,7 +93,27 @@ export function WorkspaceShell() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('agent');
   // Agent 使用「占满高度、内部滚动」的对话布局
   const isChatTab = activeTab === 'agent';
-  const [videoInitialJob, setVideoInitialJob] = useState<PluginJob | null>(null);
+  const [selectedImageJobId, setSelectedImageJobId] = useState<string | null>(null);
+  const [selectedVideoJobId, setSelectedVideoJobId] = useState<string | null>(null);
+  const [imageStageState, setImageStageState] = useState<{
+    jobId: string;
+    activeIndex: number;
+    selectedIndices: number[];
+    customMultiSelect: boolean;
+  }>({ jobId: '', activeIndex: 0, selectedIndices: [0], customMultiSelect: false });
+  const [stageResolvedMap, setStageResolvedMap] = useState<Record<string, string[]>>({});
+  const [imageSkillDraft, setImageSkillDraft] = useState<{ id: number; prompt: string } | null>(null);
+  const [videoSkillDraft, setVideoSkillDraft] = useState<{ id: number; prompt: string } | null>(null);
+  const [selectedImageSkillId, setSelectedImageSkillId] = useState<string | undefined>();
+  const [selectedVideoSkillId, setSelectedVideoSkillId] = useState<string | undefined>();
+  const pluginJobs = useSyncExternalStore(
+    subscribePluginJobs,
+    getPluginJobsSnapshot,
+    getPluginJobsServerSnapshot,
+  );
+  const [selectedCanvasProjectId, setSelectedCanvasProjectId] = useState<string | null>(null);
+  const [projectsCategory, setProjectsCategory] = useState<ProjectCategory>('all');
+  const createCanvasProject = useCanvasStore(state => state.createProject);
   const [agentEditorTask, setAgentEditorTask] = useState<AgentWorkbenchBinding | null>(null);
   /** 所有主导航/Tab 切换都走这里，保持原来“切换 Tab 时清空 Agent 编辑器任务”的行为。 */
   const navigateTab = useCallback((value: WorkspaceTab) => {
@@ -94,8 +126,6 @@ export function WorkspaceShell() {
     el.style.setProperty('--light-x', `${event.clientX - rect.left}px`);
     el.style.setProperty('--light-y', `${event.clientY - rect.top}px`);
   }, []);
-  const [generationHistoryFilter, setGenerationHistoryFilter] = useState<GenerationHistoryFilter>('all');
-  const [generationClearScope, setGenerationClearScope] = useState<HistoryClearScope | null>(null);
   const [referenceDraft, setReferenceDraft] = useState<{ id: number; refImages: RefImageData[]; prompt?: string } | null>(null);
   // 素材库「编辑构图」跳转：带着构图 JSON 打开生图工作台的构图编辑器
   const [layoutDraft, setLayoutDraft] = useState<{ id: number; content: string; assetId?: string } | null>(null);
@@ -157,6 +187,7 @@ export function WorkspaceShell() {
 
   useEffect(() => subscribeUseAsImageReference(detail => {
     workspace.setRetryData(null);
+    setSelectedImageJobId(null);
     setReferenceDraft({ id: ++referenceDraftIdRef.current, refImages: detail.refImages, prompt: detail.prompt });
     setActiveTab('image-generation');
   }), [workspace]);
@@ -262,42 +293,142 @@ export function WorkspaceShell() {
     () => [...workspace.textJobs, ...workspace.imageJobs].sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)),
     [workspace.imageJobs, workspace.textJobs]
   );
-  const filteredGenerationJobs = useMemo(
-    () => generationHistoryFilter === 'all'
-      ? generationJobs
-      : generationJobs.filter(job => job.mode === generationHistoryFilter),
-    [generationHistoryFilter, generationJobs]
+
+  const stageSubmitActions = useMemo<SubmitActions>(() => ({
+    ...submitActions,
+    addJob: (job) => {
+      submitActions.addJob(job);
+      setSelectedImageJobId(job.id);
+      setImageStageState({ jobId: job.id, activeIndex: 0, selectedIndices: [0], customMultiSelect: false });
+    },
+  }), [submitActions]);
+
+  const activeImageJob = useMemo(
+    () => (selectedImageJobId ? generationJobs.find(job => job.id === selectedImageJobId) ?? null : null),
+    [generationJobs, selectedImageJobId]
   );
-  const generationEmptyDescription = generationHistoryFilter === 'text-to-image'
-    ? t('workspace.emptyTextToImage')
-    : generationHistoryFilter === 'image-to-image'
-      ? t('workspace.emptyImageToImage')
-      : t('workspace.emptyAll');
-  const clearScopeLabel = generationClearScope === 'all'
-    ? t('workspace.clearScopeAll')
-    : generationClearScope === 'text-to-image'
-      ? t('workspace.clearScopeTextToImage')
-      : generationClearScope === 'image-to-image'
-        ? t('workspace.clearScopeImageToImage')
-        : t('workspace.clearScopeCurrent');
 
-  const handleConfirmClearGeneration = useCallback(() => {
-    if (!generationClearScope) return;
-    const scope = generationClearScope;
-    setGenerationClearScope(null);
-    if (scope === 'all') {
-      void Promise.all([
-        workspace.clearJobsByMode('text-to-image'),
-        workspace.clearJobsByMode('image-to-image'),
-      ]);
-      return;
-    }
-    if (scope === 'text-to-image' || scope === 'image-to-image') {
-      void workspace.clearJobsByMode(scope);
-    }
-  }, [generationClearScope, workspace]);
+  const videoPluginJobs = useMemo(
+    () => pluginJobs.filter(job => !job.modelLabel?.startsWith('数字人 ·')),
+    [pluginJobs]
+  );
 
-  const isCreateView = activeTab === 'agent' || activeTab === 'canvas';
+  const activeVideoJob = useMemo(
+    () => (selectedVideoJobId ? videoPluginJobs.find(job => job.id === selectedVideoJobId) ?? null : null),
+    [selectedVideoJobId, videoPluginJobs]
+  );
+
+  const activeImageRawRefs = useMemo(() => {
+    if (!activeImageJob) return [];
+    if (activeImageJob.images && activeImageJob.images.length > 0) return activeImageJob.images;
+    return activeImageJob.imageData ? [activeImageJob.imageData] : [];
+  }, [activeImageJob]);
+
+  const isSameStageJob = Boolean(activeImageJob && imageStageState.jobId === activeImageJob.id);
+  const currentActiveImageIndex = isSameStageJob
+    ? Math.min(Math.max(imageStageState.activeIndex, 0), Math.max(0, activeImageRawRefs.length - 1))
+    : 0;
+  const currentSelectedImageIndices = useMemo(() => {
+    if (!activeImageJob || activeImageJob.status !== 'completed' || activeImageRawRefs.length === 0) return [];
+    if (!isSameStageJob) return [0];
+    return imageStageState.selectedIndices.filter(index => index >= 0 && index < activeImageRawRefs.length);
+  }, [activeImageJob, activeImageRawRefs.length, imageStageState.selectedIndices, isSameStageJob]);
+  const selectedRefIndexSet = useMemo(() => new Set(currentSelectedImageIndices), [currentSelectedImageIndices]);
+
+  const activeStageRefs = useMemo<StageReferenceOption[]>(() => {
+    if (!activeImageJob || activeImageJob.status !== 'completed') return [];
+    const resolved = stageResolvedMap[activeImageJob.id] || [];
+    return activeImageRawRefs.map((ref, idx) => ({
+      key: `${activeImageJob.id}:${idx}`,
+      index: idx,
+      label: activeImageRawRefs.length > 1 ? `生成图 ${idx + 1}` : '当前生成图',
+      jobId: activeImageJob.id,
+      imageRef: ref,
+      previewSrc: resolved[idx],
+      selected: selectedRefIndexSet.has(idx),
+    }));
+  }, [activeImageJob, activeImageRawRefs, selectedRefIndexSet, stageResolvedMap]);
+
+  const handleStageResolvedImagesChange = useCallback((jobId: string, resolved: string[]) => {
+    setStageResolvedMap(prev => {
+      const existing = prev[jobId];
+      if (existing && existing.length === resolved.length && existing.every((src, idx) => src === resolved[idx])) {
+        return prev;
+      }
+      return { ...prev, [jobId]: resolved };
+    });
+  }, []);
+
+  const handleStageActiveIndexChange = useCallback((nextIndex: number) => {
+    if (!activeImageJob) return;
+    setImageStageState(prev => {
+      const sameJob = prev.jobId === activeImageJob.id;
+      const customMulti = sameJob ? prev.customMultiSelect : false;
+      const prevSelected = sameJob ? prev.selectedIndices : [0];
+      return {
+        jobId: activeImageJob.id,
+        activeIndex: nextIndex,
+        // 未手工多选前，默认随着左右切图同步更新下方预选参考图
+        selectedIndices: customMulti ? prevSelected : [nextIndex],
+        customMultiSelect: customMulti,
+      };
+    });
+  }, [activeImageJob]);
+
+  const handleToggleStageRefIndex = useCallback((index: number) => {
+    if (!activeImageJob) return;
+    setImageStageState(prev => {
+      const sameJob = prev.jobId === activeImageJob.id;
+      const baseIndices = sameJob ? prev.selectedIndices : [0];
+      const baseSet = new Set(baseIndices);
+      if (baseSet.has(index)) baseSet.delete(index);
+      else baseSet.add(index);
+      return {
+        jobId: activeImageJob.id,
+        activeIndex: sameJob ? prev.activeIndex : 0,
+        selectedIndices: Array.from(baseSet).sort((a, b) => a - b),
+        customMultiSelect: true,
+      };
+    });
+  }, [activeImageJob]);
+
+  const handleApplyStageAnnotation = useCallback(async (annotatedDataUrl: string, annotationPrompt: string) => {
+    if (!activeImageJob) return;
+    const refImage = await imagePayloadToRefData(
+      {
+        src: annotatedDataUrl,
+        name: t('errors.annotatedImageFilename'),
+        mimeType: 'image/png',
+        sourceKind: activeImageJob.mode === 'image-to-image' ? 'image-to-image' : 'text-to-image',
+        sourceRef: activeImageJob.id,
+      },
+      { badge: t('errors.annotatedBadge') },
+    );
+    setImageStageState(prev => ({
+      jobId: activeImageJob.id,
+      activeIndex: prev.jobId === activeImageJob.id ? prev.activeIndex : 0,
+      selectedIndices: [],
+      customMultiSelect: true,
+    }));
+    setReferenceDraft({ id: ++referenceDraftIdRef.current, refImages: [refImage], prompt: annotationPrompt });
+  }, [activeImageJob, t]);
+
+  const handleOpenImageJob = useCallback((jobId: string) => {
+    setSelectedImageJobId(jobId);
+    setImageStageState({ jobId, activeIndex: 0, selectedIndices: [0], customMultiSelect: false });
+    navigateTab('image-generation');
+  }, [navigateTab]);
+
+  const handleOpenVideoJob = useCallback((jobId: string) => {
+    setSelectedVideoJobId(jobId);
+    navigateTab('video-generation');
+  }, [navigateTab]);
+
+  const isCreateView = activeTab === 'agent' || activeTab === 'image-generation' || activeTab === 'video-generation';
+  const studioMode: StudioMode = activeTab === 'image-generation' ? 'image' : activeTab === 'video-generation' ? 'video' : 'agent';
+  const switchStudioMode = useCallback((mode: StudioMode) => {
+    navigateTab(mode === 'image' ? 'image-generation' : mode === 'video' ? 'video-generation' : 'agent');
+  }, [navigateTab]);
   const navItems = [
     {
       key: 'studio',
@@ -305,22 +436,15 @@ export function WorkspaceShell() {
       label: t('novaNav.studio'),
       active: isCreateView,
       onClick: () => {
-        if (!isCreateView) navigateTab('agent');
+        if (activeTab !== 'agent') navigateTab('agent');
       },
     },
     {
-      key: 'image-generation',
-      icon: ImageIcon,
-      label: t('novaNav.imageWorkbench'),
-      active: activeTab === 'image-generation',
-      onClick: () => navigateTab('image-generation'),
-    },
-    {
-      key: 'video-generation',
-      icon: Film,
-      label: t('novaNav.videoWorkbench'),
-      active: activeTab === 'video-generation',
-      onClick: () => navigateTab('video-generation'),
+      key: 'canvas',
+      icon: Frame,
+      label: t('novaNav.canvasMode'),
+      active: activeTab === 'canvas',
+      onClick: () => navigateTab('canvas'),
     },
     {
       key: 'digital-human',
@@ -356,24 +480,24 @@ export function WorkspaceShell() {
   ];
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden lg:pl-[200px]">
-      {/* 左侧栏（桌面端）：创作中心 / 图片工作台 / 视频工作台 / 素材管理 / 画廊 / 更多工具 */}
-      <aside className="nova-shell-sidebar fixed inset-y-0 left-0 z-40 hidden w-[200px] flex-col bg-[var(--nova-chrome)] lg:flex">
-        <div className="flex h-[60px] shrink-0 items-center px-[21px]">
+    <div className="flex h-dvh w-full flex-col overflow-hidden lg:pl-[224px]">
+      {/* 左侧栏（桌面端）：创作台 / 画布 / 数字人 / 素材 / 画廊 / 更多工具 */}
+      <aside className="nova-shell-sidebar fixed inset-y-0 left-0 z-40 hidden w-[224px] flex-col bg-[var(--nova-chrome)] lg:flex">
+        <div className="flex h-[68px] shrink-0 items-center px-4">
           <button
             type="button"
             onClick={promptGallery.handlePromptGalleryEntry}
-            className="flex min-w-0 items-center gap-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={t('header.logoAria')}
           >
             <img src="/favicon.png" alt={t('common.appName')} className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-border/60" />
             <span className="flex min-w-0 flex-col items-start text-left">
               <span className="nova-brand truncate text-[15px] font-extrabold">{t('common.appName')}</span>
-              <span className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground">{t('common.appSubtitle')}</span>
+              <span className="mt-1 truncate text-[11px] leading-snug text-muted-foreground">{t('common.appSubtitle')}</span>
             </span>
           </button>
         </div>
-        <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 pt-3" aria-label={t('novaNav.menu')}>
+        <nav className="flex shrink-0 flex-col gap-1 px-3 pt-3" aria-label={t('novaNav.menu')}>
           {navItems.map(item => (
             <button
               key={item.key}
@@ -388,6 +512,50 @@ export function WorkspaceShell() {
             </button>
           ))}
         </nav>
+        <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden">
+          <SidebarProjectsPanel
+            activeTab={activeTab}
+            activeSessionId={activeSessionId ?? ''}
+            activeCanvasProjectId={selectedCanvasProjectId}
+            activeImageJobId={selectedImageJobId}
+            activeVideoJobId={selectedVideoJobId}
+            generationJobs={generationJobs}
+            pluginJobs={pluginJobs}
+            onSelectAgentSession={(sessionId) => {
+              if (activeTab !== 'agent') navigateTab('agent');
+              return handleAgentSessionChange(sessionId);
+            }}
+            onSelectImageTab={() => {
+              setSelectedImageJobId(null);
+              navigateTab('image-generation');
+            }}
+            onSelectImageJob={handleOpenImageJob}
+            onDeleteImageJob={async (jobId) => {
+              await workspace.removeJob(jobId);
+              if (selectedImageJobId === jobId) setSelectedImageJobId(null);
+            }}
+            onSelectVideoTab={() => {
+              setSelectedVideoJobId(null);
+              navigateTab('video-generation');
+            }}
+            onSelectVideoJob={handleOpenVideoJob}
+            onDeletePluginJob={(jobId) => {
+              removePluginJob(jobId);
+              if (selectedVideoJobId === jobId) setSelectedVideoJobId(null);
+            }}
+            onSelectDigitalHumanTab={() => navigateTab('digital-human')}
+            onSelectCanvasProject={(projectId) => {
+              setSelectedCanvasProjectId(projectId);
+              navigateTab('canvas');
+            }}
+            onOpenAllProjects={(cat = 'all') => {
+              setProjectsCategory(cat);
+              navigateTab('projects');
+            }}
+            mobileOpen={agentSidebarOpen}
+            onMobileOpenChange={setAgentSidebarOpen}
+          />
+        </div>
       </aside>
 
       {/* 主区域 */}
@@ -399,18 +567,14 @@ export function WorkspaceShell() {
           queueStatus={queueStatus}
           onOpenSettings={() => openSettings()}
           onLogoClick={promptGallery.handlePromptGalleryEntry}
-          modeSegment={isCreateView ? (
-            <div className="nova-segment" role="group" aria-label={t('novaNav.modeSwitch')}>
-              <button type="button" className="nova-segment-btn" aria-pressed={activeTab === 'agent'} onClick={() => navigateTab('agent')}>
-                <Bot className="size-4" />
-                {t('novaNav.agentMode')}
-              </button>
-              <button type="button" className="nova-segment-btn" aria-pressed={activeTab === 'canvas'} onClick={() => navigateTab('canvas')}>
-                <Frame className="size-4" />
-                {t('novaNav.canvasMode')}
-              </button>
-            </div>
-          ) : undefined}
+          modeSegment={
+            activeTab === 'canvas' && selectedCanvasProjectId ? (
+              <CanvasProjectHeaderBar
+                projectId={selectedCanvasProjectId}
+                onBack={() => setSelectedCanvasProjectId(null)}
+              />
+            ) : undefined
+          }
         />
 
         <div
@@ -428,46 +592,98 @@ export function WorkspaceShell() {
             className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3"
           >
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <TabsContent value="image-generation" keepMounted className="min-h-0 space-y-6 overflow-y-auto xl:flex xl:min-h-0 xl:space-y-0">
-                <div className={cn(wideMode ? 'grid items-start gap-5 xl:h-full xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.35fr)] xl:items-stretch' : 'space-y-3')}>
-                  <div className={cn(wideMode && 'xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-1')}>
-                    <ImageGenerationWorkbench
-                      wideMode={wideMode}
-                      onSubmitText={data => void submitTextToImage(data, submitActions, handleSubmitError)}
-                      onSubmitImage={data => void submitImageToImage(data, submitActions, handleSubmitError)}
-                      disabled={!workspace.hasApiKey}
-                      onConfigureApiKey={() => openSettings()}
-                      onDraftConsumed={handleImageDraftConsumed}
-                      initialData={generationInitialData}
-                      referenceDraft={referenceDraft}
-                      layoutDraft={layoutDraft}
-                      onLayoutDraftConsumed={handleLayoutDraftConsumed}
+              <TabsContent value="image-generation" keepMounted className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {!activeImageJob ? (
+                  <div className="agent-nova-home min-h-0 flex-1 overflow-y-auto p-0">
+                    <section className="nova-hero nova-page-enter">
+                      <div className="nova-creation-guide">
+                        <h1 className="studio-greeting">今天想要创作什么画面？</h1>
+                        <p className="max-w-xl text-center text-sm text-muted-foreground">
+                          输入画面描述或添加参考图，支持实时构图与高精出图。
+                        </p>
+                      </div>
+                      <StudioModeSwitch mode={studioMode} onChange={switchStudioMode} className="studio-mode-switch--lg" />
+                      <div className="w-[min(960px,100%)]">
+                        <ImageGenerationWorkbench
+                          wideMode={false}
+                          studioMode={studioMode}
+                          onSwitchStudioMode={switchStudioMode}
+                          onSubmitText={data => void submitTextToImage(data, stageSubmitActions, handleSubmitError)}
+                          onSubmitImage={data => void submitImageToImage(data, stageSubmitActions, handleSubmitError)}
+                          disabled={!workspace.hasApiKey}
+                          onConfigureApiKey={() => openSettings()}
+                          onDraftConsumed={handleImageDraftConsumed}
+                          initialData={generationInitialData}
+                          referenceDraft={referenceDraft}
+                          layoutDraft={layoutDraft}
+                          onLayoutDraftConsumed={handleLayoutDraftConsumed}
+                          skillPromptDraft={imageSkillDraft}
+                        />
+                      </div>
+                      <HitokotoLine />
+                    </section>
+                    <AgentSkillHub
+                      mediaFilter="image"
+                      selectedSkillId={selectedImageSkillId}
+                      onUseSkill={skill => {
+                        setSelectedImageSkillId(skill.id);
+                        setImageSkillDraft({ id: Date.now(), prompt: skill.promptTemplate });
+                      }}
                     />
                   </div>
-                  <HistoryJobList
-                    wideMode={wideMode}
-                    active={activeTab === 'image-generation'}
-                    title={t('workspace.imageTasksTitle')}
-                    mode="text-to-image"
-                    historyFilter={generationHistoryFilter}
-                    onHistoryFilterChange={setGenerationHistoryFilter}
-                    hasAnyJobs={generationJobs.length > 0}
-                    emptyDescription={generationEmptyDescription}
-                    jobs={filteredGenerationJobs}
-                    loadedImages={workspace.loadedImages}
-                    checkingJobIds={checkingJobIds}
-                    cooldowns={cooldowns}
-                    onRetry={job => {
-                      workspace.retryJob(job);
-                      setActiveTab('image-generation');
-                    }}
-                    onRetryDownload={workspace.retryDownload}
-                    onClear={jobId => void workspace.removeJob(jobId)}
-                    onClearAll={scope => setGenerationClearScope(scope)}
-                    onCancel={jobId => workspace.setCancelJobId(jobId)}
-                    onCheckStatus={handleCheckStatus}
-                  />
-                </div>
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <div className="flex shrink-0 justify-center border-b border-border/50 py-1.5">
+                      <StudioModeSwitch mode={studioMode} onChange={switchStudioMode} />
+                    </div>
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pt-2 sm:px-4">
+                      <ImageStudioStage
+                        job={activeImageJob}
+                        loadedImages={workspace.loadedImages}
+                        activeIndex={currentActiveImageIndex}
+                        selectedRefIndices={selectedRefIndexSet}
+                        checkingServer={checkingJobIds.has(activeImageJob.id)}
+                        onActiveIndexChange={handleStageActiveIndexChange}
+                        onToggleRefIndex={handleToggleStageRefIndex}
+                        onRetryDownload={workspace.retryDownload}
+                        onCheckServerStatus={handleCheckStatus}
+                        onRetryJob={job => workspace.retryJob(job)}
+                        onDeleteJob={jobId => {
+                          const target = generationJobs.find(j => j.id === jobId);
+                          if (target && (target.status === 'queued' || target.status === '排队中' || target.status === 'processing')) {
+                            workspace.setCancelJobId(jobId);
+                          } else {
+                            void workspace.removeJob(jobId);
+                            if (selectedImageJobId === jobId) setSelectedImageJobId(null);
+                          }
+                        }}
+                        onNewImage={() => setSelectedImageJobId(null)}
+                        onApplyAnnotation={handleApplyStageAnnotation}
+                        onResolvedImagesChange={handleStageResolvedImagesChange}
+                      />
+                    </div>
+                    <div className="agent-nova-dock shrink-0">
+                      <ImageGenerationWorkbench
+                        wideMode={false}
+                        studioMode={studioMode}
+                        onSwitchStudioMode={switchStudioMode}
+                        onSubmitText={data => void submitTextToImage(data, stageSubmitActions, handleSubmitError)}
+                        onSubmitImage={data => void submitImageToImage(data, stageSubmitActions, handleSubmitError)}
+                        disabled={!workspace.hasApiKey}
+                        onConfigureApiKey={() => openSettings()}
+                        onDraftConsumed={handleImageDraftConsumed}
+                        initialData={generationInitialData}
+                        referenceDraft={referenceDraft}
+                        layoutDraft={layoutDraft}
+                        onLayoutDraftConsumed={handleLayoutDraftConsumed}
+                        skillPromptDraft={imageSkillDraft}
+                        stageRefs={activeStageRefs}
+                        onToggleStageRef={handleToggleStageRefIndex}
+                        activeStageIndex={currentActiveImageIndex}
+                      />
+                    </div>
+                  </div>
+                )}
               </TabsContent>
 
               <TabsContent
@@ -476,18 +692,15 @@ export function WorkspaceShell() {
                 className="flex min-h-0 min-w-0 flex-1 flex-col"
               >
                 {activeSessionId && (
-                  <div className="flex min-h-0 min-w-0 flex-1 gap-3">
-                    <SessionSwitcher
-                      activeSessionId={activeSessionId}
-                      onSessionChange={handleAgentSessionChange}
-                      mobileOpen={agentSidebarOpen}
-                      onMobileOpenChange={setAgentSidebarOpen}
-                    />
+                  <div className="flex min-h-0 min-w-0 flex-1">
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                       <AgentChatWorkspace
                         key={activeSessionId}
                         activeSessionId={activeSessionId}
+                        sessionSwitcher={null}
                         wideMode={wideMode}
+                        studioMode={studioMode}
+                        onSwitchStudioMode={switchStudioMode}
                         onConfigureApiKey={() => openSettings()}
                         onToggleSidebar={() => setAgentSidebarOpen(prev => !prev)}
                         onConfigurePlugin={() => openSettings('plugins')}
@@ -500,26 +713,58 @@ export function WorkspaceShell() {
                 )}
               </TabsContent>
 
-              <TabsContent value="video-generation" keepMounted className="min-h-0 space-y-6 overflow-y-auto xl:flex xl:min-h-0 xl:space-y-0">
-                <div className={cn(wideMode ? 'grid items-start gap-5 xl:h-full xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(460px,0.95fr)_minmax(0,1.35fr)] xl:items-stretch' : 'space-y-3')}>
-                  <div className={cn(wideMode && 'xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-1')}>
-                    <PluginWorkbench
-                      wideMode={wideMode}
-                      onConfigureCredential={() => openSettings('plugins')}
-                      showToast={showToast}
-                      initialJob={videoInitialJob}
+              <TabsContent value="video-generation" keepMounted className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {!activeVideoJob ? (
+                  <div className="agent-nova-home min-h-0 flex-1 overflow-y-auto p-0">
+                    <section className="nova-hero nova-page-enter">
+                      <div className="nova-creation-guide">
+                        <h1 className="studio-greeting">今天想要创作什么视频？</h1>
+                        <p className="max-w-xl text-center text-sm text-muted-foreground">
+                          全能参考 · 支持纯文本或结合图片、视频、音频生成。
+                        </p>
+                      </div>
+                      <StudioModeSwitch mode={studioMode} onChange={switchStudioMode} className="studio-mode-switch--lg" />
+                      <div className="w-[min(960px,100%)]">
+                        <PluginWorkbench
+                          wideMode={false}
+                          studioMode={studioMode}
+                          onSwitchStudioMode={switchStudioMode}
+                          onConfigureCredential={() => openSettings('plugins')}
+                          showToast={showToast}
+                          skillPromptDraft={videoSkillDraft}
+                          onJobStarted={jobId => setSelectedVideoJobId(jobId)}
+                        />
+                      </div>
+                      <HitokotoLine />
+                    </section>
+                    <AgentSkillHub
+                      mediaFilter="video"
+                      selectedSkillId={selectedVideoSkillId}
+                      onUseSkill={skill => {
+                        setSelectedVideoSkillId(skill.id);
+                        setVideoSkillDraft({ id: Date.now(), prompt: skill.promptTemplate });
+                      }}
                     />
                   </div>
-                  <PluginHistoryList
-                    wideMode={wideMode}
-                    active
-                    showToast={showToast}
-                    onReuseParams={job => {
-                      setVideoInitialJob(job);
-                      setActiveTab('video-generation');
-                    }}
-                  />
-                </div>
+                ) : (
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <div className="flex shrink-0 justify-center border-b border-border/50 py-1.5">
+                      <StudioModeSwitch mode={studioMode} onChange={switchStudioMode} />
+                    </div>
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-2 sm:px-4">
+                      <VideoStudioStage
+                        job={activeVideoJob}
+                        active={activeTab === 'video-generation' || isActivePluginJob(activeVideoJob)}
+                        showToast={showToast}
+                        onNewVideo={() => setSelectedVideoJobId(null)}
+                        onDeleteJob={(jobId) => {
+                          removePluginJob(jobId);
+                          if (selectedVideoJobId === jobId) setSelectedVideoJobId(null);
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
               </TabsContent>
 
               <TabsContent value="digital-human" keepMounted className="min-h-0 overflow-hidden">
@@ -538,6 +783,54 @@ export function WorkspaceShell() {
                   showToast={showToast}
                   showPromptGallery={promptGallery.showPromptGallery}
                   agentTask={agentEditorTask?.task.intent === 'canvas' ? agentEditorTask : undefined}
+                  onOpenEditor={handleOpenAgentEditor}
+                  selectedProjectId={selectedCanvasProjectId}
+                  onSelectProjectId={setSelectedCanvasProjectId}
+                  onOpenAllProjects={() => {
+                    setProjectsCategory('canvas');
+                    navigateTab('projects');
+                  }}
+                />
+              </TabsContent>
+
+              <TabsContent value="projects" keepMounted className="min-h-0 flex-1 overflow-y-auto">
+                <AllProjectsWorkspace
+                  initialCategory={projectsCategory}
+                  activeSessionId={activeSessionId ?? ''}
+                  generationJobs={generationJobs}
+                  pluginJobs={pluginJobs}
+                  onSelectAgentSession={(sessionId) => {
+                    navigateTab('agent');
+                    return handleAgentSessionChange(sessionId);
+                  }}
+                  onSelectImageTab={() => {
+                    setSelectedImageJobId(null);
+                    navigateTab('image-generation');
+                  }}
+                  onSelectImageJob={handleOpenImageJob}
+                  onDeleteImageJob={async (jobId) => {
+                    await workspace.removeJob(jobId);
+                    if (selectedImageJobId === jobId) setSelectedImageJobId(null);
+                  }}
+                  onSelectVideoTab={() => {
+                    setSelectedVideoJobId(null);
+                    navigateTab('video-generation');
+                  }}
+                  onSelectVideoJob={handleOpenVideoJob}
+                  onDeletePluginJob={(jobId) => {
+                    removePluginJob(jobId);
+                    if (selectedVideoJobId === jobId) setSelectedVideoJobId(null);
+                  }}
+                  onSelectDigitalHumanTab={() => navigateTab('digital-human')}
+                  onSelectCanvasProject={(projectId) => {
+                    setSelectedCanvasProjectId(projectId);
+                    navigateTab('canvas');
+                  }}
+                  onCreateCanvasProject={() => {
+                    const id = createCanvasProject();
+                    setSelectedCanvasProjectId(id);
+                    navigateTab('canvas');
+                  }}
                 />
               </TabsContent>
 
@@ -649,17 +942,6 @@ export function WorkspaceShell() {
             }
           }}
           onCancel={() => workspace.setCancelJobId(null)}
-        />,
-        document.body
-      )}
-
-      {generationClearScope && createPortal(
-        <ConfirmDialog
-          title={t('workspace.clearHistoryTitle')}
-          message={t('workspace.clearHistoryMessage', { scope: clearScopeLabel })}
-          confirmText={t('common.clear')}
-          onConfirm={handleConfirmClearGeneration}
-          onCancel={() => setGenerationClearScope(null)}
         />,
         document.body
       )}

@@ -26,6 +26,8 @@ export interface PluginAsset {
   posterUrl?: string;
   durationSec?: number;
   mime?: string;
+  bytes?: number;
+  expiresAt?: string;
 }
 
 export interface PluginTaskResponse {

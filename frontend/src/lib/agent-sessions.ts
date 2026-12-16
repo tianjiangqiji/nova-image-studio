@@ -7,9 +7,42 @@ export interface AgentSession {
 }
 
 const SESSIONS_KEY = 'nova-agent-sessions';
+const SESSION_ACTIVITY_KEY = 'nova-agent-session-activity';
 const ACTIVE_SESSION_KEY = 'nova-agent-active-session';
 export const DEFAULT_SESSION_ID = 'default';
 export const AGENT_SESSIONS_UPDATED_EVENT = 'nova-agent-sessions-updated';
+
+export interface AgentSessionActivity {
+  createdAt: number;
+  updatedAt: number;
+}
+
+function getSessionActivityMap(): Record<string, AgentSessionActivity> {
+  const storage = getStorage();
+  if (!storage) return {};
+  try {
+    const value: unknown = JSON.parse(storage.getItem(SESSION_ACTIVITY_KEY) || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, AgentSessionActivity>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getAgentSessionActivity(id: string): AgentSessionActivity {
+  return getSessionActivityMap()[id] || { createdAt: 0, updatedAt: 0 };
+}
+
+function touchSessionActivity(id: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  const activity = getSessionActivityMap();
+  const previous = activity[id];
+  const now = Date.now();
+  activity[id] = { createdAt: previous?.createdAt || now, updatedAt: now };
+  try { storage.setItem(SESSION_ACTIVITY_KEY, JSON.stringify(activity)); } catch { /* storage is best effort */ }
+}
 
 function notifySessionsUpdated(): void {
   if (typeof window === 'undefined') return;
@@ -116,6 +149,7 @@ export function createAgentSession(name = t('agent.sessionsNewName')): AgentSess
 
   const session = { id: generateUUID(), name: normalizedName };
   saveSessions([...getStoredSessions(), session]);
+  touchSessionActivity(session.id);
   notifySessionsUpdated();
   return session;
 }
@@ -128,10 +162,15 @@ export function materializeAgentSession(id: string, titleSource: string): AgentS
   if (!id) return null;
   const sessions = getStoredSessions();
   const existing = sessions.find(session => session.id === id);
-  if (existing) return existing;
+  if (existing) {
+    touchSessionActivity(id);
+    notifySessionsUpdated();
+    return existing;
+  }
 
   const session: AgentSession = { id, name: deriveAgentSessionTitle(titleSource) };
   saveSessions([...sessions, session]);
+  touchSessionActivity(id);
   setActiveAgentSessionId(id);
   notifySessionsUpdated();
   return session;
@@ -147,6 +186,7 @@ export function renameAgentSession(id: string, name: string): boolean {
 
   const renamed = sessions.map(session => session.id === id ? { ...session, name: normalizedName } : session);
   saveSessions(renamed);
+  touchSessionActivity(id);
   notifySessionsUpdated();
   return true;
 }
@@ -158,6 +198,11 @@ export function deleteAgentSession(id: string): boolean {
   const remaining = sessions.filter(session => session.id !== id);
 
   saveSessions(remaining);
+  try {
+    const activity = getSessionActivityMap();
+    delete activity[id];
+    getStorage()?.setItem(SESSION_ACTIVITY_KEY, JSON.stringify(activity));
+  } catch { /* storage is best effort */ }
   if (wasActive) {
     const next = remaining[0];
     if (next) {

@@ -12,7 +12,7 @@ import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
 import { loadRegistry } from '@/lib/nova-models';
 import { t } from '@/lib/i18n';
 
-const VIDEO_UNDERSTANDING_MODEL_ID = 'gpt-6.3-astra';
+const VIDEO_UNDERSTANDING_MODEL_ID = 'deepseek-v4.1-flash';
 
 /** 中转/网关未实现 video_read 工具时，回退到本地抽帧 + 视觉模型。 */
 function isVideoReadUnsupported(error: unknown): boolean {
@@ -22,14 +22,12 @@ function isVideoReadUnsupported(error: unknown): boolean {
     || /(?:unsupported|not supported).*video_read/.test(message);
 }
 
-/** 独立的视频理解模型配置：固定优先 GPT 6.3 Astra，与用户当前选择的 Agent 模型无关 */
+/** 独立的视频理解模型配置：优先使用默认视频理解模型，默认回退 DeepSeek V4.1 Flash */
 export function getVideoUnderstandingModel() {
-  const astra = loadRegistry().textModels.find(model =>
-    model.modelId === VIDEO_UNDERSTANDING_MODEL_ID && model.apiKey && model.baseUrl);
-  if (astra) return astra;
   const configured = getDefaultConfiguredTextModel('videoUnderstanding');
-  if (!configured?.apiKey || !configured.baseUrl || !configured.modelId) return undefined;
-  return configured;
+  if (configured?.apiKey && configured.baseUrl && configured.modelId) return configured;
+  return loadRegistry().textModels.find(model =>
+    model.modelId === VIDEO_UNDERSTANDING_MODEL_ID && model.apiKey && model.baseUrl);
 }
 
 /**

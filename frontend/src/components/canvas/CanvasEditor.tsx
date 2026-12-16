@@ -105,6 +105,7 @@ type CanvasEditorProps = {
   showPromptGallery?: boolean;
   agentTask?: import("@/lib/agent-workbench").AgentWorkbenchBinding;
   importedTaskIds?: Set<string>;
+  hideFloatingHeader?: boolean;
 };
 
 const MAX_HISTORY = 50;
@@ -380,7 +381,7 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
   return failed || !content ? { content: original, optimized: false } : { content, optimized: true };
 }
 
-export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true, agentTask, importedTaskIds }: CanvasEditorProps) {
+export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true, agentTask, importedTaskIds, hideFloatingHeader = false }: CanvasEditorProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { locale, t: tr } = useI18n();
   const theme = canvasTheme;
@@ -3022,51 +3023,53 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       </InfiniteCanvas>
 
       {/* 顶部返回 + 标题（点击重命名） */}
-      <div data-canvas-no-zoom className="absolute top-4 left-4 z-50 flex items-center gap-2" onPointerDown={(event) => event.stopPropagation()}>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void flushPendingCanvasSave().then(onBack);
-          }}
-        >
-          <ArrowLeft className="size-4" />
-          {tr("canvas.canvasList")}
-        </Button>
-        {titleDraft !== null ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              renameProject(projectId, titleDraft);
-              setTitleDraft(null);
+      {!hideFloatingHeader && (
+        <div data-canvas-no-zoom className="absolute top-4 left-4 z-50 flex items-center gap-2" onPointerDown={(event) => event.stopPropagation()}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void flushPendingCanvasSave().then(onBack);
             }}
           >
-            <Input
-              autoFocus
-              value={titleDraft}
-              onChange={(event) => setTitleDraft(event.target.value)}
-              onBlur={() => {
+            <ArrowLeft className="size-4" />
+            {tr("canvas.canvasList")}
+          </Button>
+          {titleDraft !== null ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
                 renameProject(projectId, titleDraft);
                 setTitleDraft(null);
               }}
-              className="h-7 w-44 text-xs"
-            />
-          </form>
-        ) : (
-          <button
-            type="button"
-            title={tr("canvas.clickToRename")}
-            onClick={() => setTitleDraft(projectTitle)}
-            className="max-w-44 truncate rounded-lg border border-border bg-card/90 px-2.5 py-1 text-xs text-muted-foreground shadow-sm transition-colors hover:text-foreground"
-          >
-            {projectTitle}
-          </button>
-        )}
-        <span className="flex items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
-          {saveStatus === "saving" ? <LoaderCircle className="size-3 animate-spin" /> : saveStatus === "error" ? <CloudAlert className="size-3 text-destructive" /> : <Check className="size-3" />}
-          {saveStatus === "saving" ? tr("canvas.saveStatusSaving") : saveStatus === "error" ? tr("canvas.saveStatusError") : tr("canvas.saveStatusSaved")}
-        </span>
-      </div>
+            >
+              <Input
+                autoFocus
+                value={titleDraft}
+                onChange={(event) => setTitleDraft(event.target.value)}
+                onBlur={() => {
+                  renameProject(projectId, titleDraft);
+                  setTitleDraft(null);
+                }}
+                className="h-7 w-44 text-xs"
+              />
+            </form>
+          ) : (
+            <button
+              type="button"
+              title={tr("canvas.clickToRename")}
+              onClick={() => setTitleDraft(projectTitle)}
+              className="max-w-44 truncate rounded-lg border border-border bg-card/90 px-2.5 py-1 text-xs text-muted-foreground shadow-sm transition-colors hover:text-foreground"
+            >
+              {projectTitle}
+            </button>
+          )}
+          <span className="flex items-center gap-1 text-[11px] text-muted-foreground" aria-live="polite">
+            {saveStatus === "saving" ? <LoaderCircle className="size-3 animate-spin" /> : saveStatus === "error" ? <CloudAlert className="size-3 text-destructive" /> : <Check className="size-3" />}
+            {saveStatus === "saving" ? tr("canvas.saveStatusSaving") : saveStatus === "error" ? tr("canvas.saveStatusError") : tr("canvas.saveStatusSaved")}
+          </span>
+        </div>
+      )}
 
       <CanvasToolbar
         selectedCount={selectedIds.length + (selectedConnectionId ? 1 : 0)}

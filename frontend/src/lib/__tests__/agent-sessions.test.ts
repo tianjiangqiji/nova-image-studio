@@ -3,7 +3,9 @@ import {
   createAgentSession,
   deleteAgentSession,
   getActiveAgentSessionId,
+  getAgentSessionActivity,
   listAgentSessions,
+  materializeAgentSession,
   renameAgentSession,
   setActiveAgentSessionId,
 } from '@/lib/agent-sessions';
@@ -105,6 +107,19 @@ describe('listAgentSessions', () => {
 
     localStorage.setItem('nova-agent-active-session', 'missing');
     expect(getActiveAgentSessionId()).toBe('default');
+  });
+
+  it('记录会话创建和最近活动时间，供聊天历史排序', () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1000);
+    materializeAgentSession('canvas:project:first', '第一条画布聊天');
+    expect(getAgentSessionActivity('canvas:project:first')).toEqual({ createdAt: 1000, updatedAt: 1000 });
+    now.mockReturnValue(2000);
+    materializeAgentSession('canvas:project:first', '后续消息');
+    expect(getAgentSessionActivity('canvas:project:first')).toEqual({ createdAt: 1000, updatedAt: 2000 });
+    deleteAgentSession('canvas:project:first');
+    expect(getAgentSessionActivity('canvas:project:first')).toEqual({ createdAt: 0, updatedAt: 0 });
+    now.mockRestore();
   });
 
   it('默认会话被删除后，未知 active 指针回退到第一个剩余会话', () => {

@@ -44,6 +44,16 @@ function ensureDir() {
   }
 }
 
+const DEFAULT_OUTPUT_TTL_MS = 12 * 60 * 60 * 1000;
+
+function getOutputTtlMs() {
+  const hours = Number(process.env.NOVA_PLUGIN_OUTPUT_TTL_HOURS);
+  if (Number.isFinite(hours) && hours > 0) return Math.round(hours * 60 * 60 * 1000);
+  const ms = Number(process.env.NOVA_PLUGIN_OUTPUT_TTL_MS);
+  if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+  return DEFAULT_OUTPUT_TTL_MS;
+}
+
 ensureDir();
 
 function extFromUrl(url) {
@@ -92,7 +102,8 @@ async function localizeAssets(assets, { baseUrl, apiKey, taskId } = {}) {
       const ext = extFromUrl(absolute) || EXT_BY_CONTENT_TYPE[contentType.split(';')[0].trim()] || 'bin';
       const fileName = `${String(taskId || randomUUID()).slice(0, 12)}-${index}-${randomUUID().slice(0, 8)}.${ext}`;
       fs.writeFileSync(path.join(OUTPUT_DIR, fileName), buffer);
-      result.push({ ...asset, url: `${OUTPUT_URL_PREFIX}${fileName}`, bytes: buffer.length, upstreamUrl: absolute });
+      const expiresAt = new Date(Date.now() + getOutputTtlMs()).toISOString();
+      result.push({ ...asset, url: `${OUTPUT_URL_PREFIX}${fileName}`, bytes: buffer.length, upstreamUrl: absolute, expiresAt });
     } catch (error) {
       console.warn(`[plugin-output] 拉取产物失败 ${absolute}: ${error.message}`);
       result.push(asset);
@@ -124,6 +135,12 @@ function serveFile(req, res, rawName) {
     res.end(JSON.stringify({ error: 'Not Found' }));
     return;
   }
+  if (Date.now() - stat.mtimeMs >= getOutputTtlMs()) {
+    try { fs.unlinkSync(filePath); } catch { /* ignore */ }
+    res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Output expired' }));
+    return;
+  }
   const ext = path.extname(name).slice(1).toLowerCase();
   const contentType = CONTENT_TYPE_BY_EXT[ext] || 'application/octet-stream';
   const range = String(req.headers?.range || '');
@@ -147,7 +164,7 @@ function serveFile(req, res, rawName) {
       'Content-Length': end - start + 1,
       'Content-Range': `bytes ${start}-${end}/${stat.size}`,
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=86400',
+      'Cache-Control': 'public, max-age=43200',
     });
     if (req.method === 'HEAD') {
       res.end();
@@ -161,7 +178,7 @@ function serveFile(req, res, rawName) {
     'Content-Type': contentType,
     'Content-Length': stat.size,
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'public, max-age=86400',
+    'Cache-Control': 'public, max-age=43200',
   });
   if (req.method === 'HEAD') {
     res.end();
@@ -170,9 +187,31 @@ function serveFile(req, res, rawName) {
   fs.createReadStream(filePath).pipe(res);
 }
 
+function cleanupExpired() {
+  try {
+    if (!fs.existsSync(OUTPUT_DIR)) return;
+    const ttlMs = getOutputTtlMs();
+    const now = Date.now();
+    for (const name of fs.readdirSync(OUTPUT_DIR)) {
+      const filePath = path.join(OUTPUT_DIR, name);
+      try {
+        const stat = fs.statSync(filePath);
+        if (stat.isFile() && now - stat.mtimeMs >= ttlMs) {
+          fs.unlinkSync(filePath);
+        }
+      } catch { /* ignore individual unlink failures */ }
+    }
+  } catch (error) {
+    console.warn('[plugin-output] 清理过期产物失败:', error && error.message);
+  }
+}
+
 module.exports = {
   OUTPUT_DIR,
   OUTPUT_URL_PREFIX,
+  DEFAULT_OUTPUT_TTL_MS,
+  getOutputTtlMs,
   localizeAssets,
   serveFile,
+  cleanupExpired,
 };

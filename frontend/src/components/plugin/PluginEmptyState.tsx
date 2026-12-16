@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertTriangle, PackageOpen } from 'lucide-react';
+import { AlertTriangle, PackageOpen, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import type { PluginRegistrySnapshot } from '@/lib/plugin-registry-client';
 
@@ -10,7 +11,13 @@ import type { PluginRegistrySnapshot } from '@/lib/plugin-registry-client';
  * 开源版不内置任何上游协议，所以这是全新部署的默认状态——文案要直接告诉管理员
  * 该往哪个目录放什么，而不是一句「暂无数据」。
  */
-export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapshot }) {
+export function PluginEmptyState({
+  registry,
+  onRetry,
+}: {
+  registry: PluginRegistrySnapshot;
+  onRetry?: () => void;
+}) {
   const { t } = useI18n();
   const hasFailures = registry.failures.length > 0;
 
@@ -38,7 +45,7 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
           </p>
         </div>
 
-        {hasFailures && (
+            {hasFailures && (
           <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-left">
             <p className="flex items-center gap-1.5 text-[11px] font-medium text-destructive">
               <AlertTriangle className="size-3.5" />
@@ -51,6 +58,15 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
               </div>
             ))}
             <p className="text-[11px] text-muted-foreground">{t('plugins.empty.loadFailedHint')}</p>
+          </div>
+        )}
+
+        {onRetry && (
+          <div className="pt-1">
+            <Button type="button" variant="outline" size="sm" onClick={onRetry} className="gap-1.5 rounded-full">
+              <RefreshCw className="size-3.5" />
+              重新检测插件
+            </Button>
           </div>
         )}
       </div>

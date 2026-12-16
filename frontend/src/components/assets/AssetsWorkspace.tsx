@@ -1,54 +1,65 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
-  Check,
+  ArrowDownToLine,
+  ArrowUpRight,
   ChevronDown,
   Copy,
-  Download,
   FileArchive,
   FileText,
-  Grid3X3,
-  HardDrive,
-  ImageIcon,
+  Folder,
+  FolderPlus,
+  Heart,
+  Image as ImageIcon,
   ImagePlus,
   Loader2,
+  MoreHorizontal,
+  Music,
   Pencil,
+  Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
-  Upload,
+  Video,
   Wand2,
-  X,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
 import { useImageLazyLoad } from '@/hooks/useImageLazyLoad';
 import {
+  ASSET_CHARACTER_TAG,
+  ASSET_PROMPT_TAG,
+  ASSET_STYLE_TAG,
   addImageAsset,
   addTextAsset,
+  createAssetFolder,
   deleteAsset,
+  deleteAssetFolder,
+  emptyAssetTrash,
   formatAssetSize,
   getAssetBlob,
   getAssetThumbnailBlob,
-  getSourceKindLabel,
+  listAssetFolders,
   listAssets,
-  updateImageAsset,
+  patchAssetItem,
+  updateTextAssetContent,
+  type AssetFolder,
   type AssetItem,
-  type AssetSourceKind,
+  type AssetKind,
   type ImageAsset,
   type TextAsset,
 } from '@/lib/asset-store';
-import { generateAssetMetadata, type AssetMetadataSuggestion } from '@/lib/asset-metadata-client';
-import { dispatchImageActionToast, dispatchLayoutSpecEdit, runImageAction, type ImageActionPayload } from '@/lib/image-actions';
+import { generateAssetMetadata } from '@/lib/asset-metadata-client';
+import { dispatchImageActionToast, runImageAction, type ImageActionPayload } from '@/lib/image-actions';
 import { loadJsonFromStorage, saveJsonToStorage } from '@/lib/settings-storage';
 import { requireDefaultConfiguredTextModel } from '@/lib/model-endpoints';
 import { svgBlobToPngDataUrl } from '@/lib/svg-raster';
@@ -63,55 +74,67 @@ interface AssetsWorkspaceProps {
   agentTask?: AgentWorkbenchBinding;
 }
 
+type LibraryTab = 'all' | 'characters' | 'prompts' | 'styles' | 'favorite' | 'trash';
+type SortKey = 'newest' | 'oldest' | 'used';
+
 const SETTINGS_KEY = 'nova-assets-settings';
 const PAGE_SIZE = 48;
-const PROMPT_TAG = '提示词';
-const SORT_OPTIONS: Array<{ value: 'newest' | 'oldest' | 'used'; labelKey: 'assets.sortNewest' | 'assets.sortOldest' | 'assets.sortUsed' }> = [
-  { value: 'newest', labelKey: 'assets.sortNewest' },
-  { value: 'oldest', labelKey: 'assets.sortOldest' },
-  { value: 'used', labelKey: 'assets.sortUsed' },
-];
-const VIEW_SIZE_OPTIONS: Array<{ value: AssetViewSize; labelKey: 'assets.viewCompact' | 'assets.viewNormal' | 'assets.viewLarge' }> = [
-  { value: 'compact', labelKey: 'assets.viewCompact' },
-  { value: 'normal', labelKey: 'assets.viewNormal' },
-  { value: 'large', labelKey: 'assets.viewLarge' },
-];
-type AssetViewSize = 'compact' | 'normal' | 'large';
-type AssetSettings = { sort: 'newest' | 'oldest' | 'used'; viewSize: AssetViewSize };
+const CHARACTER_TAG = ASSET_CHARACTER_TAG;
+const PROMPT_TAG = ASSET_PROMPT_TAG;
+const STYLE_TAG = ASSET_STYLE_TAG;
 
-export function loadAssetSettings(): AssetSettings {
+const TABS: { id: LibraryTab; label: string }[] = [
+  { id: 'all', label: '我的资产' },
+  { id: 'characters', label: '角色库' },
+  { id: 'prompts', label: '提示词' },
+  { id: 'styles', label: '风格' },
+  { id: 'favorite', label: '我的收藏' },
+  { id: 'trash', label: '回收站' },
+];
+
+const KIND_OPTIONS: { value: '' | AssetKind; label: string }[] = [
+  { value: '', label: '全部类型' },
+  { value: 'image', label: '图片' },
+  { value: 'video', label: '视频' },
+  { value: 'audio', label: '音频' },
+  { value: 'text', label: '文本' },
+];
+
+export function loadAssetSettings(): { sort: SortKey; viewSize: 'compact' | 'normal' | 'large' } {
   if (typeof window === 'undefined') return { sort: 'newest', viewSize: 'normal' };
-  const saved = loadJsonFromStorage<AssetSettings>(SETTINGS_KEY);
+  const saved = loadJsonFromStorage<{ sort?: SortKey; viewSize?: 'compact' | 'normal' | 'large' }>(SETTINGS_KEY);
   return {
     sort: saved.sort === 'oldest' || saved.sort === 'used' ? saved.sort : 'newest',
     viewSize: saved.viewSize === 'compact' || saved.viewSize === 'large' ? saved.viewSize : 'normal',
   };
 }
 
-function splitTags(input: string): string[] {
-  return input.split(/[,\s，、]+/).map(tag => tag.trim()).filter(Boolean);
-}
-
 function isTextAsset(asset: AssetItem): asset is TextAsset {
   return asset.kind === 'text';
 }
 
-function isImageAsset(asset: AssetItem): asset is ImageAsset {
+function isMediaAsset(asset: AssetItem): asset is ImageAsset {
   return asset.kind !== 'text';
 }
 
-function uniqueTags(assets: AssetItem[], locale: string): string[] {
-  const tags = new Set<string>();
-  let hasTextAsset = false;
-  for (const asset of assets) {
-    if (isTextAsset(asset)) {
-      hasTextAsset = true;
-      continue;
-    }
-    for (const tag of asset.tags) tags.add(tag);
+function getMediaKind(asset: AssetItem): AssetKind {
+  if (isTextAsset(asset)) return 'text';
+  return asset.kind || 'image';
+}
+
+function getAssetTitle(asset: AssetItem): string {
+  if (isTextAsset(asset)) {
+    return asset.title?.trim() || asset.content.split(/\r?\n/)[0]?.slice(0, 48) || '提示词模板';
   }
-  const imageTags = Array.from(tags).sort((a, b) => a.localeCompare(b, locale === 'zh-CN' ? 'zh-Hans-CN' : 'en'));
-  return hasTextAsset ? [PROMPT_TAG, ...imageTags.filter(tag => tag !== PROMPT_TAG)] : imageTags;
+  return asset.name || '未命名素材';
+}
+
+function getAssetTags(asset: AssetItem): string[] {
+  return asset.tags || [];
+}
+
+function splitTags(input: string): string[] {
+  return input.split(/[,\s，、]+/).map(tag => tag.trim()).filter(Boolean);
 }
 
 function makePayload(asset: ImageAsset): ImageActionPayload {
@@ -135,1067 +158,1112 @@ function getZipEntryName(asset: ImageAsset): string {
 }
 
 async function prepareAssetMetadataImage(asset: ImageAsset, blob: Blob): Promise<string> {
-  // 视觉模型不接受 image/svg+xml，先把 SVG 光栅化成 1K PNG 再送模型。
-  // 位图素材仍走原来的 prepareUploadImage，避免改变缓存与压缩行为。
   const svgPng = await svgBlobToPngDataUrl(blob, 1024);
   if (svgPng) return svgPng;
   const prepared = await prepareUploadImage(new File([blob], getZipEntryName(asset), { type: asset.mimeType || blob.type || 'image/png' }));
   return prepared.dataUrl;
 }
 
-function getTextEntryName(asset: TextAsset): string {
-  const content = asset.content.trim().split(/\s+/).join('-').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
-  return `${content || asset.id}.txt`;
-}
-
-function matchesAsset(asset: AssetItem, query: string, tag: string, source: string): boolean {
-  if (tag === PROMPT_TAG && !isTextAsset(asset)) return false;
-  if (tag && tag !== PROMPT_TAG && (!isImageAsset(asset) || !asset.tags.includes(tag))) return false;
-  if (source && asset.sourceKind !== source) return false;
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  if (isTextAsset(asset)) {
-    return [
-      asset.content,
-      asset.sourceLabel,
-      asset.sourceRef || '',
-    ].some(value => value.toLowerCase().includes(q));
-  }
-  return [
-    asset.name,
-    asset.note,
-    asset.sourceLabel,
-    asset.sourceRef || '',
-    asset.prompt || '',
-    asset.tags.join(' '),
-  ].some(value => value.toLowerCase().includes(q));
-}
-
-function useDebouncedValue(value: string, delay: number) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(value), delay);
-    return () => window.clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
-
-function StorageEstimate({ totalBytes }: { totalBytes: number }) {
-  const { t: tr } = useI18n();
-  const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
+function MediaCardPreview({ asset }: { asset: AssetItem }) {
+  const lazyLoad = useImageLazyLoad<HTMLDivElement>({ rootMargin: '300px' });
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const kind = getMediaKind(asset);
 
   useEffect(() => {
+    if (kind === 'text' || !lazyLoad.isVisible || !isMediaAsset(asset)) return;
     let cancelled = false;
-    if (navigator.storage?.estimate) {
-      void navigator.storage.estimate().then(value => {
-        if (!cancelled) setEstimate({ usage: value.usage, quota: value.quota });
-      });
-    }
-    return () => { cancelled = true; };
-  }, [totalBytes]);
+    let url: string | null = null;
 
-  const usage = estimate?.usage;
-  const quota = estimate?.quota;
-  const lowSpace = typeof usage === 'number' && typeof quota === 'number' && quota > 0
-    && (usage / quota >= 0.9 || quota - usage <= 250 * 1024 * 1024);
-  const browserUsage = usage && quota
-    ? tr('assets.browserUsage', {
-        usage: (usage / 1024 / 1024).toFixed(0),
-        quota: (quota / 1024 / 1024).toFixed(0),
-      })
-    : '';
-
-  return (
-    <span className={cn('inline-flex items-center gap-1 text-xs', lowSpace ? 'text-warning' : 'text-muted-foreground')}>
-      <HardDrive className="h-3.5 w-3.5" />
-      {tr('assets.storageSummary', { size: formatAssetSize(totalBytes) })}{browserUsage}
-      {lowSpace && <span className="font-medium">{tr('assets.lowSpaceWarning')}</span>}
-    </span>
-  );
-}
-
-function AssetThumbnail({
-  asset,
-  viewSize,
-  onPreview,
-}: {
-  asset: ImageAsset;
-  viewSize: AssetViewSize;
-  onPreview: () => void;
-}) {
-  const lazyLoad = useImageLazyLoad<HTMLButtonElement>({ rootMargin: '300px' });
-  const [thumbUrl, setThumbUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!lazyLoad.isVisible) return;
-    let cancelled = false;
-    let objectUrl: string | null = null;
-
-    void getAssetThumbnailBlob(asset).then(blob => {
+    const loader = kind === 'image' ? getAssetThumbnailBlob(asset) : getAssetBlob(asset.id);
+    void loader.then(blob => {
       if (!blob || cancelled) return;
-      objectUrl = URL.createObjectURL(blob);
-      setThumbUrl(objectUrl);
+      url = URL.createObjectURL(blob);
+      setObjectUrl(url);
     });
 
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [asset, lazyLoad.isVisible]);
+  }, [asset, kind, lazyLoad.isVisible]);
 
-  const { elementRef, isLoaded, handleImageLoad } = lazyLoad;
+  if (kind === 'text' && isTextAsset(asset)) {
+    return (
+      <div className="flex size-full items-center justify-center bg-muted/35 p-4 text-center">
+        <p className="line-clamp-5 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/85">
+          {asset.content}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <button
-      ref={elementRef}
-      type="button"
-      onClick={onPreview}
-      className="relative block aspect-square w-full overflow-hidden bg-muted"
-    >
-      {thumbUrl ? (
+    <div ref={lazyLoad.elementRef} className="relative grid size-full place-items-center bg-muted/50">
+      {kind === 'image' && objectUrl && (
         <img
-          src={thumbUrl}
-          alt={asset.name}
-          className="h-full w-full object-cover transition-opacity"
-          loading="lazy"
-          onLoad={handleImageLoad}
+          src={objectUrl}
+          alt={getAssetTitle(asset)}
+          onLoad={lazyLoad.handleImageLoad}
+          className="size-full object-cover"
         />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-          <ImageIcon className={cn('opacity-50', viewSize === 'compact' ? 'h-5 w-5' : 'h-7 w-7')} />
-        </div>
       )}
-      {!isLoaded && thumbUrl && (
-        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted via-muted/50 to-muted" />
+      {kind === 'image' && !objectUrl && <ImageIcon size={30} strokeWidth={1.4} className="text-muted-foreground" />}
+      {kind === 'video' && (
+        objectUrl ? (
+          <video src={objectUrl} muted playsInline preload="metadata" className="size-full object-cover" />
+        ) : (
+          <Video size={32} strokeWidth={1.4} className="text-muted-foreground" />
+        )
       )}
-    </button>
+      {kind === 'audio' && <Music size={34} strokeWidth={1.4} className="text-muted-foreground" />}
+    </div>
   );
 }
 
-export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: AssetsWorkspaceProps) {
-  const { t: tr, locale } = useI18n();
+function FullMediaPreview({ asset }: { asset: AssetItem }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const kind = getMediaKind(asset);
+
+  useEffect(() => {
+    if (kind === 'text') return;
+    let cancelled = false;
+    let created: string | null = null;
+    void getAssetBlob(asset.id).then(blob => {
+      if (!blob || cancelled) return;
+      created = URL.createObjectURL(blob);
+      setUrl(created);
+    });
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [asset.id, kind]);
+
+  if (isTextAsset(asset)) {
+    return (
+      <div className="max-h-[70vh] w-full overflow-y-auto rounded-xl border border-border bg-muted/60 p-5 text-sm leading-7 whitespace-pre-wrap break-words select-text">
+        {asset.content}
+      </div>
+    );
+  }
+
+  if (!url) {
+    return (
+      <div className="flex h-60 items-center justify-center text-sm text-muted-foreground">
+        <Loader2 className="mr-2 size-4 animate-spin" />加载中...
+      </div>
+    );
+  }
+
+  if (kind === 'video') return <video src={url} controls className="max-h-[72vh] w-full rounded-xl bg-black" />;
+  if (kind === 'audio') return <audio src={url} controls className="w-full py-6" />;
+  return <img src={url} alt={getAssetTitle(asset)} className="max-h-[72vh] w-full rounded-xl object-contain" />;
+}
+
+export function AssetsWorkspace({ active = true, agentTask }: AssetsWorkspaceProps) {
+  const { t: tr } = useI18n();
+  const [tab, setTab] = useState<LibraryTab>('all');
+  const [kindFilter, setKindFilter] = useState<'' | AssetKind>('');
+  const [folderId, setFolderId] = useState('');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SortKey>(() => loadAssetSettings().sort);
+  const [offset, setOffset] = useState(0);
+
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [folders, setFolders] = useState<AssetFolder[]>([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const appliedTaskIds = useRef(new Set<string>());
-  const debouncedQuery = useDebouncedValue(query, 180);
-  const [selectedTag, setSelectedTag] = useState('');
-  const [selectedSource, setSelectedSource] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [sort, setSort] = useState<'newest' | 'oldest' | 'used'>(() => loadAssetSettings().sort);
-  const [viewSize, setViewSize] = useState<AssetViewSize>(() => loadAssetSettings().viewSize);
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  const [previewImages, setPreviewImages] = useState<string[]>([]);
-  const [editingAsset, setEditingAsset] = useState<ImageAsset | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AssetItem | null>(null);
-  const [deleteSelectedOpen, setDeleteSelectedOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [selectedAssetIds, setSelectedAssetIds] = useState<Set<string>>(new Set());
-  const [packing, setPacking] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [sourcePopoverOpen, setSourcePopoverOpen] = useState(false);
-  const [sortPopoverOpen, setSortPopoverOpen] = useState(false);
-  const [metadataGenerating, setMetadataGenerating] = useState(false);
-  const [metadataSuggestion, setMetadataSuggestion] = useState<AssetMetadataSuggestion | null>(null);
-  const [editName, setEditName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [copiedId, setCopiedId] = useState('');
+
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftPrompt, setDraftPrompt] = useState('');
+  const [draftRefFile, setDraftRefFile] = useState<File | null>(null);
+
+  const [editTarget, setEditTarget] = useState<AssetItem | null>(null);
+  const [editTitle, setEditTitle] = useState('');
   const [editTags, setEditTags] = useState('');
   const [editNote, setEditNote] = useState('');
-  const [textDialogOpen, setTextDialogOpen] = useState(false);
-  const [textContent, setTextContent] = useState('');
-  const fullObjectUrlsRef = useRef<string[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const tagDragRef = useRef({ pointerId: -1, startX: 0, scrollLeft: 0, dragged: false });
+  const [editContent, setEditContent] = useState('');
+  const [editFolderId, setEditFolderId] = useState('');
+  const [generatingMeta, setGeneratingMeta] = useState(false);
 
-  const revokeFullObjectUrls = useCallback(() => {
-    for (const url of fullObjectUrlsRef.current) URL.revokeObjectURL(url);
-    fullObjectUrlsRef.current = [];
-  }, []);
+  const [previewAsset, setPreviewAsset] = useState<AssetItem | null>(null);
+  const [previewImageOpen, setPreviewImageOpen] = useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+  const [emptyTrashConfirm, setEmptyTrashConfirm] = useState(false);
+
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
-    const nextAssets = await listAssets();
-    setAssets(nextAssets);
-    setLoading(false);
+    try {
+      const [allRows, folderRows] = await Promise.all([
+        listAssets(undefined, { includeTrashed: true }),
+        Promise.resolve(listAssetFolders()),
+      ]);
+      setAssets(allRows);
+      setFolders(folderRows);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    if (!agentTask || appliedTaskIds.current.has(agentTask.task.id)) return;
-    appliedTaskIds.current.add(agentTask.task.id);
-    setQuery(agentTask.task.query || '');
-    const content = agentTask.task.parameters?.content;
-    if (agentTask.task.action === 'save' && typeof content === 'string' && agentTask.task.status !== 'completed') {
-      setTextContent(content);
-      setTextDialogOpen(true);
-    }
-    if (agentTask.task.status === 'pending') agentTask.onUpdate({ status: 'review' });
-  }, [agentTask]);
   useEffect(() => {
     if (active) void reload();
   }, [active, reload]);
 
   useEffect(() => {
-    saveJsonToStorage(SETTINGS_KEY, { sort, viewSize });
-  }, [sort, viewSize]);
+    const saved = loadAssetSettings();
+    saveJsonToStorage(SETTINGS_KEY, { ...saved, sort });
+  }, [sort]);
+
+  const totalBytes = useMemo(
+    () => assets.reduce((sum, item) => sum + (item.sizeBytes || 0), 0),
+    [assets],
+  );
+
+  const libraryMode = tab === 'prompts' || tab === 'styles';
+  const createLabel = tab === 'styles' ? '新建风格' : tab === 'prompts' ? '新建提示词' : '新建角色';
 
   const filteredAssets = useMemo(() => {
-    const filtered = assets.filter(asset => matchesAsset(asset, debouncedQuery, selectedTag, selectedSource));
-    if (sort === 'oldest') {
-      return filtered.sort((a, b) => a.createdAt - b.createdAt);
-    }
-    if (sort === 'used') {
-      return filtered.sort((a, b) => (b.lastUsedAt || b.updatedAt || b.createdAt) - (a.lastUsedAt || a.updatedAt || a.createdAt));
-    }
-    return filtered.sort((a, b) => b.createdAt - a.createdAt);
-  }, [assets, debouncedQuery, selectedSource, selectedTag, sort]);
-
-  const visibleAssets = useMemo(() => filteredAssets.slice(0, visibleCount), [filteredAssets, visibleCount]);
-  useEffect(() => {
-    if (!active) return;
-    setPreviewIndex(null);
-    revokeFullObjectUrls();
-    setPreviewImages([]);
-  }, [active, revokeFullObjectUrls, visibleAssets]);
-
-  useEffect(() => {
-    if (!active) {
-      revokeFullObjectUrls();
-      setPreviewImages([]);
-      setPreviewIndex(null);
-    }
-  }, [active, revokeFullObjectUrls]);
-
-  useEffect(() => () => revokeFullObjectUrls(), [revokeFullObjectUrls]);
-
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [debouncedQuery, selectedSource, selectedTag, sort]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
-  const allTags = useMemo(() => uniqueTags(assets, locale), [assets, locale]);
-  const sources = useMemo<AssetSourceKind[]>(() => Array.from(new Set(assets.map(asset => asset.sourceKind))).sort(), [assets]);
-  const totalBytes = useMemo(() => {
-    const seen = new Set<string>();
-    let total = 0;
-    for (const asset of assets) {
-      if (isImageAsset(asset)) {
-        if (seen.has(asset.blobKey)) continue;
-        seen.add(asset.blobKey);
+    const q = search.trim().toLowerCase();
+    const rows = assets.filter(asset => {
+      const trashed = Boolean(asset.trashedAt);
+      if (tab === 'trash') {
+        if (!trashed) return false;
+      } else {
+        if (trashed) return false;
       }
-      total += asset.sizeBytes || 0;
-    }
-    return total;
-  }, [assets]);
-  const selectedCount = selectedAssetIds.size;
-  const allVisibleSelected = visibleAssets.length > 0 && visibleAssets.every(asset => selectedAssetIds.has(asset.id));
-  const selectedSourceLabel = selectedSource ? getSourceKindLabel(selectedSource as AssetSourceKind) : tr('assets.allSources');
-  const sortOption = SORT_OPTIONS.find(option => option.value === sort);
-  const sortLabel = sortOption ? tr(sortOption.labelKey) : tr('assets.sortNewest');
 
-  /* eslint-disable react-hooks/set-state-in-effect */
-  useEffect(() => {
-    setSelectedAssetIds(prev => {
-      const validIds = new Set(assets.map(asset => asset.id));
-      const next = new Set(Array.from(prev).filter(id => validIds.has(id)));
-      return next.size === prev.size ? prev : next;
+      const tags = getAssetTags(asset);
+      const kind = getMediaKind(asset);
+
+      if (tab === 'characters' && !tags.includes(CHARACTER_TAG)) return false;
+      if (tab === 'prompts' && kind !== 'text' && !tags.includes(PROMPT_TAG)) return false;
+      if (tab === 'styles' && !tags.includes(STYLE_TAG)) return false;
+      if (tab === 'favorite' && !asset.isFavorite) return false;
+
+      if (!libraryMode && kindFilter && kind !== kindFilter) return false;
+      if (!libraryMode && folderId && asset.folderId !== folderId) return false;
+
+      if (!q) return true;
+      const haystack = [
+        getAssetTitle(asset),
+        isTextAsset(asset) ? asset.content : asset.note,
+        isMediaAsset(asset) ? asset.prompt || '' : '',
+        tags.join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
     });
-  }, [assets]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
-  const openPreview = useCallback(async (assetId: string) => {
-    revokeFullObjectUrls();
-    const imageAssets = visibleAssets.filter(isImageAsset);
-    const urls = await Promise.all(imageAssets.map(async asset => {
-      const blob = await getAssetBlob(asset.id);
-      if (!blob) return '';
-      const url = URL.createObjectURL(blob);
-      fullObjectUrlsRef.current.push(url);
-      return url;
-    }));
-    setPreviewImages(urls);
-    setPreviewIndex(Math.max(0, imageAssets.findIndex(asset => asset.id === assetId)));
-  }, [revokeFullObjectUrls, visibleAssets]);
+    rows.sort((a, b) => {
+      if (sort === 'oldest') return (a.createdAt || 0) - (b.createdAt || 0);
+      if (sort === 'used') return (b.lastUsedAt || b.createdAt || 0) - (a.lastUsedAt || a.createdAt || 0);
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
 
-  const closePreview = useCallback(() => {
-    setPreviewIndex(null);
-    revokeFullObjectUrls();
-    setPreviewImages([]);
-  }, [revokeFullObjectUrls]);
+    return rows;
+  }, [assets, folderId, kindFilter, libraryMode, search, sort, tab]);
 
-  const handleImportFiles = useCallback(async (files?: FileList | File[]) => {
-    const localImages = files ? Array.from(files).filter(file => file.type.startsWith('image/')) : undefined;
-    const sessionImages = files ? [] : agentTask?.images || [];
-    if (!localImages?.length && !sessionImages.length) {
-      dispatchImageActionToast(tr('assets.toastSelectImage'), 'error');
+  const pageAssets = useMemo(
+    () => filteredAssets.slice(offset, offset + PAGE_SIZE),
+    [filteredAssets, offset],
+  );
+
+  const imagePayloads = useMemo(
+    () => filteredAssets.filter(a => isMediaAsset(a) && getMediaKind(a) === 'image').map(a => makePayload(a as ImageAsset)),
+    [filteredAssets],
+  );
+
+  const changeTab = (next: LibraryTab) => {
+    if (next === tab) return;
+    setTab(next);
+    setOffset(0);
+    setKindFilter('');
+    setFolderId('');
+    setSearch('');
+  };
+
+  const handleFilesUpload = async (fileList: FileList | null) => {
+    if (!fileList?.length || libraryMode || tab === 'trash' || busy) return;
+    const files = Array.from(fileList).filter(
+      f => f.type.startsWith('image/') || f.type.startsWith('video/') || f.type.startsWith('audio/'),
+    );
+    if (files.length === 0) {
+      dispatchImageActionToast('请选择图片、视频或音频文件', 'info');
       return;
     }
-    setImporting(true);
-    agentTask?.onUpdate({ status: 'running', error: undefined });
+
+    const targetTask = agentTask;
+    setBusy(true);
     try {
-      const images = localImages ?? await Promise.all(sessionImages.map(async image => {
-        const response = await fetch(image.dataUrl);
-        if (!response.ok) throw new Error(tr('assets.errors.cannotReadBlob'));
-        return new File([await response.blob()], image.name, { type: image.mimeType });
-      }));
-      const importedIds: string[] = [];
-      for (const file of images) {
-        const asset = await addImageAsset({
-          blob: file,
+      const tags = tab === 'characters' ? [CHARACTER_TAG] : [];
+      let lastSavedId: string | undefined;
+      for (const file of files) {
+        let blob: Blob = file;
+        if (file.type.startsWith('image/')) {
+          try {
+            const prepared = await prepareUploadImage(file);
+            const res = await fetch(prepared.dataUrl);
+            blob = await res.blob();
+          } catch {
+            blob = file;
+          }
+        }
+        const saved = await addImageAsset({
+          blob,
           name: file.name,
-          sourceKind: files ? 'manual' : 'agent',
-          sourceLabel: files ? tr('assets.manualImportLabel') : 'Agent',
-          sourceRef: files ? file.name : `${agentTask?.sessionId}:${file.name}`,
+          tags,
+          folderId: folderId || undefined,
+          isFavorite: tab === 'favorite' ? true : undefined,
+          sourceKind: 'upload',
+          sourceLabel: '本地上传',
         });
-        importedIds.push(asset.id);
+        if (saved?.id) lastSavedId = saved.id;
       }
-      agentTask?.onUpdate({ status: 'completed', ...(importedIds.length === 1 ? { resourceId: importedIds[0] } : { result: JSON.stringify(importedIds) }) });
+      if (targetTask) {
+        targetTask.onUpdate({
+          status: 'completed',
+          ...(lastSavedId ? { resourceId: lastSavedId } : {}),
+        });
+      }
+      dispatchImageActionToast(`已导入 ${files.length} 个素材`, 'success');
       await reload();
-      dispatchImageActionToast(tr('assets.toastImportedImages', { count: importedIds.length }), 'success');
     } catch (error) {
-      agentTask?.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('assets.toastImportFailed') });
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastImportFailed'), 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : '导入失败', 'error');
     } finally {
-      setImporting(false);
+      setBusy(false);
     }
-  }, [agentTask, reload, tr]);
+  };
 
-  const saveTextAsset = useCallback(async () => {
+  const handleSaveAgentTaskImages = async () => {
+    if (!agentTask || agentTask.images.length === 0 || busy) return;
+    const targetTask = agentTask;
+    setBusy(true);
     try {
-      const asset = await addTextAsset({
-        content: textContent,
-        sourceKind: agentTask ? 'agent' : 'manual',
-        sourceLabel: agentTask ? 'Agent' : tr('assets.manualImportLabel'),
+      let lastSavedId: string | undefined;
+      for (const img of targetTask.images) {
+        const res = await fetch(img.dataUrl);
+        const blob = await res.blob();
+        const saved = await addImageAsset({
+          blob,
+          name: img.name,
+          folderId: folderId || undefined,
+          sourceKind: 'agent',
+          sourceLabel: 'Agent 保存',
+        });
+        if (saved?.id) lastSavedId = saved.id;
+      }
+      targetTask.onUpdate({
+        status: 'completed',
+        ...(lastSavedId ? { resourceId: lastSavedId } : {}),
       });
-      agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.content });
-      setTextContent('');
-      setTextDialogOpen(false);
+      dispatchImageActionToast(`已保存 ${targetTask.images.length} 张素材`, 'success');
       await reload();
-      dispatchImageActionToast(tr('assets.toastPromptSaved'), 'success');
     } catch (error) {
-      agentTask?.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('assets.toastPromptSaveFailed') });
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastPromptSaveFailed'), 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : '保存失败', 'error');
+    } finally {
+      setBusy(false);
     }
-  }, [agentTask, reload, textContent, tr]);
+  };
 
-  const openEdit = useCallback((asset: ImageAsset) => {
-    setEditingAsset(asset);
-    setEditName(asset.name);
-    setEditTags(asset.tags.join(' '));
-    setEditNote(asset.note);
-    setMetadataSuggestion(null);
-  }, []);
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedTitle = draftTitle.trim();
+    const trimmedPrompt = draftPrompt.trim();
+    if (!trimmedTitle) {
+      dispatchImageActionToast('请输入名称', 'info');
+      return;
+    }
+    if (tab !== 'prompts' && !draftRefFile) {
+      dispatchImageActionToast('请先上传参考图', 'info');
+      return;
+    }
+    if (libraryMode && !trimmedPrompt) {
+      dispatchImageActionToast('请输入提示词内容', 'info');
+      return;
+    }
 
-  const saveEdit = useCallback(async () => {
-    if (!editingAsset || metadataGenerating) return;
+    setBusy(true);
     try {
-      await updateImageAsset(editingAsset.id, {
-        name: editName,
+      if (tab === 'prompts') {
+        await addTextAsset({
+          title: trimmedTitle,
+          content: trimmedPrompt,
+          tags: [PROMPT_TAG],
+          folderId: folderId || undefined,
+          sourceKind: 'manual',
+          sourceLabel: '新建提示词',
+        });
+      } else if (draftRefFile) {
+        await addImageAsset({
+          blob: draftRefFile,
+          name: trimmedTitle,
+          prompt: trimmedPrompt || undefined,
+          note: trimmedPrompt || '',
+          tags: [tab === 'styles' ? STYLE_TAG : CHARACTER_TAG],
+          folderId: folderId || undefined,
+          sourceKind: 'upload',
+          sourceLabel: tab === 'styles' ? '新建风格' : '新建角色',
+        });
+      }
+      setCreateOpen(false);
+      setDraftTitle('');
+      setDraftPrompt('');
+      setDraftRefFile(null);
+      await reload();
+    } catch (error) {
+      dispatchImageActionToast(error instanceof Error ? error.message : '创建失败', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditDialog = (asset: AssetItem) => {
+    setEditTarget(asset);
+    setEditTitle(getAssetTitle(asset));
+    setEditTags(getAssetTags(asset).join(', '));
+    setEditNote(isMediaAsset(asset) ? asset.note : '');
+    setEditContent(isTextAsset(asset) ? asset.content : '');
+    setEditFolderId(asset.folderId || '');
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget || !editTitle.trim()) return;
+    setBusy(true);
+    try {
+      if (isTextAsset(editTarget) && editContent.trim() && editContent.trim() !== editTarget.content) {
+        await updateTextAssetContent(editTarget.id, editContent.trim());
+      }
+      await patchAssetItem(editTarget.id, {
+        name: editTitle.trim(),
+        title: editTitle.trim(),
         tags: splitTags(editTags),
         note: editNote,
+        folderId: editFolderId || null,
       });
-      setEditingAsset(null);
+      setEditTarget(null);
       await reload();
-      dispatchImageActionToast(tr('assets.toastUpdated'), 'success');
+      dispatchImageActionToast('已更新素材信息', 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastUpdateFailed'), 'error');
-    }
-  }, [editName, editNote, editTags, editingAsset, metadataGenerating, reload, tr]);
-
-  const confirmDelete = useCallback(async () => {
-    if (!deleteTarget) return;
-    try {
-      await deleteAsset(deleteTarget.id);
-      setDeleteTarget(null);
-      await reload();
-      dispatchImageActionToast(tr('assets.toastDeleted'), 'success');
-    } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastDeleteFailed'), 'error');
-    }
-  }, [deleteTarget, reload, tr]);
-
-  const confirmDeleteSelected = useCallback(async () => {
-    if (selectedAssetIds.size === 0 || bulkDeleting) return;
-    setBulkDeleting(true);
-    try {
-      const idsToDelete = new Set(selectedAssetIds);
-      let deletedCount = 0;
-      for (const asset of assets) {
-        if (!idsToDelete.has(asset.id)) continue;
-        await deleteAsset(asset.id);
-        deletedCount++;
-      }
-      setDeleteSelectedOpen(false);
-      setSelectedAssetIds(prev => {
-        const next = new Set(prev);
-        for (const id of idsToDelete) next.delete(id);
-        return next;
-      });
-      await reload();
-      dispatchImageActionToast(tr('assets.toastDeletedSelected', { count: deletedCount }), 'success');
-    } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastDeleteSelectedFailed'), 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : '更新失败', 'error');
     } finally {
-      setBulkDeleting(false);
+      setBusy(false);
     }
-  }, [assets, bulkDeleting, reload, selectedAssetIds, tr]);
+  };
 
-  const toggleAssetSelection = useCallback((assetId: string) => {
-    setSelectedAssetIds(prev => {
-      const next = new Set(prev);
-      if (next.has(assetId)) next.delete(assetId);
-      else next.add(assetId);
-      return next;
-    });
-  }, []);
-
-  const toggleSelectVisible = useCallback(() => {
-    setSelectedAssetIds(prev => {
-      if (visibleAssets.length === 0) return prev;
-      const next = new Set(prev);
-      const shouldClear = visibleAssets.every(asset => next.has(asset.id));
-      for (const asset of visibleAssets) {
-        if (shouldClear) next.delete(asset.id);
-        else next.add(asset.id);
-      }
-      return next;
-    });
-  }, [visibleAssets]);
-
-  const downloadSelectedAssets = useCallback(async () => {
-    if (selectedAssetIds.size === 0 || packing) return;
-    setPacking(true);
+  const handleGenerateMeta = async () => {
+    if (!editTarget || !isMediaAsset(editTarget) || getMediaKind(editTarget) !== 'image' || generatingMeta) return;
+    setGeneratingMeta(true);
     try {
-      const zip = new JSZip();
-      let readme = tr('assets.exportHeader');
-      let count = 0;
-      const noneLabel = `(${tr('common.none')})`;
-      for (const asset of assets.filter(item => selectedAssetIds.has(item.id))) {
-        if (isTextAsset(asset)) {
-          zip.file(getTextEntryName(asset), asset.content);
-          count++;
-          continue;
-        }
-        const blob = await getAssetBlob(asset.id);
-        if (!blob) continue;
-        const fileName = getZipEntryName(asset);
-        zip.file(fileName, blob);
-        readme += `${fileName}\n`;
-        readme += tr('assets.exportItemName', { name: asset.name });
-        readme += tr('assets.exportItemSource', { source: asset.sourceLabel });
-        readme += tr('assets.exportItemTags', { tags: asset.tags.join(locale === 'zh-CN' ? '、' : ', ') || noneLabel });
-        readme += tr('assets.exportItemNote', { note: asset.note || noneLabel });
-        count++;
-      }
-      if (count === 0) throw new Error(tr('assets.errors.noExportable'));
-      zip.file('README.txt', readme);
-      const content = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(content);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `nova-assets-${Date.now()}.zip`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      dispatchImageActionToast(tr('assets.toastPacked', { count }), 'success');
-    } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastPackFailed'), 'error');
-    } finally {
-      setPacking(false);
-    }
-  }, [assets, locale, packing, selectedAssetIds, tr]);
-
-  const generateEditMetadata = useCallback(async () => {
-    if (!editingAsset || metadataGenerating) return;
-    let textModel;
-    try {
-      textModel = requireDefaultConfiguredTextModel('imageDescribe');
-    } catch {
-      dispatchImageActionToast(tr('assets.toastNeedDescribeModel'), 'error');
-      return;
-    }
-    setMetadataGenerating(true);
-    setMetadataSuggestion(null);
-    try {
-      const blob = await getAssetBlob(editingAsset.id);
-      if (!blob) throw new Error(tr('assets.errors.cannotReadBlob'));
-      const imageDataUrl = await prepareAssetMetadataImage(editingAsset, blob);
+      const textConfig = requireDefaultConfiguredTextModel('imageDescribe');
+      const blob = await getAssetBlob(editTarget.id);
+      if (!blob) throw new Error('找不到原图文件');
+      const dataUrl = await prepareAssetMetadataImage(editTarget, blob);
       const suggestion = await generateAssetMetadata({
-        apiKey: textModel.apiKey,
-        baseUrl: textModel.baseUrl,
-        model: textModel.id,
-        imageDataUrl,
-        currentName: editName,
+        apiKey: textConfig.apiKey,
+        model: textConfig.modelId,
+        baseUrl: textConfig.baseUrl,
+        imageDataUrl: dataUrl,
+        currentName: editTitle,
         currentTags: splitTags(editTags),
         currentNote: editNote,
       });
-      setMetadataSuggestion(suggestion);
+      if (suggestion.name) setEditTitle(suggestion.name);
+      if (suggestion.tags?.length) setEditTags(suggestion.tags.join(', '));
+      if (suggestion.note) setEditNote(suggestion.note);
+      dispatchImageActionToast('AI 已补全标签与备注', 'success');
     } catch (error) {
-      dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastGenerateMetaFailed'), 'error');
+      dispatchImageActionToast(error instanceof Error ? error.message : 'AI 生成失败', 'error');
     } finally {
-      setMetadataGenerating(false);
+      setGeneratingMeta(false);
     }
-  }, [editName, editNote, editTags, editingAsset, metadataGenerating, tr]);
+  };
 
-  const applyMetadataSuggestion = useCallback(() => {
-    if (!metadataSuggestion || metadataGenerating) return;
-    setEditName(metadataSuggestion.name);
-    setEditTags(metadataSuggestion.tags.join(' '));
-    setEditNote(metadataSuggestion.note);
-    setMetadataSuggestion(null);
-  }, [metadataGenerating, metadataSuggestion]);
+  const handleDownloadAsset = async (asset: AssetItem) => {
+    if (isTextAsset(asset)) {
+      const blob = new Blob([asset.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${getAssetTitle(asset)}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const blob = await getAssetBlob(asset.id);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = getZipEntryName(asset);
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportZip = async () => {
+    const mediaRows = filteredAssets.filter(isMediaAsset);
+    if (mediaRows.length === 0) return;
+    setBusy(true);
+    try {
+      const zip = new JSZip();
+      for (const item of mediaRows) {
+        const blob = await getAssetBlob(item.id);
+        if (blob) zip.file(getZipEntryName(item), blob);
+      }
+      const out = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(out);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `yaoxing-assets-${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+      dispatchImageActionToast(`已导出 ${mediaRows.length} 个素材`, 'success');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openAssetPreview = (asset: AssetItem) => {
+    if (previewImageUrl) {
+      URL.revokeObjectURL(previewImageUrl);
+      setPreviewImageUrl(null);
+    }
+    if (isMediaAsset(asset) && getMediaKind(asset) === 'image') {
+      setPreviewAsset(asset);
+      setPreviewImageOpen(true);
+      void getAssetBlob(asset.id).then(blob => {
+        if (!blob) return;
+        setPreviewImageUrl(URL.createObjectURL(blob));
+      });
+      return;
+    }
+    setPreviewImageOpen(false);
+    setPreviewAsset(asset);
+  };
+
+  const activeFolder = folders.find(f => f.id === folderId);
 
   return (
-    <section className={cn('min-w-0 space-y-4 overflow-hidden', wideMode && 'xl:flex xl:h-full xl:min-h-0 xl:flex-col')}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h3 className="text-base font-medium text-foreground">{tr('assets.title')}</h3>
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-xs text-muted-foreground">{tr('assets.summaryCount', { total: assets.length, filtered: filteredAssets.length })}</p>
-            <StorageEstimate totalBytes={totalBytes} />
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setDeleteSelectedOpen(true)}
-            disabled={selectedCount === 0 || bulkDeleting}
-            className="gap-1.5 text-muted-foreground hover:text-destructive"
-          >
-            {bulkDeleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-            {selectedCount > 0 ? tr('assets.deleteCount', { count: selectedCount }) : tr('common.delete')}
-          </Button>
-          <Button
-            variant="default"
-            size="sm"
-            onClick={() => void downloadSelectedAssets()}
-            disabled={selectedCount === 0 || packing}
-            className="gap-1.5"
-          >
-            {packing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileArchive className="h-3.5 w-3.5" />}
-            {selectedCount > 0 ? tr('assets.zipCount', { count: selectedCount }) : tr('assets.zipAll')}
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={event => {
-              if (event.target.files) void handleImportFiles(event.target.files);
-              event.target.value = '';
-            }}
-          />
-          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={importing} className="gap-1.5">
-            {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            {tr('assets.importImageBtn')}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setTextDialogOpen(true)} className="gap-1.5">
-            <FileText className="h-3.5 w-3.5" />
-            {tr('assets.newPromptBtn')}
-          </Button>
-        </div>
-      </div>
-
-      {agentTask?.task.action === 'save' && agentTask.images.length > 0 && agentTask.task.status !== 'completed' && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/30 p-3">
-          <div className="flex flex-1 flex-wrap items-center gap-2">
-            {agentTask.images.map(image => <img key={image.id} src={image.dataUrl} alt={image.name} className="size-12 rounded-md border border-border object-cover" />)}
-          </div>
-          <Button size="sm" onClick={() => void handleImportFiles()} disabled={importing || agentTask.task.status === 'running'}>
-            {importing ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />}
-            {tr('agent.workbench.saveAttachments', { count: agentTask.images.length })}
-          </Button>
-        </div>
-      )}
-
-      <div className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-border bg-card p-3">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder={tr('assets.searchPlaceholder')}
-              className="pl-8"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                title={tr('canvas.clearSearch')}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <Popover open={sourcePopoverOpen} onOpenChange={setSourcePopoverOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="justify-between gap-2">
-                {tr('assets.sourcePrefix', { label: selectedSourceLabel })}
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-48 p-2">
-              <div className="space-y-1">
-                {[{ value: '', label: tr('assets.allSources') }, ...sources.map(source => ({ value: source, label: getSourceKindLabel(source) }))].map(option => (
-                  <button
-                    key={option.value || 'all'}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSource(option.value);
-                      setSourcePopoverOpen(false);
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                      selectedSource === option.value ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-                    )}
-                  >
-                    {option.label}
-                    {selectedSource === option.value && <Check className="h-3.5 w-3.5" />}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-          <Popover open={sortPopoverOpen} onOpenChange={setSortPopoverOpen}>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="justify-between gap-2">
-                {tr('assets.sortPrefix', { label: sortLabel })}
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-48 p-2">
-              <div className="space-y-1">
-                {SORT_OPTIONS.map(option => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      setSort(option.value);
-                      setSortPopoverOpen(false);
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                      sort === option.value ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-                    )}
-                  >
-                    {tr(option.labelKey)}
-                    {sort === option.value && <Check className="h-3.5 w-3.5" />}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-          <div className="flex h-7 items-center rounded-lg border border-border bg-background p-0.5">
-            {VIEW_SIZE_OPTIONS.map(option => (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => setViewSize(option.value)}
-                className={cn(
-                  'flex h-6 min-w-7 items-center justify-center rounded-md px-2 text-xs transition-colors',
-                  viewSize === option.value ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-                )}
-                title={tr('assets.viewAreaTitle', { label: tr(option.labelKey) })}
-              >
-                <Grid3X3 className="mr-1 h-3 w-3" />
-                {tr(option.labelKey)}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {allTags.length > 0 && (
-          <div
-            className="flex gap-1.5 overflow-x-auto touch-pan-x select-none overscroll-x-contain [&::-webkit-scrollbar]:hidden"
-            style={{ scrollbarWidth: 'none' }}
-            onPointerDown={event => {
-              const el = event.currentTarget;
-              if (!el || (event.pointerType === 'mouse' && event.button !== 0) || el.scrollWidth <= el.clientWidth) return;
-              tagDragRef.current = { pointerId: event.pointerId, startX: event.clientX, scrollLeft: el.scrollLeft, dragged: false };
-            }}
-            onPointerMove={event => {
-              const el = event.currentTarget;
-              const state = tagDragRef.current;
-              if (state.pointerId !== event.pointerId) return;
-              const deltaX = event.clientX - state.startX;
-              if (Math.abs(deltaX) > 4) state.dragged = true;
-              if (state.dragged) { el.scrollLeft = state.scrollLeft - deltaX; event.preventDefault(); }
-            }}
-            onPointerUp={() => {
-              tagDragRef.current.pointerId = -1;
-            }}
-            onPointerLeave={() => {
-              tagDragRef.current.pointerId = -1;
-              tagDragRef.current.dragged = false;
-            }}
-            onClickCapture={event => {
-              if (!tagDragRef.current.dragged) return;
-              event.preventDefault();
-              event.stopPropagation();
-              tagDragRef.current.dragged = false;
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setSelectedTag('')}
-              className={cn('inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-xs leading-tight transition-colors', !selectedTag ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted')}
-            >
-              {tr('assets.allTags')}
-            </button>
-            {allTags.map(tag => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => setSelectedTag(tag)}
-                className={cn('inline-flex min-h-7 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-xs leading-tight transition-colors', selectedTag === tag ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted')}
-              >
-                {tag === PROMPT_TAG ? tr('assets.promptTag') : tag}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {visibleAssets.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button variant="outline" size="sm" onClick={toggleSelectVisible} className="gap-1.5">
-            <Check className="h-3.5 w-3.5" />
-            {allVisibleSelected ? tr('assets.deselectPage') : tr('assets.selectPage')}
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            {tr('assets.selectedCount', { count: selectedCount })}
-          </span>
-        </div>
-      )}
-
-      {loading ? (
-        <div className="flex min-h-60 items-center justify-center text-muted-foreground">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
-      ) : visibleAssets.length === 0 ? (
-        <div className="flex min-h-72 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-card/40 p-8 text-center text-muted-foreground">
-          <ImageIcon className="h-8 w-8 opacity-60" />
-          <p className="text-sm">{assets.length === 0 ? tr('assets.emptyTitle') : tr('assets.noMatchTitle')}</p>
-          <p className="text-xs">{tr('assets.emptyHint')}</p>
-        </div>
-      ) : (
-        <div className={cn(
-          'grid items-start gap-3',
-          viewSize === 'compact' && 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6',
-          viewSize === 'normal' && 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
-          viewSize === 'large' && 'grid-cols-2 sm:grid-cols-1 lg:grid-cols-2',
-          wideMode && viewSize === 'compact' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-8',
-          wideMode && viewSize === 'normal' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-5',
-          wideMode && viewSize === 'large' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-3'
-        )}>
-          {visibleAssets.map((asset) => {
-            const selected = selectedAssetIds.has(asset.id);
-            if (isTextAsset(asset)) {
-              return (
-                <div
-                  key={asset.id}
-                  className={cn(
-                    'relative flex min-h-36 flex-col overflow-hidden rounded-lg border bg-card p-3 transition-colors hover:border-muted-foreground/40',
-                    selected ? 'border-primary ring-1 ring-primary/30' : 'border-border'
-                  )}
-                >
-                  <label className="absolute left-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded bg-black/55 text-white shadow-sm">
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={() => { toggleAssetSelection(asset.id); if (!selected && agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.content }); }}
-                      className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                      title={tr('assets.selectAssetTitle')}
-                    />
-                  </label>
-                  <p className={cn(
-                    'min-h-0 whitespace-pre-wrap leading-relaxed text-foreground',
-                    viewSize === 'compact' ? 'line-clamp-5 pl-6 text-xs' : 'line-clamp-8 pl-7 text-sm'
-                  )}>
-                    {asset.content}
-                  </p>
-                  <div className="mt-auto flex justify-end gap-1 pt-2">
-                    {asset.sourceKind === 'layout' && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => {
-                          dispatchLayoutSpecEdit({ content: asset.content, assetId: asset.id });
-                        }}
-                        title={tr('assets.editLayoutTitle')}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(asset.content);
-                        dispatchImageActionToast(tr('assets.toastPromptCopied'), 'success');
-                      }}
-                      title={tr('assets.copyPromptTitle')}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title={tr('common.delete')} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
-                  </div>
-                </div>
-              );
-            }
-            const payload = makePayload(asset);
-            return (
-              <div
-                key={asset.id}
-                className={cn(
-                  'relative overflow-hidden rounded-lg border bg-card transition-colors hover:border-muted-foreground/40',
-                  viewSize === 'large' && 'sm:flex sm:min-h-44',
-                  selected ? 'border-primary ring-1 ring-primary/30' : 'border-border'
-                )}
-              >
-                <label className="absolute left-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded bg-black/55 text-white shadow-sm">
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    onChange={() => { toggleAssetSelection(asset.id); if (!selected && agentTask?.task.action !== 'save') agentTask?.onUpdate({ status: 'completed', resourceId: asset.id, result: asset.name }); }}
-                    className="h-3.5 w-3.5 cursor-pointer accent-primary"
-                    title={tr('assets.selectAssetTitle')}
-                  />
-                </label>
-                <div className={cn(viewSize === 'large' && 'sm:w-40 sm:shrink-0 2xl:w-44')}>
-                  <AssetThumbnail asset={asset} viewSize={viewSize} onPreview={() => void openPreview(asset.id)} />
-                </div>
-                <div className={cn(
-                  'flex flex-col p-2',
-                  viewSize === 'compact' && 'p-1.5',
-                  viewSize === 'normal' && 'min-h-24',
-                  viewSize === 'large' && 'min-h-20 sm:min-h-44 sm:min-w-0 sm:flex-1'
-                )}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className={cn('min-w-0', viewSize === 'large' && 'flex-1')}>
-                      <p className={cn('truncate font-medium text-foreground', viewSize === 'compact' ? 'text-xs' : 'text-sm')} title={asset.name}>{asset.name}</p>
-                      {viewSize !== 'compact' && (
-                        <p className="truncate text-[11px] text-muted-foreground">{asset.sourceLabel} · {formatAssetSize(asset.sizeBytes)}</p>
-                      )}
-                    </div>
-                    <button type="button" onClick={() => openEdit(asset)} className="shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" title={tr('common.edit')}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  {viewSize === 'normal' && (
-                    <div className="mt-2 flex h-4 flex-wrap gap-1 overflow-hidden">
-                      {asset.tags.slice(0, 3).map(tag => <Badge key={tag} variant="outline" className="h-4 px-1.5 text-[10px]">{tag}</Badge>)}
-                    </div>
-                  )}
-                  {viewSize === 'large' && (
-                    <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-hidden">
-                      <div className="flex min-h-5 flex-wrap gap-1 overflow-hidden">
-                        {asset.tags.length > 0
-                          ? asset.tags.slice(0, 6).map(tag => <Badge key={tag} variant="outline" className="h-5 px-1.5 text-[10px]">{tag}</Badge>)
-                          : <span className="text-[11px] text-muted-foreground">{tr('canvas.noTags')}</span>}
-                      </div>
-                      <p className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                        {asset.note || asset.prompt || tr('agent.pickerNoNote')}
-                      </p>
-                    </div>
-                  )}
-                  <div className={cn(
-                    'flex justify-end gap-1',
-                    viewSize === 'compact' ? 'pt-1' : 'mt-auto pt-2'
-                  )}>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('copy', payload)} title={tr('assets.copyImageTitle')}><Copy className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('download', payload)} title={tr('common.download')}><Download className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('use-as-reference', payload)} title={tr('assets.useAsRefTitle')}><Wand2 className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title={tr('common.delete')} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {visibleCount < filteredAssets.length && (
-        <div className="flex justify-center">
-          <Button variant="outline" onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
-            {tr('assets.loadMore')}
-          </Button>
-        </div>
-      )}
-
-      {previewIndex !== null && previewImages[previewIndex] && createPortal(
-        <HistoryImagePreview
-          images={previewImages}
-          alt={tr('assets.assetImageAlt')}
-          initialIndex={previewIndex}
-          onClose={closePreview}
-          actionPayloads={visibleAssets.filter(isImageAsset).map(makePayload)}
-          showAddToAssets={false}
-        />,
-        document.body,
-      )}
-
-      <Dialog
-        open={!!editingAsset}
-        onOpenChange={open => {
-          if (!open && !metadataGenerating) {
-            setEditingAsset(null);
-            setMetadataSuggestion(null);
+    <>
+      <section
+        className="nova-library-page nova-page-enter"
+        onDragOver={e => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDrag(true);
           }
         }}
+        onDragLeave={e => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrag(false);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          setDrag(false);
+          void handleFilesUpload(e.dataTransfer.files);
+        }}
       >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ImagePlus className="h-4 w-4" />
-              {tr('assets.editDialogTitle')}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldName')}</label>
-              <Input value={editName} onChange={event => setEditName(event.target.value)} disabled={metadataGenerating} />
+        <div className="nova-library-tabs asset-tabs">
+          {TABS.map(item => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={tab === item.id}
+              onClick={() => changeTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+          <div className="ml-auto hidden shrink-0 items-center gap-2 text-xs text-muted-foreground lg:flex">
+            <span>本地存储：{formatAssetSize(totalBytes)}</span>
+            <span>·</span>
+            <span>共 {assets.filter(a => !a.trashedAt).length} 项</span>
+          </div>
+        </div>
+
+        {agentTask?.task.action === 'save' && agentTask.images.length > 0 && agentTask.task.status !== 'completed' && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-card p-3">
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              {agentTask.images.map(image => (
+                <img key={image.id} src={image.dataUrl} alt={image.name} className="size-12 rounded-lg border border-border object-cover" />
+              ))}
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldTags')}</label>
-              <Input value={editTags} onChange={event => setEditTags(event.target.value)} placeholder={tr('assets.tagsPlaceholder')} disabled={metadataGenerating} />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">{tr('assets.fieldNote')}</label>
-              <Textarea value={editNote} onChange={event => setEditNote(event.target.value)} rows={4} disabled={metadataGenerating} />
-            </div>
-            {editingAsset && (
-              <p className="text-xs text-muted-foreground">
-                {tr('assets.editMetaSummary', {
-                  source: editingAsset.sourceLabel,
-                  dims: editingAsset.width && editingAsset.height ? `${editingAsset.width}×${editingAsset.height} · ` : '',
-                  size: formatAssetSize(editingAsset.sizeBytes),
-                })}
-              </p>
-            )}
-            <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-medium text-foreground">{tr('assets.aiMetaTitle')}</p>
-                  <p className="text-[11px] text-muted-foreground">{tr('assets.aiMetaHint')}</p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => void generateEditMetadata()}
-                  disabled={metadataGenerating}
-                >
-                  {metadataGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {metadataGenerating ? tr('assets.generatingSuggestion') : tr('assets.generateSuggestion')}
-                </Button>
-              </div>
-              {metadataSuggestion && (
-                <div className="mt-3 space-y-2 border-t border-border pt-3">
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedName')}</p>
-                    <p className="rounded-md bg-background px-2 py-1 text-sm">{metadataSuggestion.name}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedTags')}</p>
-                    <div className="flex flex-wrap gap-1 rounded-md bg-background p-2">
-                      {metadataSuggestion.tags.map(tag => (
-                        <Badge key={tag} variant="outline">{tag}</Badge>
+            <Button size="sm" onClick={() => void handleSaveAgentTaskImages()} disabled={busy || agentTask.task.status === 'running'}>
+              {busy ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <ImagePlus className="mr-1.5 size-4" />}
+              {tr('agent.workbench.saveAttachments', { count: agentTask.images.length })}
+            </Button>
+          </div>
+        )}
+
+        <div className="nova-library-toolbar asset-toolbar">
+          <div className="nova-library-filters">
+            {(['newest', 'oldest', 'used'] as const).map(s => (
+              <button
+                key={s}
+                type="button"
+                className={cn(
+                  'nova-pill !h-8 !text-xs',
+                  sort === s ? '!bg-foreground !text-background' : '!bg-transparent !border-transparent text-muted-foreground',
+                )}
+                onClick={() => setSort(s)}
+              >
+                {s === 'newest' ? '最新' : s === 'oldest' ? '最早' : '常用'}
+              </button>
+            ))}
+          </div>
+
+          <div className="nova-library-actions ml-auto">
+            {!libraryMode && (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger className="nova-pill">
+                    {KIND_OPTIONS.find(k => k.value === kindFilter)?.label || '类型'}
+                    <ChevronDown size={13} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="w-36">
+                    {KIND_OPTIONS.map(option => (
+                      <DropdownMenuItem key={option.value || 'all'} onClick={() => { setKindFilter(option.value); setOffset(0); }}>
+                        {option.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <Popover open={folderPickerOpen} onOpenChange={setFolderPickerOpen}>
+                  <PopoverTrigger asChild>
+                    <button type="button" className="nova-pill">
+                      <Folder size={15} />
+                      <span className="max-w-24 truncate">{activeFolder?.name ?? '全部文件夹'}</span>
+                      <ChevronDown size={13} />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-64 p-2">
+                    <button
+                      type="button"
+                      className="nova-menu-row"
+                      data-active={!folderId}
+                      onClick={() => { setFolderId(''); setOffset(0); setFolderPickerOpen(false); }}
+                    >
+                      <Folder size={16} />全部文件夹
+                    </button>
+                    <div className="max-h-56 overflow-auto">
+                      {folders.map(item => (
+                        <div key={item.id} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-active={folderId === item.id}
+                            className="nova-menu-row min-w-0 flex-1"
+                            onClick={() => { setFolderId(item.id); setOffset(0); setFolderPickerOpen(false); }}
+                          >
+                            <Folder size={15} />
+                            <span className="truncate">{item.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="nova-icon-btn !size-8"
+                            title="删除文件夹"
+                            onClick={() => {
+                              void deleteAssetFolder(item.id).then(() => {
+                                if (folderId === item.id) setFolderId('');
+                                void reload();
+                              });
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       ))}
                     </div>
-                  </div>
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-medium text-muted-foreground">{tr('assets.suggestedNote')}</p>
-                    <p className="whitespace-pre-wrap rounded-md bg-background px-2 py-1 text-sm leading-relaxed">{metadataSuggestion.note}</p>
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => setMetadataSuggestion(null)} disabled={metadataGenerating}>{tr('assets.discardSuggestion')}</Button>
-                    <Button size="sm" onClick={applyMetadataSuggestion} disabled={metadataGenerating}>{tr('assets.applySuggestion')}</Button>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 border-t pt-3">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setEditingAsset(null);
-                  setMetadataSuggestion(null);
-                }}
-                disabled={metadataGenerating}
-              >
-                {tr('common.cancel')}
-              </Button>
-              <Button onClick={() => void saveEdit()} disabled={metadataGenerating}>
-                {tr('common.save')}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+                    <button
+                      type="button"
+                      className="nova-menu-row mt-1 rounded-none! border-t"
+                      onClick={() => { setFolderPickerOpen(false); setNewFolderName(''); setNewFolderOpen(true); }}
+                    >
+                      <FolderPlus size={16} />新建文件夹
+                    </button>
+                  </PopoverContent>
+                </Popover>
 
-      <Dialog open={textDialogOpen} onOpenChange={setTextDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+                {filteredAssets.some(isMediaAsset) && (
+                  <button type="button" className="nova-pill" disabled={busy} onClick={() => void handleExportZip()}>
+                    <FileArchive size={15} />导出
+                  </button>
+                )}
+
+                {tab === 'trash' ? (
+                  <button
+                    type="button"
+                    className="nova-pill text-destructive"
+                    disabled={busy || filteredAssets.length === 0}
+                    onClick={() => setEmptyTrashConfirm(true)}
+                  >
+                    <Trash2 size={15} />清空回收站
+                  </button>
+                ) : (
+                  <>
+                    {tab === 'characters' && (
+                      <button
+                        type="button"
+                        className="nova-pill"
+                        onClick={() => { setDraftTitle(''); setDraftPrompt(''); setDraftRefFile(null); setCreateOpen(true); }}
+                      >
+                        <Plus size={16} />{createLabel}
+                      </button>
+                    )}
+                    <label className="nova-pill cursor-pointer" aria-disabled={busy}>
+                      <Plus size={16} />
+                      {tab === 'characters' ? '上传角色' : '新建素材'}
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        accept="image/*,video/*,audio/*"
+                        multiple
+                        className="sr-only"
+                        disabled={busy}
+                        onChange={e => {
+                          void handleFilesUpload(e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+              </>
+            )}
+
+            {libraryMode && (
+              <button
+                type="button"
+                className="nova-pill"
+                onClick={() => { setDraftTitle(''); setDraftPrompt(''); setDraftRefFile(null); setCreateOpen(true); }}
+              >
+                <Plus size={16} />{createLabel}
+              </button>
+            )}
+
+            <label className="nova-library-search">
+              <input
+                type="search"
+                placeholder={tab === 'prompts' ? '搜索提示词' : tab === 'styles' ? '搜索风格' : '搜索资产...'}
+                value={search}
+                onChange={e => { setSearch(e.target.value); setOffset(0); }}
+              />
+              <Search size={16} />
+            </label>
+          </div>
+        </div>
+
+        {loading && assets.length === 0 ? (
+          <div className="nova-empty-state">
+            <Loader2 className="size-6 animate-spin" />
+            <p>正在加载本地资产...</p>
+          </div>
+        ) : libraryMode ? (
+          <div key={tab} className="nova-tab-enter grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {pageAssets.length === 0 ? (
+              <div className="nova-empty-state nova-tab-enter col-span-full">
+                <FileText size={38} strokeWidth={1.3} />
+                <p>
+                  {search
+                    ? '没有匹配结果'
+                    : tab === 'styles'
+                      ? '还没有保存的风格预设。保存参考图与提示词后可在创作台快速取用。'
+                      : '还没有保存的提示词模板。点击「新建提示词」或从创作台保存即可复用。'}
+                </p>
+                {!search && (
+                  <button
+                    type="button"
+                    className="nova-pill"
+                    onClick={() => { setDraftTitle(''); setDraftPrompt(''); setDraftRefFile(null); setCreateOpen(true); }}
+                  >
+                    <Plus size={16} />{createLabel}
+                  </button>
+                )}
+              </div>
+            ) : (
+              pageAssets.map(item => {
+                const textBody = isTextAsset(item) ? item.content : (item.prompt || item.note || '');
+                const itemTitle = getAssetTitle(item);
+                return (
+                  <article key={item.id} className="nova-panel nova-card-hover min-w-0 overflow-hidden text-left">
+                    {tab === 'styles' && isMediaAsset(item) && (
+                      <button
+                        type="button"
+                        className="block h-40 w-full overflow-hidden bg-muted/40"
+                        aria-label={itemTitle}
+                        onClick={() => openAssetPreview(item)}
+                      >
+                        <MediaCardPreview asset={item} />
+                      </button>
+                    )}
+                    <div className="p-4">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <span className="min-w-0 flex-1 truncate">{itemTitle}</span>
+                        <button
+                          type="button"
+                          className="nova-icon-btn size-7!"
+                          title="复制提示词"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(textBody).then(() => {
+                              setCopiedId(item.id);
+                              dispatchImageActionToast('已复制提示词', 'success');
+                              setTimeout(() => setCopiedId(c => (c === item.id ? '' : c)), 1800);
+                            });
+                          }}
+                        >
+                          {copiedId === item.id ? '✓' : <Copy size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="nova-icon-btn size-7!"
+                          title="编辑"
+                          onClick={() => openEditDialog(item)}
+                        >
+                          <Pencil size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="nova-icon-btn size-7!"
+                          title="移入回收站"
+                          onClick={() => void patchAssetItem(item.id, { trashedAt: Date.now() }).then(() => reload())}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      {textBody && <p className="mt-1.5 line-clamp-3 text-xs leading-5 text-muted-foreground">{textBody}</p>}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div data-dragging={drag} className="nova-library-content">
+            {pageAssets.length === 0 ? (
+              <div className="nova-empty-state nova-tab-enter">
+                <ImageIcon size={38} strokeWidth={1.3} />
+                <p>
+                  {tab === 'all' && !search
+                    ? '暂无素材。点击「新建素材」或直接拖入图片 / 视频 / 音频，支持批量导入。'
+                    : tab === 'trash'
+                      ? '回收站为空'
+                      : '当前分类下暂无匹配素材'}
+                </p>
+                {!search && tab !== 'trash' && tab !== 'favorite' && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {tab === 'characters' && (
+                      <button
+                        type="button"
+                        className="nova-pill"
+                        onClick={() => { setDraftTitle(''); setDraftPrompt(''); setDraftRefFile(null); setCreateOpen(true); }}
+                      >
+                        <Plus size={16} />{createLabel}
+                      </button>
+                    )}
+                    <button type="button" className="nova-pill" onClick={() => uploadInputRef.current?.click()}>
+                      <Plus size={16} />{tab === 'characters' ? '上传角色' : '新建素材'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="nova-media-grid">
+                {pageAssets.map((asset, index) => {
+                  const kind = getMediaKind(asset);
+                  const title = getAssetTitle(asset);
+                  const tags = getAssetTags(asset);
+                  const kindLabel = kind === 'image' ? '图片' : kind === 'video' ? '视频' : kind === 'audio' ? '音频' : '文本';
+                  return (
+                    <article
+                      key={asset.id}
+                      className="nova-media-card group nova-reveal-in"
+                      style={{ animationDelay: `${Math.min(index, 5) * 25}ms` }}
+                    >
+                      <div className="nova-media-cover">
+                        <button
+                          type="button"
+                          className="nova-media-preview"
+                          aria-label={title}
+                          onClick={() => openAssetPreview(asset)}
+                        >
+                          <MediaCardPreview asset={asset} />
+                        </button>
+                        <span className="nova-media-kind">{kindLabel}</span>
+                        {tab !== 'trash' && (
+                          <button
+                            type="button"
+                            className="nova-media-hover-action"
+                            aria-label="收藏"
+                            aria-pressed={Boolean(asset.isFavorite)}
+                            disabled={busy}
+                            onClick={() => void patchAssetItem(asset.id, { isFavorite: !asset.isFavorite }).then(() => reload())}
+                          >
+                            <Heart size={16} fill={asset.isFavorite ? 'currentColor' : 'none'} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="nova-media-caption">
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            className="block max-w-full truncate text-left text-sm font-medium"
+                            title={title}
+                            onClick={() => openAssetPreview(asset)}
+                          >
+                            {title}
+                          </button>
+                          <p className="mt-1 truncate text-xs text-muted-foreground">
+                            {formatAssetSize(asset.sizeBytes)}
+                            {tags.length > 0 ? ` · ${tags.join(' / ')}` : ''}
+                          </p>
+                        </div>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger className="nova-icon-btn !size-8" aria-label="更多操作">
+                            <MoreHorizontal size={18} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent className="w-44 p-1.5" align="end">
+                            {tab === 'trash' ? (
+                              <>
+                                <DropdownMenuItem onClick={() => void patchAssetItem(asset.id, { trashedAt: null }).then(() => reload())}>
+                                  <RotateCcw className="size-3.5" />恢复
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onClick={() => void deleteAsset(asset.id).then(() => reload())}
+                                >
+                                  <Trash2 className="size-3.5" />彻底删除
+                                </DropdownMenuItem>
+                              </>
+                            ) : (
+                              <>
+                                <DropdownMenuItem onClick={() => openEditDialog(asset)}>
+                                  <Pencil className="size-3.5" />编辑标签与分类
+                                </DropdownMenuItem>
+                                {isMediaAsset(asset) && kind === 'image' && (
+                                  <DropdownMenuItem onClick={() => void runImageAction('use-as-reference', makePayload(asset))}>
+                                    <ArrowUpRight className="size-3.5" />用于参考生图
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem onClick={() => void handleDownloadAsset(asset)}>
+                                  <ArrowDownToLine className="size-3.5" />下载
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  className="text-destructive focus:text-destructive"
+                                  onClick={() => void patchAssetItem(asset.id, { trashedAt: Date.now() }).then(() => reload())}
+                                >
+                                  <Trash2 className="size-3.5" />移入回收站
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {(offset > 0 || filteredAssets.length > PAGE_SIZE) && (
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button type="button" className="nova-pill" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}>
+              上一页
+            </button>
+            <span className="nova-tabular text-sm text-muted-foreground">
+              {offset + 1}–{Math.min(offset + PAGE_SIZE, filteredAssets.length)} / {filteredAssets.length}
+            </span>
+            <button
+              type="button"
+              className="nova-pill"
+              disabled={offset + PAGE_SIZE >= filteredAssets.length}
+              onClick={() => setOffset(o => o + PAGE_SIZE)}
+            >
+              下一页
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 新建角色 / 风格 / 提示词 */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <FileText className="h-4 w-4" />
-              {tr('assets.newPromptDialogTitle')}
-            </DialogTitle>
+            <DialogTitle>{createLabel}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3">
-            <Textarea
-              value={textContent}
-              onChange={event => setTextContent(event.target.value)}
-              rows={8}
-              placeholder={tr('assets.newPromptPlaceholder')}
-            />
-            <div className="flex justify-end gap-2 border-t pt-3">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setTextDialogOpen(false);
-                  setTextContent('');
-                }}
-              >
-                {tr('common.cancel')}
-              </Button>
-              <Button onClick={() => void saveTextAsset()} disabled={!textContent.trim()}>
-                {tr('common.save')}
-              </Button>
+          <form className="grid gap-4" onSubmit={e => void handleCreateSubmit(e)}>
+            <label className="grid gap-1.5 text-xs">
+              <span>名称</span>
+              <Input value={draftTitle} onChange={e => setDraftTitle(e.target.value)} maxLength={120} placeholder="输入名称" />
+            </label>
+            {tab !== 'prompts' && (
+              <label className="grid gap-1.5 text-xs">
+                <span>参考图</span>
+                <span className="relative flex min-h-20 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground">
+                  <ImageIcon size={15} />
+                  <span className="truncate">{draftRefFile?.name || '点击上传参考图'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={e => setDraftRefFile(e.target.files?.[0] || null)}
+                  />
+                </span>
+              </label>
+            )}
+            <label className="grid gap-1.5 text-xs">
+              <span>{tab === 'characters' ? '角色描述（选填）' : tab === 'styles' ? '风格提示词' : '提示词内容'}</span>
+              <Textarea
+                rows={4}
+                value={draftPrompt}
+                onChange={e => setDraftPrompt(e.target.value)}
+                placeholder={tab === 'prompts' ? '支持 {{变量}} 占位符模板...' : '输入描述或提示词'}
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
+              <Button type="submit" disabled={busy}>保存</Button>
             </div>
-          </div>
+          </form>
         </DialogContent>
       </Dialog>
 
-      {deleteTarget && createPortal(
-        <ConfirmDialog
-          title={tr('assets.deleteConfirmTitle')}
-          message={tr('assets.deleteConfirmMsg', {
-            name: isTextAsset(deleteTarget)
-              ? (deleteTarget.content.slice(0, 30) || tr('assets.promptAssetFallback'))
-              : deleteTarget.name,
-          })}
-          confirmText={tr('common.delete')}
-          onConfirm={() => void confirmDelete()}
-          onCancel={() => setDeleteTarget(null)}
-        />,
-        document.body,
+      {/* 编辑资产 */}
+      <Dialog open={Boolean(editTarget)} onOpenChange={open => { if (!open) setEditTarget(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>编辑资产与分类</DialogTitle>
+          </DialogHeader>
+          {editTarget && (
+            <form className="grid gap-3" onSubmit={e => void handleEditSubmit(e)}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">名称</span>
+                {isMediaAsset(editTarget) && getMediaKind(editTarget) === 'image' && (
+                  <Button type="button" variant="ghost" size="xs" className="gap-1 text-primary" disabled={generatingMeta} onClick={() => void handleGenerateMeta()}>
+                    {generatingMeta ? <Loader2 className="size-3 animate-spin" /> : <Wand2 className="size-3" />}
+                    <Sparkles className="size-3" />AI 补全标签
+                  </Button>
+                )}
+              </div>
+              <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder="名称" />
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground">标签（逗号分隔，含「角色 / 风格预设 / 提示词模板」可归入对应分类）</span>
+                <Input value={editTags} onChange={e => setEditTags(e.target.value)} placeholder="如：角色, 赛博朋克" />
+              </label>
+              <label className="grid gap-1 text-xs">
+                <span className="text-muted-foreground">文件夹</span>
+                <select
+                  value={editFolderId}
+                  onChange={e => setEditFolderId(e.target.value)}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+                >
+                  <option value="">根目录（未分组）</option>
+                  {folders.map(f => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </label>
+              {isTextAsset(editTarget) ? (
+                <label className="grid gap-1 text-xs">
+                  <span className="text-muted-foreground">提示词正文</span>
+                  <Textarea rows={4} value={editContent} onChange={e => setEditContent(e.target.value)} />
+                </label>
+              ) : (
+                <label className="grid gap-1 text-xs">
+                  <span className="text-muted-foreground">备注</span>
+                  <Textarea rows={3} value={editNote} onChange={e => setEditNote(e.target.value)} />
+                </label>
+              )}
+              <div className="flex justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>取消</Button>
+                <Button type="submit" disabled={busy || !editTitle.trim()}>保存</Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* 新建文件夹 */}
+      <Dialog open={newFolderOpen} onOpenChange={setNewFolderOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>新建文件夹</DialogTitle>
+          </DialogHeader>
+          <form
+            className="grid gap-3"
+            onSubmit={e => {
+              e.preventDefault();
+              if (!newFolderName.trim()) return;
+              createAssetFolder(newFolderName);
+              setNewFolderOpen(false);
+              setNewFolderName('');
+              void reload();
+            }}
+          >
+            <Input autoFocus value={newFolderName} onChange={e => setNewFolderName(e.target.value)} placeholder="输入文件夹名称" />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setNewFolderOpen(false)}>取消</Button>
+              <Button type="submit" disabled={!newFolderName.trim()}>创建</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 图片全屏预览 */}
+      {previewImageOpen && previewAsset && previewImageUrl && isMediaAsset(previewAsset) && getMediaKind(previewAsset) === 'image' && (
+        <HistoryImagePreview
+          images={[previewImageUrl]}
+          alt={getAssetTitle(previewAsset)}
+          onClose={() => {
+            setPreviewImageOpen(false);
+            setPreviewAsset(null);
+            if (previewImageUrl) {
+              URL.revokeObjectURL(previewImageUrl);
+              setPreviewImageUrl(null);
+            }
+          }}
+          initialIndex={0}
+          actionPayloads={imagePayloads.length > 0 ? imagePayloads : [makePayload(previewAsset)]}
+          showAddToAssets={false}
+        />
       )}
 
-      {deleteSelectedOpen && createPortal(
+      {/* 视频 / 音频 / 文本预览 */}
+      <Dialog
+        open={Boolean(previewAsset && (isTextAsset(previewAsset) || getMediaKind(previewAsset) !== 'image'))}
+        onOpenChange={open => { if (!open) setPreviewAsset(null); }}
+      >
+        <DialogContent className={previewAsset && isTextAsset(previewAsset) ? 'sm:max-w-2xl' : 'sm:max-w-4xl'}>
+          <DialogHeader>
+            <DialogTitle>{previewAsset ? getAssetTitle(previewAsset) : ''}</DialogTitle>
+          </DialogHeader>
+          {previewAsset && <FullMediaPreview asset={previewAsset} />}
+        </DialogContent>
+      </Dialog>
+
+      {/* 清空回收站确认 */}
+      {emptyTrashConfirm && (
         <ConfirmDialog
-          title={tr('assets.deleteSelectedTitle')}
-          message={tr('assets.deleteSelectedMsg', { count: selectedCount })}
-          confirmText={tr('common.delete')}
-          onConfirm={() => void confirmDeleteSelected()}
-          onCancel={() => setDeleteSelectedOpen(false)}
-        />,
-        document.body,
+          title="清空回收站"
+          message="确认永久删除回收站内的全部素材？此操作不可撤销。"
+          confirmText="清空"
+          onConfirm={() => {
+            setEmptyTrashConfirm(false);
+            void emptyAssetTrash().then(() => reload());
+          }}
+          onCancel={() => setEmptyTrashConfirm(false)}
+        />
       )}
-    </section>
+    </>
   );
 }

@@ -304,7 +304,10 @@ export async function addImagePayloadToAssets(payload: ImageActionPayload): Prom
   return { asset, alreadyExists: false };
 }
 
-export async function applyImagePayloadAsReference(payload: ImageActionPayload): Promise<void> {
+export async function imagePayloadToRefData(
+  payload: ImageActionPayload,
+  overrides?: { id?: string; badge?: string },
+): Promise<RefImageData> {
   const blob = await resolveImagePayloadToBlob(payload);
   const fileName = payload.name || payload.id || t('errors.refAssetFallbackName');
   const file = blob instanceof File
@@ -314,13 +317,17 @@ export async function applyImagePayloadAsReference(payload: ImageActionPayload):
   if (optimized.processedSize > MAX_REFERENCE_UPLOAD_SIZE_BYTES) {
     throw new Error(t('errors.refOverLimit', { name: fileName }));
   }
-  const refImage: RefImageData = {
-    id: makeId('asset-ref'),
+  return {
+    id: overrides?.id || makeId('asset-ref'),
     name: optimized.name || fileName,
     dataUrl: optimized.dataUrl,
     mimeType: optimized.mimeType,
-    badge: getOptimizationBadge(optimized.originalSize, optimized.processedSize, optimized.cacheHit),
+    badge: overrides?.badge || getOptimizationBadge(optimized.originalSize, optimized.processedSize, optimized.cacheHit),
   };
+}
+
+export async function applyImagePayloadAsReference(payload: ImageActionPayload): Promise<void> {
+  const refImage = await imagePayloadToRefData(payload);
   touchAssetSilently(payload.assetId);
   window.dispatchEvent(new CustomEvent<UseAsImageReferenceDetail>(USE_AS_REFERENCE_EVENT, {
     detail: { refImages: [refImage] },

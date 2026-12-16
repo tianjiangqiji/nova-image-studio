@@ -84,23 +84,31 @@ function normalizeDefaults(
   const sliceCapableImageModels = completeImageModels.filter(isSliceCapableImageModel);
   const firstImageModelId = completeImageModels[0]?.id || '';
   const firstTextModelId = completeTextModels[0]?.id || '';
+  const defaultImageModelId =
+    completeImageModels.find((model) => model.modelId === 'gpt-image-2.6-sunburst')?.id || firstImageModelId;
+  const defaultTextModelId =
+    completeTextModels.find((model) => model.modelId === 'deepseek-v4.1-flash')?.id || firstTextModelId;
+  const defaultSliceImageModelId =
+    sliceCapableImageModels.find((model) => model.modelId === 'gpt-image-2.6-sunburst')?.id ||
+    sliceCapableImageModels[0]?.id ||
+    '';
 
   return {
-    textToImage: completeImageModels.some((model) => model.id === defaults.textToImage) ? defaults.textToImage : firstImageModelId,
-    imageToImage: completeImageModels.some((model) => model.id === defaults.imageToImage) ? defaults.imageToImage : firstImageModelId,
-    reversePrompt: completeTextModels.some((model) => model.id === defaults.reversePrompt) ? defaults.reversePrompt : firstTextModelId,
-    agent: completeTextModels.some((model) => model.id === defaults.agent) ? defaults.agent : firstTextModelId,
-    promptOptimize: completeTextModels.some((model) => model.id === defaults.promptOptimize) ? defaults.promptOptimize : firstTextModelId,
-    layoutSpec: completeTextModels.some((model) => model.id === defaults.layoutSpec) ? defaults.layoutSpec : firstTextModelId,
-    imageDescribe: completeTextModels.some((model) => model.id === defaults.imageDescribe) ? defaults.imageDescribe : firstTextModelId,
-    sliceDecomposition: completeTextModels.some((model) => model.id === defaults.sliceDecomposition) ? defaults.sliceDecomposition : firstTextModelId,
-    sliceReconstruct: completeTextModels.some((model) => model.id === defaults.sliceReconstruct) ? defaults.sliceReconstruct : firstTextModelId,
+    textToImage: completeImageModels.some((model) => model.id === defaults.textToImage) ? defaults.textToImage : defaultImageModelId,
+    imageToImage: completeImageModels.some((model) => model.id === defaults.imageToImage) ? defaults.imageToImage : defaultImageModelId,
+    reversePrompt: completeTextModels.some((model) => model.id === defaults.reversePrompt) ? defaults.reversePrompt : defaultTextModelId,
+    agent: completeTextModels.some((model) => model.id === defaults.agent) ? defaults.agent : defaultTextModelId,
+    promptOptimize: completeTextModels.some((model) => model.id === defaults.promptOptimize) ? defaults.promptOptimize : defaultTextModelId,
+    layoutSpec: completeTextModels.some((model) => model.id === defaults.layoutSpec) ? defaults.layoutSpec : defaultTextModelId,
+    imageDescribe: completeTextModels.some((model) => model.id === defaults.imageDescribe) ? defaults.imageDescribe : defaultTextModelId,
+    sliceDecomposition: completeTextModels.some((model) => model.id === defaults.sliceDecomposition) ? defaults.sliceDecomposition : defaultTextModelId,
+    sliceReconstruct: completeTextModels.some((model) => model.id === defaults.sliceReconstruct) ? defaults.sliceReconstruct : defaultTextModelId,
     videoUnderstanding: completeTextModels.some((model) => model.id === defaults.videoUnderstanding)
       ? defaults.videoUnderstanding
-      : (completeTextModels.find((model) => model.modelId === 'gpt-6.3-astra')?.id || firstTextModelId),
+      : defaultTextModelId,
     sliceImageEdit: sliceCapableImageModels.some((model) => model.id === defaults.sliceImageEdit)
       ? defaults.sliceImageEdit
-      : (sliceCapableImageModels[0]?.id || ''),
+      : defaultSliceImageModelId,
     reasoningEfforts: defaults.reasoningEfforts,
   };
 }

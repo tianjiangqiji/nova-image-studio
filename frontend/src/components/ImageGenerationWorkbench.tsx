@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import { createPortal } from 'react-dom';
-import { ArrowUp, CloudUpload, FileText, ImagePlus, Info, LayoutTemplate, Loader2, Save, Sparkles, X, Zap } from 'lucide-react';
+import { ArrowUp, Check, FileText, ImagePlus, Info, Layers, LayoutTemplate, Loader2, Plus, Save, Sparkles, X, Zap } from 'lucide-react';
 import { AttachmentChips } from './AttachmentChips';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -51,9 +51,11 @@ import {
 } from '@/lib/model-capabilities';
 import { prepareUploadImage, getOptimizationBadge } from '@/lib/upload-image-cache';
 import { MAX_UPLOAD_SIZE_BYTES } from '@/lib/constants';
-import { dispatchImageActionToast } from '@/lib/image-actions';
+import { dispatchImageActionToast, imagePayloadToRefData } from '@/lib/image-actions';
 import type { AspectRatio, OutputSize, RefImageData, GptImageMarkup } from '@/lib/job-store';
 import { ImageAnnotationEditor } from '@/components/canvas/components/image-annotation-editor';
+import type { StudioMode } from '@/components/workspace/StudioModeSwitch';
+import type { StageReferenceOption } from '@/components/workspace/ImageStudioStage';
 import type { ImageFormSettings } from '@/lib/form-settings';
 import type { ImageToImageSubmitInput, TextToImageSubmitInput } from '@/lib/workspace-task-service';
 import { cn } from '@/lib/utils';
@@ -92,6 +94,8 @@ function layoutSketchDataUrlToPngFile(dataUrl: string): File {
 
 interface ImageGenerationWorkbenchProps {
   wideMode?: boolean;
+  studioMode?: StudioMode;
+  onSwitchStudioMode?: (mode: StudioMode) => void;
   onSubmitText: (data: TextToImageSubmitInput) => void;
   onSubmitImage: (data: ImageToImageSubmitInput) => void;
   disabled?: boolean;
@@ -127,6 +131,13 @@ interface ImageGenerationWorkbenchProps {
     assetId?: string;
   } | null;
   onLayoutDraftConsumed?: () => void;
+  skillPromptDraft?: {
+    id: number;
+    prompt: string;
+  } | null;
+  stageRefs?: StageReferenceOption[];
+  onToggleStageRef?: (index: number) => void;
+  activeStageIndex?: number;
 }
 
 function hasStoredSettings(settings: Partial<WorkbenchSettings>): boolean {
@@ -144,6 +155,8 @@ function getSettingsFallback(preferImageSettings: boolean): Partial<WorkbenchSet
 }
 
 export function ImageGenerationWorkbench({
+  studioMode = 'image',
+  onSwitchStudioMode,
   onSubmitText,
   onSubmitImage,
   disabled = false,
@@ -153,6 +166,10 @@ export function ImageGenerationWorkbench({
   referenceDraft,
   layoutDraft,
   onLayoutDraftConsumed,
+  skillPromptDraft,
+  stageRefs,
+  onToggleStageRef,
+  activeStageIndex,
 }: ImageGenerationWorkbenchProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t } = useI18n();
@@ -161,9 +178,10 @@ export function ImageGenerationWorkbench({
   const [gptImageMarkup, setGptImageMarkup] = useState<GptImageMarkup | undefined>();
   const [markupEditorOpen, setMarkupEditorOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
 
-  const [model, setModel] = useState<ModelId>('gemini-3-pro-image-preview');
+  const [model, setModel] = useState<ModelId>('gpt-image-2.6-sunburst');
   const [outputSize, setOutputSize] = useState<OutputSize>('1K');
   const [customSize, setCustomSize] = useState<string | undefined>(undefined);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
@@ -199,8 +217,11 @@ export function ImageGenerationWorkbench({
   const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: getModelMaxRefImages(model), description: t('imageGen.defaultRefLimitDesc') };
   const maxImages = modelLimit.max;
   const refsSupported = maxImages > 0;
+  const activeStageRefs = useMemo(() => (refsSupported ? (stageRefs ?? []) : []), [refsSupported, stageRefs]);
+  const selectedStageRefs = useMemo(() => activeStageRefs.filter((item) => item.selected), [activeStageRefs]);
+  const totalRefCount = selectedStageRefs.length + pendingFiles.length;
   const aspectRatioOptions = useMemo(() => getAspectRatioOptions(model, outputSize), [model, outputSize]);
-  const currentMode: WorkbenchMode = pendingFiles.length > 0 ? 'image-to-image' : 'text-to-image';
+  const currentMode: WorkbenchMode = totalRefCount > 0 ? 'image-to-image' : 'text-to-image';
   const autoLayoutLocked = outputSize === 'auto';
   const nativeOutputSupported = supportsNativeSvgOutput(model);
   const activeOutputFormat = nativeOutputSupported ? outputFormat : 'png';
@@ -208,7 +229,7 @@ export function ImageGenerationWorkbench({
   const activeBanana3Feature: Banana3Feature = banana3Supported && activeOutputFormat !== 'svg' ? normalizeBanana3Feature(banana3Feature) : 'standard';
   const isBanana3Upscale = banana3Supported && activeBanana3Feature === 'upscale';
   const effectiveOutputSize: OutputSize = isBanana3Upscale ? normalizeBanana3UpscaleSize(outputSize) : outputSize;
-  const svgReferencesUnsupported = activeOutputFormat === 'svg' && !banana3Supported && pendingFiles.length > 0;
+  const svgReferencesUnsupported = activeOutputFormat === 'svg' && !banana3Supported && totalRefCount > 0;
   const markupSupported = supportsGptImageMarkup(model) && activeOutputFormat === 'png';
   const activeMarkup = markupSupported && gptImageMarkup?.referenceId === pendingFiles[0]?.id
     ? gptImageMarkup : undefined;
@@ -492,7 +513,7 @@ export function ImageGenerationWorkbench({
       setUploadError(translate('imageGen.selectImageFile'));
       return;
     }
-    if (pendingFiles.length + filesToProcess.length > maxImages) {
+    if (totalRefCount + filesToProcess.length > maxImages) {
       setUploadError(`${MODEL_OPTIONS.find(o => o.value === model)?.label} ${modelLimit.description}`);
       return;
     }
@@ -548,7 +569,7 @@ export function ImageGenerationWorkbench({
       return;
     }
 
-    const remainingSlots = Math.max(0, maxImages - pendingFiles.length);
+    const remainingSlots = Math.max(0, maxImages - totalRefCount);
     if (remainingSlots <= 0) {
       setUploadError(translate('imageGen.maxRefsExceeded', {
         model: MODEL_OPTIONS.find(o => o.value === model)?.label || model,
@@ -688,21 +709,57 @@ export function ImageGenerationWorkbench({
     }
   }, [currentMode, layoutSpec, prompt]);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     const finalPrompt = isBanana3Upscale ? '' : composePromptWithLayout(prompt, layoutSpec);
     if (disabled || loading || svgReferencesUnsupported) return;
     if (isBanana3Upscale) {
-      if (pendingFiles.length === 0) return;
+      if (totalRefCount === 0) return;
     } else if (!finalPrompt.trim()) {
       return;
     }
 
+    let resolvedStageFiles: UploadedFile[] = [];
+    if (selectedStageRefs.length > 0) {
+      setLoading(true);
+      try {
+        const refs = await Promise.all(
+          selectedStageRefs.map((item) =>
+            imagePayloadToRefData(
+              {
+                id: item.key,
+                name: `${item.label}.png`,
+                src: item.previewSrc,
+                storedRef: { jobId: item.jobId, imageRef: item.imageRef, imageIndex: item.index },
+                sourceKind: 'image-to-image',
+                sourceRef: item.jobId,
+              },
+              { id: item.key, badge: '舞台参考' },
+            ),
+          ),
+        );
+        resolvedStageFiles = refs.map((ref) => ({
+          id: ref.id,
+          name: ref.name,
+          preview: ref.dataUrl,
+          dataUrl: ref.dataUrl,
+          mimeType: ref.mimeType,
+          badge: ref.badge,
+        }));
+      } catch (err) {
+        setUploadError(err instanceof Error ? err.message : translate('imageGen.processFailed'));
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    const submitFiles = [...resolvedStageFiles, ...pendingFiles].slice(0, maxImages);
     const modelWithBilling = model;
     const carriedLayoutSpec = !isBanana3Upscale && layoutSpec && !isLayoutSpecEmpty(layoutSpec) ? layoutSpec : undefined;
-    if (pendingFiles.length > 0) {
+    if (submitFiles.length > 0) {
       onSubmitImage({
         prompt: finalPrompt,
-        files: pendingFiles,
+        files: submitFiles,
         gptImageMarkup: activeMarkup,
         outputSize: effectiveOutputSize,
         customSize: isBanana3Upscale ? undefined : customSize,
@@ -827,112 +884,158 @@ export function ImageGenerationWorkbench({
     dispatchImageActionToast(translate('imageGen.exitedLayoutMode'), 'info');
   }, []);
 
+  useEffect(() => {
+    if (!skillPromptDraft) return;
+    setPrompt(skillPromptDraft.prompt);
+    textareaRef.current?.focus();
+    textareaRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [skillPromptDraft]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && e.shiftKey) {
+    if (e.key === 'Enter' && (e.shiftKey || e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
   const hasLayout = !isLayoutSpecEmpty(layoutSpec);
-  const canSubmit = (isBanana3Upscale ? pendingFiles.length > 0 : (prompt.trim().length > 0 || hasLayout)) && !disabled && !loading && !svgReferencesUnsupported;
+  const canSubmit = (isBanana3Upscale ? totalRefCount > 0 : (prompt.trim().length > 0 || hasLayout)) && !disabled && !loading && !svgReferencesUnsupported;
   const canClear = prompt.trim().length > 0 || pendingFiles.length > 0 || hasLayout;
 
   return (
-    <div ref={formRef} className="space-y-4">
-      <div className="bg-muted/50 border border-border rounded-xl shadow-md">
+    <div ref={formRef} className="w-full space-y-2">
+      <div
+        onDrop={refsSupported ? handleDrop : undefined}
+        onDragOver={refsSupported ? handleDragOver : (e) => e.preventDefault()}
+        onDragLeave={() => setIsDragOver(false)}
+        className={cn('nova-composer studio-composer nova-blur-in', isDragOver && refsSupported && 'ring-2 ring-primary/40')}
+      >
         {disabled ? (
-          <div className="flex min-h-40 flex-col items-center justify-center gap-4 px-4 py-8 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <div className="flex min-h-40 flex-col items-center justify-center gap-3 px-4 py-6 text-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
               <Info className="h-5 w-5" />
             </div>
             <div className="max-w-md">
-              <p className="text-base font-medium text-foreground">{t('imageGen.missingKeyTitle')}</p>
-              <p className="mt-2 text-sm text-muted-foreground">{disabledMessage}</p>
+              <p className="text-sm font-medium text-foreground">{t('imageGen.missingKeyTitle')}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{disabledMessage}</p>
             </div>
-            <Button onClick={() => setMissingApiKeyDialogOpen(true)}>{t('imageGen.configure')}</Button>
+            <div className="flex items-center gap-2">
+              <Button size="sm" className="rounded-full" onClick={() => setMissingApiKeyDialogOpen(true)}>{t('imageGen.configure')}</Button>
+            </div>
           </div>
         ) : (
           <>
-            <div className="p-4 pb-2">
-              <div className="flex gap-3">
-                <div
-                  onDrop={refsSupported ? handleDrop : undefined}
-                  onDragOver={refsSupported ? handleDragOver : (e) => e.preventDefault()}
-                  onDragLeave={() => setIsDragOver(false)}
-                  className={cn(
-                    'relative flex-[3] overflow-hidden rounded-xl border-2 border-dashed px-6 py-8 text-center transition-all',
-                    !refsSupported
-                      ? 'cursor-not-allowed border-border/60 bg-muted/30 opacity-60'
-                      : isDragOver
-                        ? 'border-primary bg-primary/20'
-                        : 'cursor-pointer border-primary/30 bg-primary/5 hover:border-primary/50 hover:bg-primary/10',
-                  )}
-                >
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleFileSelect}
-                    disabled={loading || !refsSupported}
-                    className="absolute inset-0 h-full w-full cursor-pointer overflow-hidden opacity-0 disabled:cursor-not-allowed"
-                    style={{ fontSize: 0 }}
-                  />
-                  <CloudUpload className={cn('mx-auto mb-1 h-6 w-6', isDragOver && refsSupported ? 'text-primary' : 'text-muted-foreground')} />
-                  <p className="text-sm font-medium">
-                    {!refsSupported
-                      ? t('imageGen.refUnsupported')
-                      : loading
-                        ? t('imageGen.reading')
-                        : isDragOver
-                          ? t('imageGen.dropImagesHere')
-                          : t('imageGen.refImagesOptional')}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {refsSupported ? t('imageGen.refImagesHintSupported') : t('imageGen.refImagesHintUnsupported')}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t('imageGen.refImagesCount', { current: pendingFiles.length, max: maxImages })}
-                  </p>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleFileSelect}
+              disabled={loading || !refsSupported}
+              className="hidden"
+            />
+            {activeStageRefs.length > 0 && (
+              <div className="mx-4 flex flex-wrap items-center gap-2.5 border-b border-border/60 pb-3 pt-3.5">
+                <div className="flex items-center gap-1.5 pr-1 text-[11px] font-medium text-muted-foreground">
+                  <Layers className="size-3.5 text-primary" />
+                  <span>预选参考图</span>
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums">
+                    {selectedStageRefs.length}/{activeStageRefs.length}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAssetPickerOpen(true)}
-                  disabled={loading || !refsSupported || pendingFiles.length >= maxImages}
-                  title={refsSupported ? t('imageGen.importFromAssetsTitle') : t('imageGen.refUnsupported')}
-                  className="flex flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-primary/30 bg-primary/5 px-3 py-4 text-center transition-all hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <ImagePlus className="h-6 w-6 text-muted-foreground" />
-                  <span className="text-sm font-medium">{t('imageGen.assetsTitle')}</span>
-                  <span className="text-xs text-muted-foreground">{refsSupported ? t('imageGen.importFromAssetsDesc') : t('imageGen.assetsUnsupportedDesc')}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeStageRefs.map((refItem) => (
+                    <button
+                      key={refItem.key}
+                      type="button"
+                      onClick={() => onToggleStageRef?.(refItem.index)}
+                      disabled={loading || (!refItem.selected && totalRefCount >= maxImages)}
+                      title={refItem.selected ? `已预选为参考图：${refItem.label}（点击取消）` : `点击将 ${refItem.label} 设为参考图`}
+                      className={cn(
+                        'relative size-11 overflow-hidden rounded-lg border-2 transition',
+                        refItem.selected
+                          ? 'border-primary ring-2 ring-primary/25'
+                          : 'border-border/70 opacity-60 hover:opacity-100',
+                      )}
+                    >
+                      {refItem.previewSrc ? (
+                        <img src={refItem.previewSrc} alt={refItem.label} className="size-full object-cover" />
+                      ) : (
+                        <span className="grid size-full place-items-center bg-muted text-[10px] text-muted-foreground">
+                          {refItem.index + 1}
+                        </span>
+                      )}
+                      {activeStageRefs.length > 1 && refItem.index === activeStageIndex && (
+                        <span className="absolute inset-x-0 bottom-0 bg-black/65 py-px text-center text-[9px] leading-tight text-white">
+                          当前
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          'absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full border text-[9px] transition',
+                          refItem.selected
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-white/70 bg-black/45 text-transparent',
+                        )}
+                      >
+                        <Check className="size-2.5" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-
-            {pendingFiles.length > 0 && (
-              <div className="px-4 pb-2">
-                <AttachmentChips
-                  files={pendingFiles}
-                  onRemove={handleRemovePending}
-                  sourceKind="upload"
-                  sourceLabel={t('imageGen.refImageSourceLabel')}
-                  prompt={prompt}
-                  showDownload={false}
-                  showCopy
-                  showUseAsReference={false}
-                />
-                {markupSupported && (
-                  <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button type="button" variant="outline" size="xs" disabled={loading} onClick={() => setMarkupEditorOpen(true)}>
-                        {activeMarkup ? t('imageGen.reAnnotateRef1') : t('imageGen.annotateRef1')}
-                      </Button>
-                      {activeMarkup && <Button type="button" variant="ghost" size="xs" onClick={() => setGptImageMarkup(undefined)}>{t('imageGen.clearAnnotation')}</Button>}
-                      <span className="text-xs text-muted-foreground">{t('imageGen.markupHint')}</span>
-                    </div>
+            )}
+            {(refsSupported || pendingFiles.length > 0) && (
+              <div className="nova-composer-attachments">
+                {refsSupported && (
+                  <>
+                    <button
+                      type="button"
+                      className="nova-composer-add !size-11"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={loading || totalRefCount >= maxImages}
+                      title={t('imageGen.refImagesOptional')}
+                    >
+                      {loading ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-5" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="nova-composer-add relative !size-11"
+                      onClick={() => setAssetPickerOpen(true)}
+                      disabled={loading || totalRefCount >= maxImages}
+                      title={t('imageGen.importFromAssetsTitle')}
+                    >
+                      <ImagePlus className="size-4" />
+                      {pendingFiles.length > 0 && (
+                        <span className="absolute -right-1 -top-1 rounded-full bg-primary px-1 text-[9px] font-semibold leading-4 tabular-nums text-primary-foreground">
+                          {pendingFiles.length}
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+                {pendingFiles.length > 0 && (
+                  <AttachmentChips
+                    files={pendingFiles}
+                    onRemove={handleRemovePending}
+                    sourceKind="upload"
+                    sourceLabel={t('imageGen.refImageSourceLabel')}
+                    prompt={prompt}
+                    showDownload={false}
+                    showCopy
+                    showUseAsReference={false}
+                  />
+                )}
+                {pendingFiles.length > 0 && markupSupported && (
+                  <div className="flex w-full flex-wrap items-center gap-2 pt-1">
+                    <Button type="button" variant="outline" size="xs" className="rounded-full" disabled={loading} onClick={() => setMarkupEditorOpen(true)}>
+                      {activeMarkup ? t('imageGen.reAnnotateRef1') : t('imageGen.annotateRef1')}
+                    </Button>
+                    {activeMarkup && <Button type="button" variant="ghost" size="xs" className="rounded-full" onClick={() => setGptImageMarkup(undefined)}>{t('imageGen.clearAnnotation')}</Button>}
+                    <span className="text-[11px] text-muted-foreground">{t('imageGen.markupHint')}</span>
                     {activeMarkup && (
                       <div className="relative inline-block overflow-hidden rounded-md border border-border">
-                        <img src={pendingFiles[0].dataUrl} alt={t('imageGen.markupRefAlt')} className="max-h-32 max-w-full object-contain" />
+                        <img src={pendingFiles[0].dataUrl} alt={t('imageGen.markupRefAlt')} className="max-h-20 max-w-full object-contain" />
                         <img src={activeMarkup.dataUrl} alt={t('imageGen.markupLayerAlt')} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
                       </div>
                     )}
@@ -941,90 +1044,116 @@ export function ImageGenerationWorkbench({
               </div>
             )}
 
-            <Textarea
-              ref={textareaRef}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={isBanana3Upscale}
-              placeholder={isBanana3Upscale
-                ? t('imageGen.banana3UpscalePlaceholder')
-                : (pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i'))}
-              rows={3}
-              className={cn(
-                'resize-none rounded-none border-0 bg-transparent px-3 pt-3 placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0 sm:px-4 sm:pt-4',
-                isBanana3Upscale && 'cursor-not-allowed opacity-60',
-              )}
-            />
+            <div className="nova-composer-text">
+              <Textarea
+                ref={textareaRef}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onPaste={(e) => {
+                  if (refsSupported && e.clipboardData.files.length > 0) {
+                    const hasImage = Array.from(e.clipboardData.files).some(f => f.type.startsWith('image/'));
+                    if (hasImage) {
+                      e.preventDefault();
+                      void processFiles(e.clipboardData.files);
+                    }
+                  }
+                }}
+                disabled={isBanana3Upscale}
+                placeholder={isBanana3Upscale
+                  ? t('imageGen.banana3UpscalePlaceholder')
+                  : (pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i'))}
+                rows={3}
+                className={cn(
+                  'min-h-[68px] max-h-44 flex-1 resize-none border-0 bg-transparent px-0 py-1 text-[15px] leading-[26px] placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0',
+                  isBanana3Upscale && 'cursor-not-allowed opacity-60',
+                )}
+              />
+              <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  onClick={handleOptimize}
+                  disabled={!prompt.trim() || isBanana3Upscale}
+                  title={t('imageGen.optimizePromptTitle')}
+                >
+                  <Sparkles className="h-4 w-4" />
+                </Button>
+                {canClear && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="rounded-lg text-muted-foreground hover:text-foreground"
+                    onClick={handleClearDraft}
+                    title={t('imageGen.clearDraftTitle')}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
 
-            <div className="space-y-1.5 px-3 pt-2 pb-2 sm:px-4">
+            <div className="nova-composer-toolbar studio-pill-controls">
               <GenerationParamsBar
                 value={{ model, outputSize: effectiveOutputSize, customSize, aspectRatio, temperature, parallelCount, gptImageAdvancedParams, banana3Feature: activeBanana3Feature }}
                 onChange={handleParamsChange}
               />
               <Banana3Controls
+                compact
+                showHint={false}
                 model={model}
                 outputFormat={activeOutputFormat}
                 banana3Feature={activeBanana3Feature}
                 gptImageBackground={gptImageAdvancedParams.background}
-                hasReferenceImages={pendingFiles.length > 0}
+                hasReferenceImages={totalRefCount > 0}
                 onOutputFormatChange={setOutputFormat}
                 onBanana3FeatureChange={setBanana3Feature}
                 onBackgroundChange={(bg) => setGptImageAdvancedParams((prev) => ({ ...prev, background: bg }))}
                 onResetOutputSizeForUpscale={() => setOutputSize((prev) => normalizeBanana3UpscaleSize(prev))}
               />
-            </div>
-
-            <div role="group" aria-label={t('imageGen.toolbarAriaLabel')} className="flex w-full flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4">
-              <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
-                <Zap className="w-4 h-4" />
-              </Button>
-              <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
-                <FileText className="w-4 h-4" />
-              </Button>
-              <Button variant="ghost" size="icon" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
-                <Save className="w-4 h-4" />
-              </Button>
-              <div
-                className={cn(
-                  'flex items-center rounded-md',
-                  hasLayout ? 'bg-primary text-primary-foreground' : 'bg-transparent',
-                )}
-              >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={cn('gap-1.5', hasLayout && 'text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground')}
+              <div className="flex items-center gap-1">
+                <button type="button" className="nova-composer-tool" disabled={isBanana3Upscale} onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
+                  <Zap className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline text-xs">模板</span>
+                </button>
+                <button type="button" className="nova-composer-tool" disabled={isBanana3Upscale} onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
+                  <FileText className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline text-xs">词库</span>
+                </button>
+                <button type="button" className="nova-composer-tool" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
+                  <Save className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline text-xs">保存</span>
+                </button>
+                <button
+                  type="button"
+                  className="nova-composer-tool"
+                  aria-pressed={hasLayout}
                   onClick={() => setLayoutDialogOpen(true)}
                   title={hasLayout ? t('imageGen.layoutModeActiveTitle', { count: layoutSpec?.objects.length ?? 0 }) : t('imageGen.layoutModeTitle')}
                 >
-                  <LayoutTemplate className="w-4 h-4" />
+                  <LayoutTemplate className="h-3.5 w-3.5" />
                   <span className="text-xs">{t('imageGen.layoutShortLabel')}</span>
-                </Button>
+                </button>
                 {hasLayout && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="mr-0.5 text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground"
-                    onClick={handleExitLayoutMode}
-                    title={t('imageGen.exitLayoutModeTitle')}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </Button>
+                  <button type="button" className="nova-composer-tool" onClick={handleExitLayoutMode} title={t('imageGen.exitLayoutModeTitle')}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 )}
               </div>
-              <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim() || isBanana3Upscale} title={t('imageGen.optimizePromptTitle')}>
-                <Sparkles className="w-4 h-4" />
-              </Button>
-              <Button variant="outline" size="icon" onClick={handleClearDraft} disabled={!canClear} title={t('imageGen.clearDraftTitle')}>
-                <X className="w-5 h-5" />
-              </Button>
-              <Button onClick={handleSubmit} disabled={!canSubmit} size="icon" title={currentMode === 'image-to-image' ? t('imageGen.submitAsI2iTitle') : t('imageGen.submitAsT2iTitle')}>
-                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowUp className="w-5 h-5" />}
-              </Button>
+              <button
+                type="button"
+                className="nova-send ml-auto shrink-0"
+                onClick={() => void handleSubmit()}
+                disabled={!canSubmit}
+                title={currentMode === 'image-to-image' ? t('imageGen.submitAsI2iTitle') : t('imageGen.submitAsT2iTitle')}
+              >
+                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+              </button>
             </div>
+
             {svgReferencesUnsupported && (
-              <p role="alert" className="px-3 pb-3 text-xs text-destructive sm:px-4">
+              <p role="alert" className="px-4 pb-2 text-xs text-destructive">
                 {t('imageGen.svgI2iBlockedNotice')}
               </p>
             )}
@@ -1057,7 +1186,7 @@ export function ImageGenerationWorkbench({
       />
       <AgentAssetPickerDialog
         open={assetPickerOpen}
-        maxSelected={Math.min(MAX_ASSET_IMPORTS, Math.max(1, maxImages - pendingFiles.length))}
+        maxSelected={Math.min(MAX_ASSET_IMPORTS, Math.max(1, maxImages - totalRefCount))}
         onOpenChange={setAssetPickerOpen}
         onConfirm={(assets) => void handleImportAssets(assets)}
       />

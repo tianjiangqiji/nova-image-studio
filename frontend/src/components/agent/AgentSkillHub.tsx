@@ -29,9 +29,11 @@ type SkillScope = 'all' | 'mine' | 'favorites';
 export function AgentSkillHub({
   onUseSkill,
   selectedSkillId,
+  mediaFilter,
 }: {
   onUseSkill: (skill: NovaSkill) => void;
   selectedSkillId?: string;
+  mediaFilter?: NovaSkillMediaType;
 }) {
   const [mounted, setMounted] = useState(false);
   const [customSkills, setCustomSkills] = useState<NovaSkill[]>([]);
@@ -51,8 +53,9 @@ export function AgentSkillHub({
 
   const visibleSkills = useMemo(() => {
     let list = allSkills;
-    if (scope === 'mine') list = customSkills;
-    else if (scope === 'favorites') list = allSkills.filter((s) => favoriteIds.includes(s.id));
+    if (mediaFilter) list = list.filter((s) => s.mediaType === mediaFilter);
+    if (scope === 'mine') list = list.filter((s) => !s.builtin);
+    else if (scope === 'favorites') list = list.filter((s) => favoriteIds.includes(s.id));
     if (category !== '全部') list = list.filter((s) => s.category === category);
     const q = query.trim().toLowerCase();
     if (q) {
@@ -64,7 +67,7 @@ export function AgentSkillHub({
       );
     }
     return list;
-  }, [allSkills, customSkills, favoriteIds, scope, category, query]);
+  }, [allSkills, favoriteIds, scope, category, query, mediaFilter]);
 
   const toggleFavorite = (id: string) => {
     setFavoriteIds((prev) => {

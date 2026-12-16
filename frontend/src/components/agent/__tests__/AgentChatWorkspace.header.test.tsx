@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChatWorkspace } from '../AgentChatWorkspace';
 
@@ -34,7 +34,7 @@ vi.mock('@/lib/agent-context-store', () => ({
 }));
 
 describe('AgentChatWorkspace Header', () => {
-  it('在 Agent 标题左侧渲染侧边栏触发按钮并支持点击', () => {
+  it('不在 Agent 顶部单独渲染多余的顶栏行，保持与图片/视频模式统一', () => {
     const onToggleSidebar = vi.fn();
     render(
       <AgentChatWorkspace
@@ -43,12 +43,8 @@ describe('AgentChatWorkspace Header', () => {
       />
     );
 
-    const toggleButton = screen.getByRole('button', { name: '打开会话列表' });
-    expect(toggleButton).toBeInTheDocument();
-    expect(toggleButton).toHaveClass('md:hidden');
-
-    fireEvent.click(toggleButton);
-    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '打开会话列表' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '今天想要创作什么？' })).toBeInTheDocument();
   });
 
   it('renders the text model and reasoning effort selectors', () => {

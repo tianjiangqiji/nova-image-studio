@@ -82,14 +82,10 @@ function buildSubmit(ctx) {
   const resolution = normalizeResolution(model, facet.resolution);
   if (resolution) body.resolution = resolution;
 
-  if (fields.mode === 'first-frame') {
-    if (!media.firstFrame || !media.firstFrame[0]) throw new Error('请提供首帧图片');
-    body.input_reference = media.firstFrame[0];
-  } else if (fields.mode === 'multi-reference') {
-    if (media.multiImage && media.multiImage.length) body.images = media.multiImage;
-    if (media.multiVideo && media.multiVideo.length) body.videos = media.multiVideo;
-    if (media.multiAudio && media.multiAudio.length) body.audios = media.multiAudio;
-  }
+  // 统一全能参考：有参考素材时附带，无素材时即纯文本生成
+  if (media.multiImage && media.multiImage.length) body.images = media.multiImage;
+  if (media.multiVideo && media.multiVideo.length) body.videos = media.multiVideo;
+  if (media.multiAudio && media.multiAudio.length) body.audios = media.multiAudio;
 
   return {
     url: ctx.baseUrl + '/v1/videos',

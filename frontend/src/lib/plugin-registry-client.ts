@@ -97,8 +97,8 @@ export async function loadPluginRegistry(force = false): Promise<PluginRegistryS
       return snapshot;
     } catch (error) {
       console.warn('[plugin-registry] 读取插件列表失败', error);
-      // 读不到就当没装插件：界面会显示引导文案，而不是空白或崩溃
-      cache = EMPTY_SNAPSHOT;
+      // 不把失败快照写死进 cache，允许后续切页或重试重新请求
+      cache = null;
       notify(EMPTY_SNAPSHOT);
       return EMPTY_SNAPSHOT;
     } finally {

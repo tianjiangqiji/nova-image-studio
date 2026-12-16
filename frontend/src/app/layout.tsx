@@ -4,6 +4,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import Script from "next/script";
 import { ServiceWorkerManager } from "@/components/ServiceWorkerManager";
 import "./globals.css";
+import "./studio.css";
 
 export const metadata: Metadata = {
   title: "遥星创悦 · AI 视频/图像生成器",

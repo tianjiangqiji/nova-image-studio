@@ -35,7 +35,7 @@ describe('SessionSwitcher sidebar', () => {
   it('always renders the session list with a prominent create button instead of a hidden dropdown', () => {
     render(<SessionSwitcher activeSessionId="default" onSessionChange={vi.fn()} />);
 
-    expect(screen.getByRole('complementary', { name: 'Agent 会话' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Agent 会话')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建会话' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '默认会话' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '设计草稿' })).toBeInTheDocument();

@@ -3,12 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 
 const operations = vi.hoisted(() => ({ save: vi.fn(), list: vi.fn(async () => []) }));
-vi.mock('@/lib/asset-store', () => ({
-  addImageAsset: operations.save,
-  listAssets: operations.list,
-  formatAssetSize: () => '',
-  getSourceKindLabel: () => '',
-}));
+vi.mock('@/lib/asset-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/asset-store')>();
+  return {
+    ...actual,
+    addImageAsset: operations.save,
+    listAssets: operations.list,
+    listAssetFolders: vi.fn(() => []),
+    formatAssetSize: () => '',
+    getSourceKindLabel: () => '',
+  };
+});
 vi.mock('@/lib/i18n', () => ({ useI18n: () => ({ locale: 'en', t: (key: string) => key }), t: (key: string) => key, getIntlLocale: () => 'en' }));
 vi.mock('@/lib/image-actions', () => ({ dispatchImageActionToast: vi.fn(), dispatchLayoutSpecEdit: vi.fn(), runImageAction: vi.fn() }));
 vi.mock('@/components/workspace/results/HistoryImagePreview', () => ({ HistoryImagePreview: () => null }));

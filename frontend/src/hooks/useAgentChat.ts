@@ -37,7 +37,9 @@ import {
   type AgentReasoningEffort,
   type StreamAgentHandle,
   type AgentRequestSnapshot,
+  type StreamAgentInput,
 } from '@/lib/agent-chat-client';
+import type { NovaAgentToolDef } from '@/lib/nova-agent-protocol';
 import { executeAgentCdpTool, purgeCdpProductImages } from '@/lib/agent-cdp-tools';
 import {
   AGENT_DEFAULT_IMAGE_MODEL_FALLBACK,
@@ -133,7 +135,7 @@ function buildModelCatalog(): AgentModelCatalogEntry[] {
 
 /**
  * Agent 生图模型必须落在用户注册表里，否则确认生图时会报「未找到图片模型配置」。
- * 硬编码兜底（gemini-3-pro-image-preview）不在注册表时，改用设置里的默认图像模型。
+ * 硬编码兜底（gpt-image-2.6-sunburst）不在注册表时，改用设置里的默认图像模型。
  */
 function resolveValidAgentImageModel(preferred?: string | null): ModelId {
   const registry = loadRegistry();
@@ -227,7 +229,17 @@ async function resultImageToBlob(ref: string): Promise<Blob> {
 
 const sessionRequestSnapshots = new Map<string, AgentRequestSnapshot>();
 
-export function useAgentChat(sessionId = 'default') {
+export interface AgentChatExtension {
+  extraTools?: NovaAgentToolDef[];
+  executeTool?: StreamAgentInput['executeTool'];
+  instructionsAppend?: string;
+  disableProposalTool?: boolean;
+  disableIntentRouting?: boolean;
+}
+
+export function useAgentChat(sessionId = 'default', extension: AgentChatExtension = {}) {
+  const extensionRef = useRef(extension);
+  extensionRef.current = extension;
   const sessionIdRef = useRef(sessionId);
   const [ready, setReady] = useState(false);
   const [phase, setPhase] = useState<AgentPhase>('idle');
@@ -782,6 +794,8 @@ export function useAgentChat(sessionId = 'default') {
     } : undefined;
     if (drawDraft) void appendMessage(drawDraft, sessionGeneration);
     const drawTools = drawTurn ? getDrawToolDefs(drawTurn.mode) : undefined;
+    const chatExtension = extensionRef.current;
+    const extraTools = [...(drawTools || []), ...(chatExtension.extraTools || [])];
     phaseRef.current = 'streaming';
     setPhase('streaming');
     flushAndCancelRaf();
@@ -806,10 +820,11 @@ export function useAgentChat(sessionId = 'default') {
         modelCatalog,
         reasoningEffort: reasoningEffortRef.current,
         reasoningEfforts: configured.reasoningEfforts,
-        maxToolRounds: drawTurn ? 32 : undefined,
-        extraTools: drawTools,
-        disableProposalTool: Boolean(drawTurn),
-        instructionsAppend: drawTurn && drawArtifactAtStart
+        maxToolRounds: drawTurn ? 32 : extraTools.length ? 16 : undefined,
+        extraTools: extraTools.length ? extraTools : undefined,
+        disableProposalTool: Boolean(drawTurn) || Boolean(chatExtension.disableProposalTool),
+        instructionsAppend: [
+          drawTurn && drawArtifactAtStart
           ? buildDrawSystemPrompt({
               mode: drawTurn.mode,
               motion: drawTurn.motion,
@@ -817,6 +832,8 @@ export function useAgentChat(sessionId = 'default') {
               artifact: drawArtifactAtStart,
             })
           : undefined,
+          chatExtension.instructionsAppend,
+        ].filter(Boolean).join('\n\n') || undefined,
         executeTool: drawDraft
           ? async (call) => {
               const artifact = drawArtifactRef.current;
@@ -838,7 +855,7 @@ export function useAgentChat(sessionId = 'default') {
               if (result.ask) drawAsk = result.ask;
               return { output: result.output, stop: result.ok && (result.finish !== undefined || Boolean(result.ask)), text: result.finish ?? result.ask?.question };
             }
-          : undefined,
+          : chatExtension.executeTool,
       },
       {
         onDelta: token => {
@@ -994,7 +1011,7 @@ export function useAgentChat(sessionId = 'default') {
     const model = resolveAgentTextModel();
     const routeContext = buildAgentIntentContext(previousMessages, catalog, selectedIds, drawArtifactRef.current);
     try {
-      const route = draw ? null : await routeAgentIntent(originalText, {
+      const route = draw || extensionRef.current.disableIntentRouting ? null : await routeAgentIntent(originalText, {
         model,
         context: routeContext,
         signal: controller.signal,

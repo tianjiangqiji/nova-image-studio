@@ -13,6 +13,7 @@ import {
   RotateCw,
   Sparkles,
   UserRound,
+  Video,
   Wand2,
   X,
 } from 'lucide-react';
@@ -117,6 +118,10 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
   const currentJob = useMemo(
     () => (jobId ? jobs.find(job => job.id === jobId) ?? null : null),
     [jobId, jobs],
+  );
+  const digitalHumanJobs = useMemo(
+    () => jobs.filter(job => job.modelLabel?.startsWith('数字人 ·')).slice(0, 40),
+    [jobs],
   );
 
   const schema = plugin?.uiSchema;
@@ -295,7 +300,7 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
   const handleGenerate = useCallback(async () => {
     setError(null);
     if (!plugin) {
-      setError('还没有读取到 Nova Space 插件，请刷新后重试。');
+      setError('还没有读取到遥星创悦插件，请刷新后重试。');
       return;
     }
     if (!credential.apiKey) {
@@ -462,77 +467,143 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
     : currentJob?.upstreamStatus === 'queued' || currentJob?.status === 'queued'
       ? '正在排队…'
       : '正在生成…';
+  const estimatedSpeechSeconds = Math.max(1, Math.round(script.trim().length / 4.2));
+
+  const versionsPanel = (
+    <div className="flex min-h-0 flex-1 flex-col p-3">
+      <div className="mb-2.5 flex items-center justify-between px-1">
+        <p className="text-xs font-semibold">生成版本</p>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+          {digitalHumanJobs.length}
+        </span>
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+          {digitalHumanJobs.length === 0 ? (
+            <div className="grid place-items-center rounded-xl border border-dashed border-border/70 px-3 py-6 text-center">
+              <Video className="mb-1.5 size-4 text-muted-foreground/60" />
+              <p className="text-[11px] leading-5 text-muted-foreground">生成的成片版本会保存在这里，支持随时回放与下载</p>
+            </div>
+          ) : (
+            digitalHumanJobs.map((job, index) => {
+              const jobAsset = primaryAsset(job);
+              const active = job.id === jobId;
+              return (
+                <button
+                  key={job.id}
+                  type="button"
+                  onClick={() => setJobId(job.id)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition-colors',
+                    active ? 'border-primary/45 bg-primary/[0.08]' : 'border-border/60 bg-background/40 hover:border-foreground/20',
+                  )}
+                >
+                  <div className="relative flex aspect-[9/16] h-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-black">
+                    {jobAsset?.posterUrl ? (
+                      <img src={jobAsset.posterUrl} alt="" className="size-full object-cover" />
+                    ) : jobAsset?.url ? (
+                      <video src={jobAsset.url} muted preload="metadata" className="size-full object-cover" />
+                    ) : (
+                      <UserRound className="size-4 text-white/35" />
+                    )}
+                    <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[8px] text-white/85">
+                      V{digitalHumanJobs.length - index}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium">{job.fields?.seconds ? `${job.fields.seconds} 秒成片` : '数字人口播'}</p>
+                    <p className="mt-0.5 truncate text-[10px] text-muted-foreground">{job.modelLabel?.replace('数字人 · ', '')}</p>
+                    <p
+                      className={cn(
+                        'mt-1 text-[10px]',
+                        job.status === 'completed' ? 'text-emerald-400' : job.status === 'failed' ? 'text-destructive' : 'text-primary',
+                      )}
+                    >
+                      {job.status === 'completed'
+                        ? '已完成'
+                        : job.status === 'failed'
+                          ? '生成失败'
+                          : isActivePluginJob(job)
+                            ? `${Math.round(job.progress ?? 0)}% · 生成中`
+                            : '等待处理'}
+                    </p>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+  );
+
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1240px] flex-col gap-4 overflow-y-auto px-1 pb-4 lg:overflow-hidden">
-      <header className="flex shrink-0 items-center justify-between gap-3">
-        <h1 className="text-xl font-bold tracking-tight">数字人</h1>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-          <span className="rounded-full border border-border px-2.5 py-1">9:16 竖屏</span>
-          <span className="rounded-full border border-border px-2.5 py-1">
-            {modelLabel}{selectedResolution ? ` · ${selectedResolution}` : ''}
-          </span>
+    <div className="@container mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-3 overflow-y-auto px-1 pb-4 @[860px]:overflow-hidden @[860px]:pb-2">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border/70 bg-card/70 px-4 py-3 backdrop-blur-md">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-base font-bold tracking-tight sm:text-lg">数字人演播室</h1>
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">口型同步 · 9:16 竖屏</span>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">形象、脚本、配音与成片一条流水线完成，按真实配音时长自动对齐。</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {tierFacet && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">模型</span>
+              <Select
+                ariaLabel="选择数字人视频模型"
+                value={String(facets[tierFacet.key] ?? '')}
+                onValueChange={chooseModel}
+                disabled={generating}
+                className="h-8 w-[160px] rounded-xl border-border/70 bg-background/60 px-2.5 text-xs hover:bg-muted/50 sm:w-[180px]"
+                contentClassName="min-w-[220px]"
+                options={tierOptions.map(option => ({
+                  value: String(option.value),
+                  label: option.fullLabel ?? option.label,
+                }))}
+              />
+            </div>
+          )}
+          {resolutionFacet && resolutionOptions.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground">清晰度</span>
+              <Select
+                ariaLabel="选择数字人视频清晰度"
+                value={selectedResolution}
+                onValueChange={chooseResolution}
+                disabled={generating}
+                className="h-8 w-[92px] rounded-xl border-border/70 bg-background/60 px-2.5 text-xs hover:bg-muted/50"
+                contentClassName="min-w-[116px]"
+                options={resolutionOptions.map(option => {
+                  const declared = findFacetOption(schema!, resolutionFacet.key, option);
+                  return { value: String(option), label: declared?.label ?? String(option) };
+                })}
+              />
+            </div>
+          )}
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.62fr)]">
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border px-5 py-3">
-            {tierFacet && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-muted-foreground">模型</span>
-                <Select
-                  ariaLabel="选择数字人视频模型"
-                  value={String(facets[tierFacet.key] ?? '')}
-                  onValueChange={chooseModel}
-                  disabled={generating}
-                  className="h-8 w-[190px] rounded-lg border-border/70 bg-muted/30 px-3 text-xs hover:bg-muted/50"
-                  contentClassName="min-w-[230px]"
-                  options={tierOptions.map(option => ({
-                    value: String(option.value),
-                    label: option.fullLabel ?? option.label,
-                  }))}
-                />
-              </div>
-            )}
-            {resolutionFacet && resolutionOptions.length > 1 && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-muted-foreground">清晰度</span>
-                <Select
-                  ariaLabel="选择数字人视频清晰度"
-                  value={selectedResolution}
-                  onValueChange={chooseResolution}
-                  disabled={generating}
-                  className="h-8 w-[104px] rounded-lg border-border/70 bg-muted/30 px-3 text-xs hover:bg-muted/50"
-                  contentClassName="min-w-[120px]"
-                  options={resolutionOptions.map(option => {
-                    const declared = findFacetOption(schema!, resolutionFacet.key, option);
-                    return { value: String(option), label: declared?.label ?? String(option) };
-                  })}
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+      <div className="grid grid-cols-1 gap-3 @[860px]:min-h-0 @[860px]:flex-1 @[860px]:grid-cols-[minmax(0,1.2fr)_minmax(310px,380px)] @[1180px]:grid-cols-[minmax(0,1.2fr)_minmax(300px,360px)_270px]">
+        <section className="flex flex-col rounded-2xl border border-border bg-card @[860px]:min-h-0 @[860px]:overflow-hidden">
+          <div className="space-y-4 p-4 @[860px]:min-h-0 @[860px]:flex-1 @[860px]:overflow-y-auto sm:p-5">
             <div>
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">01</span>
-                  <p className="text-sm font-semibold">形象</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {portraits.length < MAX_PORTRAIT_COUNT && (
-                    <button
-                      type="button"
-                      onClick={() => setAssetPickerOpen(true)}
-                      className="inline-flex h-6 items-center gap-1 rounded-full border border-border px-2 text-[11px] text-muted-foreground transition-colors hover:border-[var(--nova-accent)]/50 hover:text-foreground"
-                    >
-                      <Images className="size-3" />
-                      从素材导入
-                    </button>
-                  )}
+                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">01</span>
+                  <p className="text-sm font-semibold">形象照片</p>
                   <span className="text-[11px] tabular-nums text-muted-foreground">{portraits.length}/{MAX_PORTRAIT_COUNT}</span>
                 </div>
+                {portraits.length < MAX_PORTRAIT_COUNT && (
+                  <button
+                    type="button"
+                    onClick={() => setAssetPickerOpen(true)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:border-[var(--primary)]/50 hover:text-foreground"
+                  >
+                    <Images className="size-3.5" />
+                    从素材库导入
+                  </button>
+                )}
               </div>
               <input
                 ref={inputRef}
@@ -545,20 +616,20 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                   event.target.value = '';
                 }}
               />
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 {portraits.map((portrait, index) => (
-                  <div key={portrait.id} className="group relative size-[72px] overflow-hidden rounded-xl border border-border bg-background">
+                  <div key={portrait.id} className="group relative size-[76px] overflow-hidden rounded-xl border border-border bg-background">
                     <img src={portrait.url} alt={`数字人形象 ${index + 1}`} className="size-full object-cover" />
                     {index === 0 && (
-                      <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[9px] leading-none text-white">
-                        主图
+                      <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] leading-none text-white">
+                        主形象
                       </span>
                     )}
                     <button
                       type="button"
                       onClick={() => removePortrait(portrait.id)}
                       aria-label={`移除形象 ${index + 1}`}
-                      className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                      className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-black/70 text-white opacity-85 transition-opacity hover:bg-destructive sm:opacity-0 group-hover:opacity-100"
                     >
                       <X className="size-3" />
                     </button>
@@ -568,51 +639,61 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                   <button
                     type="button"
                     onClick={() => inputRef.current?.click()}
-                    className="flex size-[72px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-muted-foreground transition-colors hover:border-[var(--nova-accent)]/50 hover:text-foreground"
+                    className="flex size-[76px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-muted/20 text-muted-foreground transition-colors hover:border-[var(--primary)]/50 hover:bg-muted/40 hover:text-foreground"
                   >
                     <Plus className="size-4" />
-                    <span className="text-[10px]">添加</span>
+                    <span className="text-[11px]">上传照片</span>
                   </button>
                 )}
               </div>
               <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
-                正面或半身，光线均匀；JPG / PNG / WebP，单张最大 20MB。第一张作为主形象，最多 {MAX_PORTRAIT_COUNT} 张。
+                建议正面或半身、光线均匀（JPG / PNG / WebP，单张 ≤20MB），首张作为主形象。
               </p>
             </div>
 
             <div className="h-px bg-border/70" />
 
             <div>
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">02</span>
+                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">02</span>
                   <p className="text-sm font-semibold">口播文案</p>
                 </div>
-                <span className="text-[11px] tabular-nums text-muted-foreground">{script.length}/500</span>
+                <div className="flex items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
+                  <span>约 {estimatedSpeechSeconds} 秒</span>
+                  <span>·</span>
+                  <span>{script.length}/500</span>
+                </div>
               </div>
 
-              <div className="mb-2 flex items-center gap-2 rounded-lg border border-border bg-background/40 py-1 pl-3 pr-1 transition-colors focus-within:border-[var(--nova-accent)]/40">
+              <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-border bg-background/50 py-1 pl-3 pr-1 transition-colors focus-within:border-[var(--primary)]/50">
                 <Wand2 className="size-3.5 shrink-0 text-muted-foreground" />
                 <input
                   value={brief}
                   onChange={event => setBrief(event.target.value.slice(0, 120))}
-                  placeholder="输入产品 / 主题，让 Agent 写一段口播…"
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && brief.trim()) {
+                      event.preventDefault();
+                      void handleWriteScript();
+                    }
+                  }}
+                  placeholder="输入产品或主题，让 Agent 生成口播稿…"
                   className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/60"
                 />
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   disabled={writingScript || generating}
                   onClick={() => void handleWriteScript()}
-                  className="h-7 shrink-0 gap-1.5 rounded-md px-2 text-xs"
+                  className="h-7 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs"
                 >
                   {writingScript ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
                   AI 写口播
                 </Button>
               </div>
 
-              <div className="mb-3 flex flex-wrap gap-1.5">
+              <div className="mb-2.5 flex flex-wrap gap-1.5">
                 {DIGITAL_HUMAN_TEMPLATES.map(template => (
                   <button
                     key={template.id}
@@ -622,9 +703,9 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                       setScript(template.text);
                     }}
                     className={cn(
-                      'rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
+                      'rounded-lg border px-2.5 py-1 text-xs transition-colors',
                       style === template.id
-                        ? 'border-[var(--nova-accent)]/40 bg-[var(--nova-accent)]/10 font-medium text-[var(--nova-accent)]'
+                        ? 'border-[var(--primary)]/45 bg-[var(--primary)]/12 font-medium text-[var(--primary)]'
                         : 'border-border text-muted-foreground hover:border-foreground/20 hover:text-foreground',
                     )}
                   >
@@ -636,18 +717,18 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                 value={script}
                 onChange={event => setScript(event.target.value.slice(0, 500))}
                 placeholder="把【产品】【卖点】替换成你的内容，也可以直接写自己的口播稿。"
-                className="nova-field min-h-[104px] w-full resize-none px-3.5 py-2.5 text-sm leading-6"
+                className="nova-field min-h-[116px] w-full resize-y px-3.5 py-2.5 text-sm leading-6"
               />
-              <p className="mt-2 text-[11px] text-muted-foreground">15 秒大约 50–70 个字；生成时按配音实际长度自动对齐视频秒数。</p>
+              <p className="mt-1.5 text-[11px] text-muted-foreground">提交时先合成真实配音，再按实际音频时长自动匹配视频秒数档位。</p>
             </div>
 
             <div className="h-px bg-border/70" />
 
-            <div className="grid gap-5 sm:grid-cols-2">
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
               <div>
-                <div className="mb-2 flex items-center gap-2">
+                <div className="mb-2 flex items-center gap-1.5">
                   <Mic className="size-3.5 text-muted-foreground" />
-                  <p className="text-xs font-medium">声音</p>
+                  <p className="text-xs font-semibold">声音音色</p>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {VOICES.map(item => (
@@ -657,43 +738,48 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                       onClick={() => setVoice(item.value)}
                       title={item.hint}
                       className={cn(
-                        'rounded-lg border px-2 py-2 text-xs transition-colors',
+                        'flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition-colors',
                         voice === item.value
-                          ? 'border-[var(--nova-accent)]/40 bg-[var(--nova-accent)]/10 font-medium'
-                          : 'border-border text-muted-foreground hover:border-foreground/20',
+                          ? 'border-[var(--primary)]/45 bg-[var(--primary)]/10 text-foreground'
+                          : 'border-border text-muted-foreground hover:border-foreground/20 hover:text-foreground',
                       )}
                     >
-                      {item.label}
+                      <span className="text-xs font-medium">{item.label}</span>
+                      <span className="mt-0.5 line-clamp-1 text-[10px] opacity-70">{item.hint}</span>
                     </button>
                   ))}
                 </div>
               </div>
               <div>
-                <div className="mb-2 flex items-center gap-2">
+                <div className="mb-2 flex items-center gap-1.5">
                   <Clock3 className="size-3.5 text-muted-foreground" />
-                  <p className="text-xs font-medium">时长</p>
+                  <p className="text-xs font-semibold">目标时长</p>
                 </div>
-                <select
-                  value={duration}
-                  onChange={event => setDuration(Number(event.target.value))}
-                  className="nova-field h-9 w-full px-2 text-xs"
-                >
-                  {DIGITAL_HUMAN_SECONDS.map(value => (
-                    <option key={value} value={value}>{value} 秒</option>
-                  ))}
-                </select>
+                <Select
+                  ariaLabel="选择数字人目标时长"
+                  value={String(duration)}
+                  onValueChange={val => setDuration(Number(val))}
+                  disabled={generating}
+                  className="h-10 w-full rounded-xl border-border/70 bg-muted/30 px-3 text-xs hover:bg-muted/50"
+                  contentClassName="min-w-[130px]"
+                  options={DIGITAL_HUMAN_SECONDS.map(value => ({
+                    value: String(value),
+                    label: `${value} 秒`,
+                  }))}
+                />
+                <p className="mt-1 text-[10px] text-muted-foreground">按配音自动校准</p>
               </div>
             </div>
           </div>
 
-          <div className="shrink-0 border-t border-border p-4 sm:px-6">
+          <div className="shrink-0 border-t border-border bg-card/80 p-4 sm:px-5">
             {error && (
-              <p role="alert" className="mb-3 flex items-start gap-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs leading-5 text-destructive">
+              <p role="alert" className="mb-3 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                 {error}
               </p>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="button"
                 onClick={() => {
@@ -705,7 +791,7 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                   void handleGenerate();
                 }}
                 disabled={busy || generating || !pluginLoaded}
-                className="h-11 flex-1 gap-2 rounded-xl text-sm font-semibold"
+                className="h-10 min-w-[180px] flex-1 gap-2 rounded-xl text-sm font-semibold"
               >
                 {!pluginLoaded ? (
                   <><Loader2 className="size-4 animate-spin" />读取配置…</>
@@ -714,97 +800,139 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
                 ) : generating ? (
                   <><Loader2 className="size-4 animate-spin" />正在生成…</>
                 ) : (
-                  <><Sparkles className="size-4" />生成视频</>
+                  <><Sparkles className="size-4" />生成数字人视频</>
                 )}
               </Button>
-              <span className="shrink-0 text-[11px] text-muted-foreground">1–3 分钟</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">约 1–3 分钟完成</span>
             </div>
           </div>
         </section>
 
-        <aside className="flex min-h-[420px] flex-col rounded-2xl border border-border bg-[#0b0b0d] p-3">
-          <div className="flex shrink-0 items-center justify-between px-1 pb-2 text-[11px] text-white/45">
-            <span>预览</span>
-            <span>9:16</span>
-          </div>
+        <aside className="flex flex-col gap-3 @[860px]:min-h-0">
+          <div className="flex flex-col rounded-2xl border border-border bg-card overflow-hidden @[860px]:min-h-0 @[860px]:flex-1">
+            <div className="flex shrink-0 items-center justify-between border-b border-border/70 px-4 py-2.5 text-xs">
+              <span className="font-semibold">演播预览</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] tabular-nums text-muted-foreground">
+                9:16 · {modelLabel}{selectedResolution ? ` · ${selectedResolution}` : ''}
+              </span>
+            </div>
 
-          <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-[#08080a] p-3">
-            <div className="relative flex aspect-[9/16] h-full max-h-[560px] w-auto max-w-full flex-col overflow-hidden rounded-lg bg-black ring-1 ring-white/10">
-              {currentJob?.status === 'completed' && asset?.url ? (
-                <video
-                  src={asset.url}
-                  poster={asset.posterUrl}
-                  controls
-                  playsInline
-                  className="size-full object-contain"
-                />
-              ) : currentJob?.status === 'failed' ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-                  <AlertCircle className="size-6 text-red-400" />
-                  <p className="text-sm font-medium text-white/85">这次没有生成成功</p>
-                  <p className="max-w-[260px] text-xs leading-5 text-white/45">{currentJob.error || '请重试一次。'}</p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="mt-1 gap-2 border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white"
-                    onClick={() => void handleGenerate()}
-                  >
-                    <RotateCw className="size-3.5" />
-                    重新生成
-                  </Button>
-                </div>
-              ) : currentJob && isActivePluginJob(currentJob) ? (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-6">
-                  <Loader2 className="size-7 animate-spin text-white/70" />
-                  <div className="text-center">
-                    <p className="text-sm font-medium text-white/85">{statusText}</p>
-                    <p className="mt-1 text-[11px] text-white/40">页面可以关掉，任务在后台继续</p>
+            <div className="relative flex items-center justify-center bg-gradient-to-b from-black/70 via-[#09090b] to-black/85 p-4 @[860px]:min-h-0 @[860px]:flex-1">
+              <div className="relative flex aspect-[9/16] w-[min(100%,240px)] flex-col overflow-hidden rounded-xl bg-black shadow-2xl ring-1 ring-white/15 @[860px]:h-full @[860px]:max-h-[420px] @[860px]:w-auto @[860px]:max-w-full">
+                {currentJob?.status === 'completed' && asset?.url ? (
+                  <video
+                    src={asset.url}
+                    poster={asset.posterUrl}
+                    controls
+                    playsInline
+                    className="size-full object-contain"
+                  />
+                ) : currentJob?.status === 'failed' ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
+                    <AlertCircle className="size-6 text-red-400" />
+                    <p className="text-sm font-medium text-white/85">这次没有生成成功</p>
+                    <p className="max-w-[240px] text-xs leading-5 text-white/50">{currentJob.error || '请重试一次。'}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-1 gap-2 border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white"
+                      onClick={() => void handleGenerate()}
+                    >
+                      <RotateCw className="size-3.5" />
+                      重新生成
+                    </Button>
                   </div>
-                  <div className="h-1 w-full max-w-[220px] overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className="h-full rounded-full bg-[var(--nova-accent)] transition-all"
-                      style={{ width: `${Math.max(6, Math.min(100, currentJob.progress ?? 8))}%` }}
-                    />
+                ) : currentJob && isActivePluginJob(currentJob) ? (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-4 px-5">
+                    <Loader2 className="size-7 animate-spin text-white/75" />
+                    <div className="text-center">
+                      <p className="text-sm font-medium text-white/90">{statusText}</p>
+                      <p className="mt-1 text-[11px] text-white/45">任务已在后台运行</p>
+                    </div>
+                    <div className="h-1 w-full max-w-[200px] overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-[var(--primary)] transition-all"
+                        style={{ width: `${Math.max(6, Math.min(100, currentJob.progress ?? 8))}%` }}
+                      />
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-                  <span className="flex size-12 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/45">
-                    <UserRound className="size-5" />
-                  </span>
-                  <p className="text-sm text-white/55">生成后在这里预览</p>
-                  <p className="max-w-[240px] text-[11px] leading-5 text-white/30">
-                    画面、口型、手势和配音会一起完成
-                  </p>
-                </div>
+                ) : busy ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-4 px-5 text-center" aria-live="polite">
+                    <Loader2 className="size-7 animate-spin text-white/75" />
+                    <div>
+                      <p className="text-sm font-medium text-white/90">正在合成配音</p>
+                      <p className="mt-1 text-[11px] leading-5 text-white/45">分析真实音频时长，并自动对齐视频档位</p>
+                    </div>
+                    <div className="h-1 w-full max-w-[200px] overflow-hidden rounded-full bg-white/10">
+                      <div className="h-full w-2/5 animate-pulse rounded-full bg-primary" />
+                    </div>
+                  </div>
+                ) : portraits[0] ? (
+                  <div className="relative size-full overflow-hidden bg-black">
+                    <img src={portraits[0].url} alt="数字人主形象预览" className="size-full object-cover" />
+                    <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/90" />
+                    <div className="absolute inset-x-0 top-0 flex items-center justify-between p-2.5 text-[9px] text-white/80">
+                      <span className="rounded-full border border-white/15 bg-black/35 px-2 py-0.5 backdrop-blur-md">9:16 演播</span>
+                      <span className="rounded-full bg-primary/85 px-2 py-0.5 font-medium text-white">{duration}s · {selectedResolution || '720P'}</span>
+                    </div>
+                    <div className="absolute inset-x-0 bottom-0 p-3.5">
+                      <div className="mb-2 flex items-end gap-1" aria-hidden="true">
+                        {[8, 14, 10, 20, 14, 22, 16, 10, 18, 12].map((height, index) => (
+                          <span key={index} className="w-0.5 rounded-full bg-primary/90" style={{ height }} />
+                        ))}
+                        <span className="ml-2 text-[10px] text-white/75">{VOICES.find(item => item.value === voice)?.label}</span>
+                      </div>
+                      <p className="line-clamp-3 text-xs leading-5 text-white/95">{script}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex h-full flex-col items-center justify-center gap-2.5 px-5 text-center">
+                    <span className="flex size-11 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/55">
+                      <UserRound className="size-5" />
+                    </span>
+                    <p className="text-xs font-medium text-white/70">上传主形象后实时预览</p>
+                    <p className="text-[11px] leading-4 text-white/40">
+                      将同步展示 9:16 画面、音色与提词字幕效果
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-between border-t border-border/70 px-4 py-2 text-[11px] text-muted-foreground">
+              <span>
+                {currentJob?.status === 'completed' ? '已生成成片' : currentJob?.status === 'failed' ? '生成失败' : currentJob ? statusText : '等待生成'}
+              </span>
+              {currentJob?.status === 'completed' && asset?.url && (
+                <a
+                  href={asset.url}
+                  download
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 font-medium text-foreground transition-colors hover:text-primary"
+                >
+                  <Download className="size-3.5" />
+                  下载视频
+                </a>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between px-1 pt-2 text-[11px] text-white/40">
-            <span>
-              {currentJob?.status === 'completed' ? '已生成' : currentJob?.status === 'failed' ? '生成失败' : currentJob ? statusText : '等待生成'}
-            </span>
-            {currentJob?.status === 'completed' && asset?.url && (
-              <a
-                href={asset.url}
-                download
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-white/60 transition-colors hover:text-white"
-              >
-                <Download className="size-3.5" />
-                下载
-              </a>
-            )}
+          <div className="flex max-h-[280px] flex-col overflow-hidden rounded-2xl border border-border bg-card @[1180px]:hidden">
+            {versionsPanel}
           </div>
         </aside>
+
+        <aside className="hidden @[1180px]:flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card">
+          {versionsPanel}
+        </aside>
+
         <Dialog open={briefPromptOpen} onOpenChange={setBriefPromptOpen}>
           <DialogContent className="nova-panel sm:max-w-md">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base">
-                <Sparkles className="size-4 text-[var(--nova-accent)]" />
+                <Sparkles className="size-4 text-[var(--primary)]" />
                 先给 AI 一个范围
               </DialogTitle>
               <DialogDescription className="text-xs leading-5">
@@ -838,6 +966,7 @@ export function DigitalHumanWorkspace({ onConfigureCredential, showToast }: Digi
         </Dialog>
         <AgentAssetPickerDialog
           open={assetPickerOpen}
+          defaultCategory="characters"
           maxSelected={MAX_PORTRAIT_COUNT - portraits.length}
           onOpenChange={setAssetPickerOpen}
           onConfirm={assets => void importPortraitsFromAssets(assets)}

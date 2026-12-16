@@ -1,7 +1,7 @@
 // 提示词优化流式客户端
 // 统一通过 /api/nova/proxy/text 按文本协议转发。
 
-import { getConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
+import { getConfiguredTextModel, getDefaultConfiguredTextModel, resolveTaskReasoningEffort } from '@/lib/model-endpoints';
 import {
   buildSimpleProxyTextRequestBody,
   handleSimpleTextStreamEvent,
@@ -10,11 +10,11 @@ import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
 import { getLocale, t } from '@/lib/i18n';
 
-const OPTIMIZE_MODEL = 'gpt-5.4-mini';
+const OPTIMIZE_MODEL = 'deepseek-v4.1-flash';
 const OPTIMIZE_TIMEOUT_MS = 30_000;
 const OPTIMIZE_MAX_ATTEMPTS = 2;
 
-export type PromptOptimizeMode = 'text-to-image' | 'image-to-image' | 'gif' | 'native-gif' | 'agent' | 'canvas-prompt-gallery-import' | 'canvas-prompt-gallery-config' | 'layout-spec';
+export type PromptOptimizeMode = 'text-to-image' | 'image-to-image' | 'video' | 'gif' | 'native-gif' | 'agent' | 'canvas-prompt-gallery-import' | 'canvas-prompt-gallery-config' | 'layout-spec';
 
 export interface OptimizeImageInput {
   dataUrl: string;
@@ -63,6 +63,15 @@ const SYSTEM_PROMPTS: Record<PromptOptimizeMode, string> = {
 - 使用简洁精准的中文描述
 - 不要添加与画面无关的说明文字
 只输出优化后的提示词本身，不要输出任何解释、前缀或额外说明。`,
+  video: `你是一位专业的 AI 视频生成提示词优化专家。
+你的任务是将用户的简短想法优化为具备镜头语言与动态张力的高质量视频生成提示词。
+优化规则：
+- 保留用户的原始主题、核心角色、场景与情节意图
+- 明确描述主体动作、动态演变过程与运动节奏
+- 补充摄影机运镜（如缓慢推进、环绕、航拍、跟随）、景别、景深与画面质感
+- 完善光线变化、色调氛围与环境动态细节（如光影流动、微风、水波、粒子等）
+- 使用简洁精准、富有画面感的中文描述，不输出镜头脚本格式以外的无用说明
+只输出优化后的视频提示词本身，不要输出任何解释、前缀或额外说明。`,
   gif: `你是一位专业的动图生成提示词优化专家。
 你的任务是结合参考图和用户描述，优化为适合生成 3×4 = 12 帧网格动画的提示词。
 优化规则：
@@ -162,6 +171,15 @@ Rules:
 - Explicitly preserve elements the user wants to keep unchanged
 - Write in concise, natural English with no extraneous commentary
 - Output only the refined prompt with no explanations or prefixes.`,
+  video: `You are an expert AI video prompt engineer.
+Transform the user's brief idea into a vivid, cinematic video generation prompt.
+Rules:
+- Preserve the user's core subject, setting, and creative intent
+- Describe clear subject motion, pacing, and visual continuity over time
+- Add camera movement (e.g. slow dolly-in, tracking shot, aerial orbit), framing, depth of field, and visual texture
+- Enrich lighting transitions, atmospheric details, and color mood
+- Write in concise, natural English with no extraneous commentary
+- Output only the refined video prompt.`,
   gif: `You are an expert animated sprite-sheet prompt engineer.
 Optimize the prompt and reference context for generating a 3×4 (12-frame) animated grid.
 Rules:
@@ -275,8 +293,11 @@ async function runAttempt(
   callbacks: StreamPromptOptimizeCallbacks,
   controller: AbortController,
 ): Promise<void> {
-  const configured = getConfiguredTextModel(input.model || '');
-  const protocol = (configured?.protocol || 'openai-responses') as TextProviderProtocol;
+  const defaultTask = input.mode === 'layout-spec' ? 'layoutSpec' : 'promptOptimize';
+  const configured =
+    (input.model ? getConfiguredTextModel(input.model) : getDefaultConfiguredTextModel(defaultTask)) ||
+    getConfiguredTextModel(OPTIMIZE_MODEL);
+  const protocol = (configured?.protocol || 'openai-chat-completions') as TextProviderProtocol;
   const actualModel = configured?.modelId || input.model || OPTIMIZE_MODEL;
   const actualBaseUrl = configured?.baseUrl || baseUrl;
   const signal = controller.signal;

@@ -6,7 +6,7 @@ import { persist, createJSONStorage } from "zustand/middleware";
 import type { CanvasGenerationConfig } from "../canvas-generation-service";
 
 export const defaultCanvasConfig: CanvasGenerationConfig = {
-  model: "gemini-3-pro-image-preview",
+  model: "gpt-image-2.6-sunburst",
   outputSize: "1K",
   aspectRatio: "1:1",
   customSize: undefined,
