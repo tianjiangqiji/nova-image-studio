@@ -13,9 +13,12 @@ import {
   parseUpstreamModelList,
   toggleProviderModelUse,
 } from '@/lib/provider-registry';
+import { getAspectRatioOptions, getValidOutputSizes, sanitizeLayoutForModel } from '@/lib/model-capabilities';
 import type { InstalledPlugin } from '@/lib/plugin-schema';
 import {
+  BUILTIN_IMAGE_PRESETS,
   deriveImageAndTextModels,
+  isSliceCapableImageModel,
   loadRegistry,
   resolveDerivedImagePreset,
   resolveDerivedImageProtocol,
@@ -49,6 +52,24 @@ describe('provider registry', () => {
     expect(guessModelUses('grok-imagine-video')).toEqual(['video']);
     expect(guessModelUses('sora-2')).toEqual(['video']);
     expect(guessModelUses('whisper-1')).toEqual(['audio']);
+  });
+
+  it('classifies both H3 image models as text-to-image while preserving H3 video', () => {
+    for (const model of ['MiniMax-H3-Image', 'MiniMax-H3-Image-Highspeed']) {
+      expect(guessModelUses(model)).toEqual(['image']);
+      const id = resolveDerivedImagePreset('openai-compatible', model, 'gpt-image-2');
+      expect(id).toBe('minimax-h3-image');
+      expect(resolveDerivedImageProtocol('openai-compatible', model, id)).toBe('openai');
+      const preset = BUILTIN_IMAGE_PRESETS[id];
+      expect(preset.maxRefImages).toBe(0);
+      expect(isSliceCapableImageModel({ ...preset, builtinPreset: id, apiKey: '', modelId: model })).toBe(false);
+    }
+    expect(guessModelUses('MiniMax-H3-Video')).toEqual(['video']);
+    expect(getValidOutputSizes('minimax-h3-image')).toEqual(['auto', '1K', '2K', '4K']);
+    const ratios = getAspectRatioOptions('minimax-h3-image', '2K');
+    expect(ratios.map(option => option.value)).toEqual(expect.arrayContaining(['auto', '1:1', '16:9', '21:9']));
+    expect(ratios.every(option => option.resolution === '2K')).toBe(true);
+    expect(sanitizeLayoutForModel('minimax-h3-image', '2K', 'auto')).toEqual({ outputSize: '2K', aspectRatio: 'auto' });
   });
 
   it('parses OpenAI data arrays that contain bare strings', () => {

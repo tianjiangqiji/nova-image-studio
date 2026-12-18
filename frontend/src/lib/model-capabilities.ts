@@ -462,6 +462,7 @@ export function supportsAutoLayout(model: ModelId): boolean {
   const modelConfig = getModelConfig(model);
   if (isAntigravityGeminiModel(model, modelConfig)) return false;
   const presetId = getBuiltinPresetId(model);
+  if (presetId === 'minimax-h3-image') return true;
   if (isGrokImagePreset(presetId) || isSeedreamPreset(presetId)) return false;
   if (String(presetId).startsWith('gemini') || String(presetId).startsWith('alibaba')) return false;
   const upstreamId = String(modelConfig?.modelId || model).toLowerCase();
@@ -568,7 +569,8 @@ export function getSizeOptions(model: ModelId): { value: OutputSize; label: stri
     ];
   }
   if (
-    presetId === 'gemini-3-pro-image-preview'
+    presetId === 'minimax-h3-image'
+    || presetId === 'gemini-3-pro-image-preview'
     || presetId === 'antigravity-gemini-image'
     || String(presetId).startsWith('gpt-image-2')
   ) {
@@ -616,6 +618,13 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
     return [{ value: 'auto', label: t('modelCapabilities.auto'), resolution: t('modelCapabilities.auto') }];
   }
 
+  if (presetId === 'minimax-h3-image') {
+    // H3 chooses the exact pixel dimensions from the area and ratio.
+    return [
+      { value: 'auto', label: t('modelCapabilities.auto'), resolution: outputSize },
+      ...BANANA_ASPECT_RATIOS.map(({ value, label }) => ({ value, label, resolution: outputSize })),
+    ];
+  }
   if (supportsBanana3Features(model)) {
     return BANANA3_ASPECT_RATIOS.map(ar => ({
       value: ar.value,
@@ -771,7 +780,7 @@ export function sanitizeLayoutForModel(
   // 用户显式选择的比例在档位不支持时，降档保比例（如 gpt-image-2 4K 档无 1:1，
   // 用户选 1:1 时应降到 2K/1K，而不是偷偷改成 16:9）。
   const sizeRank = { '8K': 4, '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
-  const allowAutoRatio = supportsBanana3Features(model);
+  const allowAutoRatio = supportsBanana3Features(model) || getBuiltinPresetId(model) === 'minimax-h3-image';
   let ratioOptions = getAspectRatioOptions(model, nextSize)
     .map(option => option.value)
     .filter((value): value is Exclude<AspectRatio, 'auto'> => value !== 'auto');
