@@ -15,6 +15,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { deleteAgentSessionDatabase } from '@/lib/agent-context-store';
 import {
+  AGENT_SESSIONS_STORAGE_KEY,
+  AGENT_SESSIONS_UPDATED_EVENT,
   createAgentSession,
   deleteAgentSession,
   listAgentSessions,
@@ -50,6 +52,19 @@ export function SessionSwitcher({ activeSessionId, onSessionChange, mobileOpen, 
   };
 
   const activeSession = sessions.find(s => s.id === activeSessionId);
+
+  useEffect(() => {
+    const refresh = () => setSessions(listAgentSessions());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === AGENT_SESSIONS_STORAGE_KEY) refresh();
+    };
+    window.addEventListener(AGENT_SESSIONS_UPDATED_EVENT, refresh);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(AGENT_SESSIONS_UPDATED_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isMobileOpen) return;

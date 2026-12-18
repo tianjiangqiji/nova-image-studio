@@ -23,6 +23,7 @@ interface AgentInputEditorProps {
 export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEditorProps>(
   function AgentInputEditor({ images, disabled = false, placeholder = '', onSubmit, onInputChange }, ref) {
     const editorRef = useRef<HTMLDivElement>(null);
+    const [isEmpty, setIsEmpty] = useState(true);
     const [showMentionPopup, setShowMentionPopup] = useState(false);
     const [mentionSearch, setMentionSearch] = useState('');
     const mentionStartPosRef = useRef<number | null>(null);
@@ -34,13 +35,15 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
 
     const hasContent = useCallback((): boolean => {
       if (!editorRef.current) return false;
-      const text = editorRef.current.innerText ?? '';
+      const text = editorRef.current.innerText ?? editorRef.current.textContent ?? '';
       const stripped = text.replace(/\u200B/g, '').trim();
       return stripped.length > 0;
     }, []);
 
     const notifyInputChange = useCallback(() => {
-      onInputChange?.(hasContent());
+      const content = hasContent();
+      setIsEmpty(!content);
+      onInputChange?.(content);
     }, [hasContent, onInputChange]);
 
     // 暴露给父组件的方法
@@ -54,7 +57,7 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
           const imgId = tag.getAttribute('data-img-id') || '';
           tag.replaceWith(`@${imgId}`);
         }
-        return (clone.innerText ?? '').replace(/\u200B/g, '').trim();
+        return (clone.innerText ?? clone.textContent ?? '').replace(/\u200B/g, '').trim();
       },
       getImageReferences(): string[] {
         if (!editorRef.current) return [];
@@ -67,21 +70,14 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
         return ids;
       },
       clear(): void {
-        if (editorRef.current) {
-          editorRef.current.innerHTML = '';
-          // 保留零宽空格占位以防止 :empty 伪类闪烁
-          const textNode = document.createTextNode('\u200B');
-          editorRef.current.appendChild(textNode);
-        }
+        editorRef.current?.replaceChildren();
+        mentionStartPosRef.current = null;
         setShowMentionPopup(false);
+        setMentionSearch('');
         notifyInputChange();
       },
       setText(text: string): void {
-        if (editorRef.current) {
-          editorRef.current.innerHTML = '';
-          const textNode = document.createTextNode(text);
-          editorRef.current.appendChild(textNode);
-        }
+        if (editorRef.current) editorRef.current.textContent = text;
         notifyInputChange();
       },
       focus(): void {
@@ -174,7 +170,7 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         if (!editorRef.current) return;
-        const text = editorRef.current.innerText.replace(/\u200B/g, '').trim();
+        const text = (editorRef.current.innerText ?? editorRef.current.textContent ?? '').replace(/\u200B/g, '').trim();
         if (text.length === 0) return;
         setShowMentionPopup(false);
         onSubmit(text, []);
@@ -283,17 +279,11 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
       if (!text) return;
       // 用 insertText 命令插入，保留 undo 栈且只插入纯文本
       document.execCommand('insertText', false, text);
-    }, []);
-
-    // 初始化占位符
-    useEffect(() => {
-      if (editorRef.current && !editorRef.current.textContent) {
-        editorRef.current.innerHTML = '\u200B';
-      }
-    }, []);
+      notifyInputChange();
+    }, [notifyInputChange]);
 
     return (
-      <div className="relative flex-1">
+      <div className="relative min-w-0 flex-1">
         <div
           ref={editorRef}
           contentEditable={!disabled}
@@ -312,6 +302,11 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
           style={{ wordBreak: 'break-word' }}
           suppressContentEditableWarning
         />
+        {isEmpty && placeholder && (
+          <span aria-hidden="true" className="pointer-events-none absolute inset-x-1 top-1.5 whitespace-pre-wrap break-words text-muted-foreground">
+            {placeholder}
+          </span>
+        )}
         {/* 提及弹出框 */}
         {showMentionPopup && filteredImages.length > 0 && (
           <div
@@ -339,15 +334,6 @@ export const AgentInputEditor = forwardRef<AgentInputEditorHandle, AgentInputEdi
             </div>
           </div>
         )}
-        <style jsx>{`
-          div[contenteditable]:empty:before,
-          div[contenteditable] > :first-child:empty:before {
-            content: attr(data-placeholder);
-            color: hsl(var(--muted-foreground));
-            pointer-events: none;
-            display: block;
-          }
-        `}</style>
       </div>
     );
   }

@@ -9,6 +9,7 @@ import {
   PROPOSE_IMAGE_ACTION_TOOL,
   extractProductLinks,
   normalizeProductKey,
+  withAgentVideoContext,
   type AgentMessage,
   type AgentProposal,
   type AgentActionType,
@@ -25,7 +26,10 @@ import {
 import {
   buildSimpleProxyTextRequestBody,
   extractTextOutput,
+  type TextContentPart,
 } from '@/lib/nova-proxy-text';
+import type { TextModelConfig } from '@/lib/nova-models';
+import type { VideoFrame } from '@/lib/video-upload';
 import type { TextProviderProtocol } from '@/lib/nova-text-protocol';
 import type { NovaAgentToolDef } from '@/lib/nova-agent-protocol';
 import { readSseStream } from '@/lib/sse-stream-parser';
@@ -810,7 +814,7 @@ async function runAgentStream(
     if (signal.aborted) return;
     while (toolRounds.length > 1 && estimateAgentTokens(JSON.stringify(toolRounds)) > AGENT_CONTEXT_TARGET_TOKENS / 2) toolRounds.shift();
     const reserved = estimateAgentTokens(instructions) + estimateAgentTokens(JSON.stringify(input.extraTools || [])) + estimateAgentTokens(JSON.stringify(toolRounds));
-    const history = fitAgentHistoryToBudget(input.history, Math.max(0, AGENT_CONTEXT_TARGET_TOKENS - reserved)).history;
+    const history = fitAgentHistoryToBudget(input.history.map(withAgentVideoContext), Math.max(0, AGENT_CONTEXT_TARGET_TOKENS - reserved)).history;
     const conversation = initConversationState(input.protocol, history, instructions);
     for (const toolRound of toolRounds) appendToolExchange(conversation, toolRound.exchanges, toolRound.text);
     const body = buildAgentRequestBody(
@@ -979,18 +983,38 @@ export async function describeImage(
   reasoningEffort?: AgentReasoningEffort,
 ): Promise<string> {
   return runAgentRequestWithRetry(
-    attemptSignal => requestImageDescription(baseUrl, apiKey, model, protocol, imageDataUrl, attemptSignal, reasoningEfforts, reasoningEffort),
+    attemptSignal => requestVisualDescription(baseUrl, apiKey, model, protocol, [
+      { type: 'text', text: getAgentImageDescribePrompt(getLocale()) },
+      { type: 'image', imageDataUrl },
+    ], attemptSignal, reasoningEfforts, reasoningEffort),
     signal,
     AGENT_IMAGE_DESCRIBE_ATTEMPT_TIMEOUT_MS,
   );
 }
 
-async function requestImageDescription(
+export async function describeVideoFrames(
+  model: TextModelConfig,
+  prompt: string,
+  frames: VideoFrame[],
+  signal: AbortSignal,
+): Promise<string> {
+  const parts: TextContentPart[] = [{ type: 'text', text: prompt }];
+  for (const frame of frames) {
+    parts.push({ type: 'text', text: `t = ${frame.seconds.toFixed(2)} s` }, { type: 'image', imageDataUrl: frame.dataUrl });
+  }
+  return runAgentRequestWithRetry(
+    attemptSignal => requestVisualDescription(model.baseUrl, model.apiKey, model.modelId, model.protocol, parts, attemptSignal, model.reasoningEfforts),
+    signal,
+    AGENT_CHAT_ATTEMPT_TIMEOUT_MS,
+  );
+}
+
+async function requestVisualDescription(
   baseUrl: string,
   apiKey: string,
   model: string,
   protocol: TextProviderProtocol,
-  imageDataUrl: string,
+  parts: TextContentPart[],
   signal: AbortSignal,
   reasoningEfforts?: readonly AgentReasoningEffort[],
   reasoningEffort?: AgentReasoningEffort,
@@ -998,10 +1022,7 @@ async function requestImageDescription(
   const body = buildSimpleProxyTextRequestBody(
     protocol,
     model || AGENT_TEXT_MODEL_FALLBACK,
-    [
-      { type: 'text', text: getAgentImageDescribePrompt(getLocale()) },
-      { type: 'image', imageDataUrl },
-    ],
+    parts,
     { reasoningEffort: reasoningEffort ?? 'low', reasoningEfforts },
   );
 

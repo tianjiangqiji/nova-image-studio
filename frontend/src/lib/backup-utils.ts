@@ -35,7 +35,14 @@ const LOCAL_STORAGE_KEYS = [
     'nova-reverse-prompt-settings',
     'theme',
     'nova-wide-mode',
+    'nova-ui-mode',
+    'nova-projects-sidebar',
+    'nova-custom-skills',
+    'nova-favorite-skills',
     // Agent 模式
+    'nova-agent-sessions',
+    'nova-agent-active-session',
+    'nova-agent-session-activity',
     'nova-agent-params',
     'nova-agent-web-search',
     'nova-agent-intent-recognition',
@@ -47,6 +54,8 @@ const LOCAL_STORAGE_KEYS = [
     'nova-gif-tuner-mobile-hint-hidden',
     // 我的素材
     'nova-assets-settings',
+    'nova-plugin-jobs',
+    'nova-digital-human-speech',
     // 无限画布生成配置
     'nova-image:canvas_config',
     // UI设计模式（图片切图）的图片模型选择
@@ -250,10 +259,11 @@ async function importLocalForage(data: LocalForageBackup, unzipped: Record<strin
 /**
  * 导出 localStorage 数据
  */
-function exportLocalStorage(): Record<string, string> {
+function exportLocalStorage(includeImages = true): Record<string, string> {
     const data: Record<string, string> = {};
 
     for (const key of LOCAL_STORAGE_KEYS) {
+        if (!includeImages && key === 'nova-plugin-jobs') continue;
         try {
             const value = localStorage.getItem(key);
             if (value !== null) {
@@ -394,7 +404,11 @@ async function exportIndexedDB(
 
     // 打开全部已知库并收集实际存在的 store
     const opened: { name: string; db: IDBDatabase; stores: string[] }[] = [];
-    for (const dbName of Object.keys(KNOWN_STORE_DEFS)) {
+    const databases = Object.keys(KNOWN_STORE_DEFS);
+    for (const { name } of await window.indexedDB?.databases?.() ?? []) {
+        if (name && /^nova-agent-db-[^/\\]+$/.test(name)) databases.push(name);
+    }
+    for (const dbName of databases) {
         if (!includeImages && shouldSkipDbInConfigOnlyBackup(dbName)) continue;
         const db = await openDatabase(dbName);
         if (!db) continue;
@@ -455,7 +469,7 @@ export async function exportAllData(onProgress?: ProgressCallback, options?: Exp
     if (onProgress) {
         onProgress({ percent: 5, message: t('backup.exportingLocalStorage') });
     }
-    const localStorageData = exportLocalStorage();
+    const localStorageData = exportLocalStorage(includeImages);
 
     // 逐 store 导出 IndexedDB，Blob 数据直接转为 Uint8Array 存入 files
     const files: Record<string, Uint8Array> = {};
@@ -785,6 +799,7 @@ export async function importAllData(file: File, onProgress?: ProgressCallback): 
 
     // 清空现有 localStorage（仅白名单键），再写入备份数据
     for (const key of LOCAL_STORAGE_KEYS) {
+        if (metadata.backupMode === 'config' && key === 'nova-plugin-jobs') continue;
         try {
             localStorage.removeItem(key);
         } catch {

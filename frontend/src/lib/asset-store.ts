@@ -15,11 +15,17 @@ export type AssetSourceKind =
   | 'prompt-gallery'
   | 'manual';
 
-export type AssetKind = 'image' | 'text';
+export type AssetKind = 'image' | 'video' | 'audio' | 'text';
+
+export interface DigitalHumanProfile {
+  style: 'sales' | 'brand' | 'knowledge';
+  extraPortraits: string[];
+  voice: string;
+}
 
 export interface ImageAsset {
   id: string;
-  kind?: 'image';
+  kind?: 'image' | 'video' | 'audio';
   blobKey: string;
   hash: string;
   name: string;
@@ -33,6 +39,9 @@ export interface ImageAsset {
   sourceLabel: string;
   sourceRef?: string;
   prompt?: string;
+  cache?: 'job' | 'canvas' | 'input';
+  digitalHuman?: DigitalHumanProfile;
+  voiceTranscript?: string;
   createdAt: number;
   updatedAt: number;
   lastUsedAt?: number;
@@ -75,12 +84,17 @@ export interface AddImageAssetInput {
   sourceLabel?: string;
   sourceRef?: string;
   prompt?: string;
+  cache?: ImageAsset['cache'];
+  digitalHuman?: DigitalHumanProfile;
+  voiceTranscript?: string;
 }
 
 export interface UpdateImageAssetInput {
   name?: string;
   tags?: string[];
   note?: string;
+  digitalHuman?: DigitalHumanProfile;
+  voiceTranscript?: string;
 }
 
 export interface AddTextAssetInput {
@@ -154,6 +168,15 @@ function isImageAsset(asset: AssetItem | null | undefined): asset is ImageAsset 
 
 export function getAssetFileExtension(mimeType: string): string {
   const normalized = mimeType.toLowerCase();
+  if (normalized.startsWith('audio/')) {
+    if (normalized.includes('mpeg') || normalized.includes('mp3')) return 'mp3';
+    if (normalized.includes('mp4')) return 'm4a';
+    return normalized.split('/')[1].split(';')[0];
+  }
+  if (normalized.startsWith('video/')) {
+    if (normalized.includes('quicktime')) return 'mov';
+    return normalized.split('/')[1].split(';')[0];
+  }
   if (normalized.includes('jpeg')) return 'jpg';
   if (normalized.includes('png')) return 'png';
   if (normalized.includes('webp')) return 'webp';
@@ -312,6 +335,7 @@ async function putAssetAndBlob(asset: AssetItem, blobRecord: AssetBlobRecord | n
 export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAsset> {
   const sourceBlob = await normalizeImageBlob(input.blob);
   const mimeType = sourceBlob.type || 'image/png';
+  const kind = mimeType.startsWith('audio/') ? 'audio' : mimeType.startsWith('video/') ? 'video' : 'image';
   const hash = await hashBlob(sourceBlob);
   const key = hash;
   const createdAt = now();
@@ -328,6 +352,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
   const sameSourceAsset = existingAssets.filter(isImageAsset).find(asset =>
     asset.hash === hash &&
+    asset.cache === input.cache &&
     asset.sourceKind === input.sourceKind &&
     asset.sourceRef &&
     asset.sourceRef === input.sourceRef
@@ -339,6 +364,8 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
       updatedAt: createdAt,
       tags: sanitizeTags([...sameSourceAsset.tags, ...(input.tags || [])]),
       note: input.note || sameSourceAsset.note,
+      digitalHuman: input.digitalHuman ?? sameSourceAsset.digitalHuman,
+      voiceTranscript: input.voiceTranscript ?? sameSourceAsset.voiceTranscript,
     };
     await putAssetAndBlob(updated, null);
     return updated;
@@ -346,7 +373,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
   const dimensions: { width?: number; height?: number; thumbnailBlob?: Blob } = existingBlob
     ? { width: existingBlob.width, height: existingBlob.height }
-    : await getImageDimensionsAndThumbnail(sourceBlob);
+    : kind === 'image' ? await getImageDimensionsAndThumbnail(sourceBlob) : {};
   const blobRecord: AssetBlobRecord | null = existingBlob
     ? null
     : {
@@ -363,7 +390,7 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
 
   const asset: ImageAsset = {
     id: makeId(),
-    kind: 'image',
+    kind,
     blobKey: key,
     hash,
     name: input.name?.trim() || t('assets.errors.defaultNamePrefix', { time: new Date(createdAt).toLocaleString(getIntlLocale(getLocale())) }),
@@ -377,6 +404,9 @@ export async function addImageAsset(input: AddImageAssetInput): Promise<ImageAss
     sourceLabel: input.sourceLabel || getSourceKindLabel(input.sourceKind),
     sourceRef: input.sourceRef,
     prompt: input.prompt,
+    cache: input.cache,
+    digitalHuman: input.digitalHuman,
+    voiceTranscript: input.voiceTranscript,
     createdAt,
     updatedAt: createdAt,
     lastUsedAt: createdAt,
@@ -457,19 +487,23 @@ export async function findImageAssetByBlob(blob: Blob): Promise<ImageAsset | nul
   if (!db) return null;
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
   db.close();
-  return assets.filter(isImageAsset).find(asset => asset.hash === hash) || null;
+  return assets.filter(isImageAsset).find(asset => !asset.cache && asset.hash === hash) || null;
 }
 
-export async function listAssets(kind?: AssetKind): Promise<AssetItem[]> {
+export async function listAssets(kind?: AssetKind, options?: { cache?: ImageAsset['cache']; includeCache?: boolean }): Promise<AssetItem[]> {
   const db = await openAssetsDB();
   if (!db) return [];
   const assets = await getAllFromStore<AssetItem>(db, ASSETS_STORE);
   db.close();
   return assets
     .filter(asset => {
+      if (isImageAsset(asset) && (options?.cache ? asset.cache !== options.cache : !options?.includeCache && asset.cache)) return false;
       if (!kind) return true;
-      if (kind === 'image') return isImageAsset(asset);
-      return isTextAsset(asset);
+      if (kind === 'text') return isTextAsset(asset);
+      return isImageAsset(asset) && (
+        asset.kind === 'audio' || asset.mimeType.startsWith('audio/') ? 'audio' :
+        asset.kind === 'video' || asset.mimeType.startsWith('video/') ? 'video' : 'image'
+      ) === kind;
     })
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
@@ -528,6 +562,8 @@ export async function updateImageAsset(assetId: string, input: UpdateImageAssetI
     name: input.name?.trim() || current.name,
     tags: input.tags ? sanitizeTags(input.tags) : current.tags,
     note: typeof input.note === 'string' ? input.note : current.note,
+    digitalHuman: input.digitalHuman ?? current.digitalHuman,
+    voiceTranscript: input.voiceTranscript ?? current.voiceTranscript,
     updatedAt: now(),
   };
   await putAssetAndBlob(updated, null);

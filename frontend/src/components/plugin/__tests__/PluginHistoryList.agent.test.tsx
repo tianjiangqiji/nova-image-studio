@@ -36,3 +36,15 @@ it('shows only the bound job, follows its store updates and does not poll', asyn
   expect(task.onUpdate).not.toHaveBeenCalled();
   expect(getPluginTask).not.toHaveBeenCalled();
 });
+
+it('polls every active job in space without rendering the legacy history list', async () => {
+  addPluginJob(job);
+  addPluginJob({ ...job, id: 'digital', serverTaskId: 'digital-server', digitalHuman: { title: 'Digital human', script: 'Hello' } });
+  vi.mocked(getPluginTask).mockResolvedValue({ id: 'server', status: 'completed', result: { assets: [{ kind: 'video', url: 'https://example.test/result.mp4' }] } });
+  const { container } = render(<PluginHistoryList space active={false} />);
+  expect(container.childElementCount).toBe(0);
+  await waitFor(() => {
+    expect(getPluginTask).toHaveBeenCalledWith('server');
+    expect(getPluginTask).toHaveBeenCalledWith('digital-server');
+  });
+});

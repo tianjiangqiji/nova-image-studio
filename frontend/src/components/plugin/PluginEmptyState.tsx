@@ -24,7 +24,7 @@ export function PluginEmptyState({ registry }: { registry: PluginRegistrySnapsho
           <h3 className="text-sm font-semibold text-foreground">{t('plugins.empty.noPluginTitle')}</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">
             {t('plugins.empty.noPluginDescPrefix')}
-            <code className="font-mono">{registry.pluginsDir || 'backend/plugins/'}</code>
+            <code className="break-all font-mono">{registry.pluginsDir || 'backend/plugins/'}</code>
             {t('plugins.empty.noPluginDescSuffix')}
           </p>
         </div>

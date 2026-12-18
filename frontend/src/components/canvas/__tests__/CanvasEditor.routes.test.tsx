@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CanvasEditor } from "../CanvasEditor";
 import { useCanvasStore, type CanvasProject } from "../stores/use-canvas-store";
 import { CanvasNodeType, type CanvasNodeData } from "../types";
+import { createCanvasToolExecutor, type CanvasAgentEditorHandle } from "../canvas-agent-tools";
 
 const submitNodeGenerationMock = vi.hoisted(() => vi.fn());
 const pollNodeTaskMock = vi.hoisted(() => vi.fn());
@@ -85,6 +87,71 @@ describe("CanvasEditor prompt routes", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("applies project Agent tools to the live graph and undoes them without losing the current draft", async () => {
+    const editorRef = createRef<CanvasAgentEditorHandle>();
+    const { container } = render(
+      <>
+        <CanvasEditor projectId={project.id} agentEditorRef={editorRef} onBack={() => undefined} onRequireApiKey={() => undefined} showToast={() => undefined} />
+        <textarea data-canvas-agent aria-label="Agent draft" />
+      </>,
+    );
+    const coreNode = container.querySelector('[data-node-id="core"]') as HTMLElement;
+    fireEvent.change(within(coreNode).getByRole("textbox"), { target: { value: "current local draft" } });
+    const execute = createCanvasToolExecutor(() => editorRef.current, async () => false, true, () => true);
+    await act(async () => {
+      await execute({ id: "create", name: "canvas_create_nodes", arguments: { nodes: [{ type: "text", title: "Agent text", content: "New text" }] } });
+    });
+    const created = useCanvasStore.getState().openProject(project.id)?.nodes.find(node => node.title === "Agent text");
+    expect(created).toBeDefined();
+    expect(container.querySelector(`[data-node-id="${created?.id}"]`)).not.toBeNull();
+    await act(async () => {
+      await execute({ id: "connect", name: "canvas_connect", arguments: { fromNodeId: created?.id, toNodeId: "config-1" } });
+      await execute({ id: "update", name: "canvas_update_node", arguments: { nodeId: "config-1", prompt: "Agent prompt" } });
+    });
+    expect(useCanvasStore.getState().openProject(project.id)?.connections.some(connection => connection.fromNodeId === created?.id)).toBe(true);
+    expect(useCanvasStore.getState().openProject(project.id)?.nodes.find(node => node.id === "config-1")?.metadata?.composerContent).toBe("Agent prompt");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Agent draft" }), { key: "z", ctrlKey: true });
+    expect(useCanvasStore.getState().openProject(project.id)?.nodes.find(node => node.id === "config-1")?.metadata?.composerContent).toBe("Agent prompt");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(useCanvasStore.getState().openProject(project.id)?.nodes.find(node => node.id === "config-1")?.metadata?.composerContent).toBe("胶片海报质感"));
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(useCanvasStore.getState().openProject(project.id)?.connections.some(connection => connection.fromNodeId === created?.id)).toBe(false));
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(useCanvasStore.getState().openProject(project.id)?.nodes.some(node => node.id === created?.id)).toBe(false));
+    expect(useCanvasStore.getState().openProject(project.id)?.nodes.find(node => node.id === "core")?.metadata?.content).toBe("current local draft");
+  });
+
+  it("requires approval for Agent deletion and restores plugin references on undo", async () => {
+    const editorRef = createRef<CanvasAgentEditorHandle>();
+    const source = structuredClone(project);
+    const config = source.nodes.find(node => node.id === "config-1")!;
+    config.metadata = {
+      ...config.metadata,
+      videoPluginId: "configured-plugin",
+      videoFrameRefs: { firstFrame: "core", lastFrame: "beijing" },
+      videoMediaRefs: { videos: ["core", "concept"] },
+    };
+    useCanvasStore.setState({ projects: [source] });
+    render(<CanvasEditor projectId={project.id} agentEditorRef={editorRef} onBack={() => undefined} onRequireApiKey={() => undefined} showToast={() => undefined} />);
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const execute = createCanvasToolExecutor(() => editorRef.current, confirm, true, () => true);
+    const deletion = { id: "delete", name: "canvas_delete_nodes", arguments: { nodeIds: ["core"] } };
+    await act(async () => { await execute(deletion); });
+    expect(useCanvasStore.getState().openProject(project.id)?.nodes.some(node => node.id === "core")).toBe(true);
+    await act(async () => { await execute(deletion); });
+    const deleted = useCanvasStore.getState().openProject(project.id)!;
+    expect(deleted.nodes.some(node => node.id === "core")).toBe(false);
+    expect(deleted.connections.some(connection => connection.fromNodeId === "core")).toBe(false);
+    expect(deleted.nodes.find(node => node.id === "config-1")?.metadata).toMatchObject({
+      videoPluginId: "configured-plugin",
+      videoFrameRefs: { lastFrame: "beijing" },
+      videoMediaRefs: { videos: ["concept"] },
+    });
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => expect(useCanvasStore.getState().openProject(project.id)?.nodes).toEqual(source.nodes));
+    expect(useCanvasStore.getState().openProject(project.id)?.connections).toEqual(source.connections);
   });
 
   it("lists complete routes and persists the selected route on the config", async () => {

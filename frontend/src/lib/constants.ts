@@ -3,14 +3,6 @@
  * 统一管理魔术数字、外部链接等，避免在多文件中重复定义
  */
 
-// ===== 外部 URL =====
-
-/** BA 随机人物图片 */
-export const BA_RANDOM_URL = 'https://img.catcdn.cn/ba/';
-
-/** Bing 每日壁纸 */
-export const BING_WALLPAPER_URL = 'https://bing.img.run/rand_uhd.php';
-
 // ===== 文件大小限制 =====
 
 /** 上传文件最大字节数（10MB） */

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { useModelRegistrySync } from "@/hooks/use-model-registry-sync";
 import { ArrowLeft, Check, CloudAlert, LoaderCircle } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -92,6 +93,7 @@ import {
 import type { PromptWithKey } from "@/lib/prompt-gallery-data";
 import { duplicateCanvasSelection } from "./utils/canvas-clipboard";
 import { arrangeCanvasNodes, layoutCanvasGraph, type CanvasArrangeMode } from "./utils/canvas-layout";
+import type { CanvasAgentEditorHandle } from "./canvas-agent-tools";
 
 type DialogState = { type: "crop" | "split" | "upscale" | "angle"; nodeId: string; source: string } | null;
 
@@ -105,6 +107,8 @@ type CanvasEditorProps = {
   showPromptGallery?: boolean;
   agentTask?: import("@/lib/agent-workbench").AgentWorkbenchBinding;
   importedTaskIds?: Set<string>;
+  hideFloatingHeader?: boolean;
+  agentEditorRef?: Ref<CanvasAgentEditorHandle>;
 };
 
 const MAX_HISTORY = 50;
@@ -380,7 +384,7 @@ async function optimizeImportedPromptContent(prompt: PromptWithKey, referenceIma
   return failed || !content ? { content: original, optimized: false } : { content, optimized: true };
 }
 
-export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true, agentTask, importedTaskIds }: CanvasEditorProps) {
+export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, showPromptGallery = true, agentTask, importedTaskIds, hideFloatingHeader = false, agentEditorRef }: CanvasEditorProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { locale, t: tr } = useI18n();
   const theme = canvasTheme;
@@ -404,7 +408,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   const [connections, setConnections] = useState<CanvasConnection[]>(() => project?.connections ?? []);
   const latestNodesRef = useRef(nodes);
   const latestConnectionsRef = useRef(connections);
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestNodesRef.current = nodes;
     latestConnectionsRef.current = connections;
   }, [connections, nodes]);
@@ -500,7 +504,6 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
 
   // ---- resolve blob URLs for nodes that only have a storageKey（图片 image: / 音视频 media:）----
   useEffect(() => {
-    let cancelled = false;
     const missing = nodes.filter((node) => {
       const key = node.metadata?.storageKey;
       return key && !imageUrls[key] && !resolvedStorageKeysRef.current.has(key);
@@ -519,7 +522,6 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         return [key, url] as const;
       }),
     ).then((entries) => {
-      if (cancelled) return;
       const resolved = entries.filter(([, url]) => Boolean(url));
       if (!resolved.length) return;
       setImageUrls((prev) => {
@@ -528,9 +530,6 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
         return next;
       });
     });
-    return () => {
-      cancelled = true;
-    };
   }, [nodes, imageUrls]);
 
   // ---- viewport size tracking ----
@@ -816,6 +815,45 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     },
     [connections, nodes, projectId, pushHistory, undoStack],
   );
+
+  useImperativeHandle(agentEditorRef, () => {
+    const focusedNodeId = () => {
+      const element = document.activeElement;
+      return element?.closest("input, textarea, [contenteditable='true']")
+        ? element.closest("[data-node-id]")?.getAttribute("data-node-id")
+        : null;
+    };
+    return {
+      read: () => {
+        flushSync(() => {});
+        const current = useCanvasStore.getState().openProject(projectId);
+        return current && { ...current, nodes: latestNodesRef.current, connections: latestConnectionsRef.current };
+      },
+      apply: (next) => {
+        if (gestureActive.current || interaction.current) return false;
+        const focused = focusedNodeId();
+        if (focused && next.nodes.find(node => node.id === focused) !== latestNodesRef.current.find(node => node.id === focused)) return false;
+        if (next.nodes === latestNodesRef.current && next.connections === latestConnectionsRef.current) return true;
+        flushSync(() => {
+          clearContinuousHistory();
+          pushHistory();
+          setNodes(next.nodes);
+          setConnections(next.connections);
+        });
+        return true;
+      },
+      deleteNodes: (ids) => {
+        const focused = focusedNodeId();
+        if (gestureActive.current || interaction.current || (focused && ids.includes(focused))) return false;
+        if (ids.some(id => busyNodeIds.includes(id) || activeGenerationsRef.current.has(id) || textGenerationControllersRef.current.has(id) || getPendingMedia(id).length > 0)) return false;
+        flushSync(() => {
+          clearContinuousHistory();
+          deleteNodes(ids);
+        });
+        return true;
+      },
+    };
+  }, [busyNodeIds, clearContinuousHistory, deleteNodes, projectId, pushHistory]);
 
   const pasteClipboardAt = useCallback((position: Position) => {
     if (!clipboard.current.nodes.length) return;
@@ -2230,6 +2268,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   // ---- keyboard ----
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-canvas-agent]")) return;
       const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target instanceof HTMLElement && event.target.isContentEditable);
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -2285,7 +2324,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   useEffect(() => {
     const handlePaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (target && (target.closest("[data-canvas-agent]") || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       const items = event.clipboardData?.items;
       if (!items) return;
       let imageFile: File | null = null;
@@ -2327,7 +2366,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   useEffect(() => {
     const handlePasteText = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (target && (target.closest("[data-canvas-agent]") || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       const items = event.clipboardData?.items;
       if (items) {
         for (let index = 0; index < items.length; index += 1) {
@@ -3022,7 +3061,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       </InfiniteCanvas>
 
       {/* 顶部返回 + 标题（点击重命名） */}
-      <div data-canvas-no-zoom className="absolute top-4 left-4 z-50 flex items-center gap-2" onPointerDown={(event) => event.stopPropagation()}>
+      {!hideFloatingHeader && <div data-canvas-no-zoom className="absolute top-4 left-4 z-50 flex items-center gap-2" onPointerDown={(event) => event.stopPropagation()}>
         <Button
           variant="outline"
           size="sm"
@@ -3066,9 +3105,10 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           {saveStatus === "saving" ? <LoaderCircle className="size-3 animate-spin" /> : saveStatus === "error" ? <CloudAlert className="size-3 text-destructive" /> : <Check className="size-3" />}
           {saveStatus === "saving" ? tr("canvas.saveStatusSaving") : saveStatus === "error" ? tr("canvas.saveStatusError") : tr("canvas.saveStatusSaved")}
         </span>
-      </div>
+      </div>}
 
       <CanvasToolbar
+        className={hideFloatingHeader ? "max-w-[calc(100%_-_1rem)] flex-wrap justify-center" : undefined}
         selectedCount={selectedIds.length + (selectedConnectionId ? 1 : 0)}
         nodeCount={nodes.length}
         selectedConfigCount={selectedConfigNodes.length}

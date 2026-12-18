@@ -2427,6 +2427,45 @@ async function handleApi(req, res, pathname, searchParams) {
       return true;
     }
 
+    if (req.method === 'POST' && apiPathname === '/api/nova/proxy/audio/speech') {
+      try {
+        const { baseUrl, apiKey, requestBody } = await readJsonBody(req, 24 * 1024 * 1024);
+        if (typeof baseUrl !== 'string' || !baseUrl.trim() || typeof apiKey !== 'string' || !apiKey.trim()
+          || typeof requestBody?.model !== 'string' || !requestBody.model.trim()
+          || typeof requestBody.input !== 'string' || !requestBody.input.trim()) {
+          sendJson(res, 400, { error: 'Missing speech provider credentials, model or input' });
+          return true;
+        }
+        const normalizedBaseUrl = normalizeProtocolBaseUrl('openai', baseUrl);
+        const parsed = new URL(normalizedBaseUrl);
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+          sendJson(res, 400, { error: 'Invalid speech provider base URL' });
+          return true;
+        }
+        assertProviderUrlAllowed(normalizedBaseUrl, ['text', 'image', 'video']);
+        const upstream = await fetchWithTimeout(`${normalizedBaseUrl}/v1/audio/speech`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(requestBody),
+          redirect: 'error',
+        });
+        const buffer = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+          'Content-Length': buffer.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(buffer);
+      } catch (error) {
+        if (isHttpError(error)) sendHttpError(res, error);
+        else if (error instanceof TypeError && error.code === 'ERR_INVALID_URL') sendJson(res, 400, { error: 'Invalid speech provider base URL' });
+        else if (error?.statusCode === 413) sendJson(res, 413, { error: error.message });
+        else if (/abort|timeout/i.test(error?.message || '')) sendJson(res, 504, { error: 'Speech request timed out' });
+        else sendJson(res, 502, { error: normalizeError(error) });
+      }
+      return true;
+    }
+
     // ===== 文本 AI 代理（流式 + 非流式，多文本协议） =====
     if (req.method === 'POST' && apiPathname === '/api/nova/proxy/text') {
       try {

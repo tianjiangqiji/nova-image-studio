@@ -1,38 +1,53 @@
-# Nova Studio
-
 <div align="center">
 
-[English](README.md) · **简体中文**
+<img src="frontend/public/icon-192.png" width="76" alt="Nova Studio">
 
-**自托管的 AI 视频/图像生成工作台 · 自定义模型 · 多模式 · PWA · 实时任务**
+# Nova Studio
 
-[![Version](https://img.shields.io/badge/version-v4.0.2-blue.svg)](https://github.com)
-[![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
-[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev)
+**从一句创意，到一组画面、一段视频或一条数字人口播。**
+
+自托管 AI 创作工作台 · 自选模型和供应商 · 中英文界面 · 可安装为 PWA
+
+[![Nova Studio 5.0.0](https://img.shields.io/badge/Nova_Studio-5.0.0-16834c?style=flat-square)](package.json)
+[![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-303238?style=flat-square)](LICENSE)
+[![Plugins](https://img.shields.io/badge/官方插件-查看合集-7454e8?style=flat-square)](https://github.com/tianjiangqiji/nova-studio-plugins)
+
+**简体中文** · [English](README.md)　｜　[快速启动](#start) · [界面预览](#tour) · [部署](#deploy) · [开发插件](docs/plugins/)
+
+![Nova Studio 5.0 新版创作首页，含创作模式、项目列表和技能库](docs/images/v5/home-zh.png)
 
 </div>
 
----
+## 从 4.x 升级
 
-## 📖 简介
+首次打开 5.0.0 时，选择 **开始体验新版** 或 **回到旧版**。之后在 **设置 → 工作台界面** 切换「新版」和「经典版」，浏览器会记住选择。使用原来的浏览器和站点地址即可继续使用本地会话、素材、历史与模型配置。更换域名、端口或浏览器前，先在 **设置 → 备份** 中导出数据。
 
-Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。前端使用 Next.js 16 + React 19 静态导出（PWA），后端是轻量 Node.js 服务（`server.js` + SQLite + WebSocket），统一调度任务并代理图像生成 API。
+| 你想做什么 | 从这里开始 |
+| --- | --- |
+| 把创意变成分镜 | 在 **创作** 中切换 Agent、图片、视频。选一张技能卡填入提示词，再补上产品、场景或风格。 |
+| 制作数字人口播 | 打开 **数字人**，选择或上传形象，写口播稿或让 AI 起草。按模型支持的方式录音、上传音频或配置语音合成。 |
+| 接着做上次的项目 | 在 **全部项目** 搜索对话、图片、视频、画布和数字人任务。点击卡片回到对应工作台。 |
+| 整理和再创作 | 在 **素材** 复用参考图，在 **画布** 编排节点。切图、网页复刻、反推提示词和 GIF 在 **更多工具** 中。 |
 
-**开源版特性：**
-- 支持分别配置图片模型与文本模型，模型级独立保存 API Key 与 Base URL
-- 用户自定义模型列表和 API 端点，后端按协议路由并透传已配置参数
-- 所有配置存储在浏览器 localStorage
-- 文字模型支持 Google（generateContent）和 OpenAI（Response 协议）
-- **中 / 英双语国际化**：启动未指定语言时自动检测系统语言（中文环境使用简体中文，其他自动英文），无需进入设置即可在顶部栏/侧栏一键切换；宿主译文独立存于 `frontend/src/locales/`
-- **视频生成完全插件化**：本体不内置任何视频上游协议，能力由插件包提供（插件翻译独立存于各自目录 `locales/<locale>.json`）
+<a id="start"></a>
 
-> 当前版本：**v4.0.2**
+## 快速启动
 
-## 📚 文档
+使用 Node.js 22.19+ 和 npm，在新检出的源码目录运行。只用文字和图片时，可以跳过插件安装。
 
-所有文档都在 [`docs/`](docs/) 目录下。
+```sh
+npm ci
+npm run install:all
+git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git backend/plugins
+npm run dev
+```
+
+打开 <http://localhost:3000>。在 **设置 → 供应商** 添加模型，在 **默认模型** 指定文字和图片模型。视频密钥单独在 **插件** 页填写。数字人使用支持参考图的视频插件，音频驱动需要模型提供相应的音频输入。配音服务按需配置。
+
+已有部署请保留原来的数据卷和插件目录。使用容器可直接查看 [Docker Compose 部署](#deploy)。
+
+<details>
+<summary><strong>插件开发与故障排查</strong></summary>
 
 | 我想… | 去这里 |
 | --- | --- |
@@ -45,6 +60,8 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 | 抄常见写法 | [docs/plugins/cookbook.md](docs/plugins/cookbook.md) |
 | 搞清楚任务从提交到出片经过什么 | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
 | 配置 GPT Image 2.6 原生 GIF / SVG 输出 | [原生输出说明](docs/2026-11-11-gpt-image-2.6-native-output.md) |
+
+</details>
 
 ## ❤️ 赞助与支持
 
@@ -95,21 +112,33 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 
 ---
 
-## 🖼️ UI 预览
+<a id="tour"></a>
 
-### 生图工作台
+## 界面预览
 
-| 宽屏 | 窄屏 | 手机版 |
-|:---:|:---:|:---:|
-| ![生图工作台宽屏](docs/images/生图工作台宽屏.png) | ![生图工作台窄屏](docs/images/生图工作台窄屏.png) | ![生图工作台手机版](docs/images/生图工作台手机版.png) |
-
-### 视频工作台（插件化）
-
-左侧表单完全由插件的 `ui.schema.json` 渲染——档位、分辨率、时长、素材槽都是插件申报的，本体不认识任何具体上游。凭据在「设置 → 插件」里按插件各填一份。
-
-| 工作台 | 设置 → 插件 |
+| 图片创作 | 插件视频 |
 |:---:|:---:|
-| ![视频工作台](docs/images/视频工作台.png) | ![设置-插件](docs/images/设置-插件.png) |
+| ![图片工作台](docs/images/v5/image.png) | ![视频插件工作台](docs/images/v5/video.png) |
+| **数字人口播** | **全部项目** |
+| ![数字人工作台](docs/images/v5/avatar.png) | ![按类型浏览项目](docs/images/v5/projects.png) |
+| **画布 Agent** | **插件管理** |
+| ![四个图片节点和画布 Agent](docs/images/v5/canvas-editor.png) | ![视频凭据与赞助插件](docs/images/v5/plugins.png) |
+
+<details>
+<summary><strong>首次欢迎、经典版、历史项目和手机界面</strong></summary>
+
+| 选择界面 | 经典版 |
+|:---:|:---:|
+| ![首次欢迎](docs/images/v5/welcome.png) | ![经典工作台](docs/images/v5/classic.png) |
+| **复用生图参数** | **最近画布** |
+| ![图片预览与提示词](docs/images/v5/image-stage.png) | ![画布项目列表](docs/images/v5/canvas.png) |
+
+<p align="center"><img src="docs/images/v5/mobile.png" width="320" alt="手机上的 Nova Studio"></p>
+
+</details>
+
+<details>
+<summary><strong>经典版操作示例 · UI 设计、Agent、GIF 和素材</strong></summary>
 
 ### UI设计模式（图片切图 + 网页复刻）
 
@@ -149,30 +178,39 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 
 ---
 
-## ✨ 功能特性
+</details>
 
-### 七大工作模式
+## 工作台与插件
+
+<details>
+<summary><strong>功能清单、插件定制和项目结构</strong></summary>
+
+### 工作模式
 
 | 模式 | 入口 | 简介 |
 | --- | --- | --- |
-| 🎨 文本生图 | `TextToImageForm` | 纯文字提示词生成图像，支持多图并行 |
-| 🖼️ 图生图 | `ImageToImageForm` | 上传参考图，编辑/转换/风格化 |
+| 🎨 文本生图 | `ImageGenerationWorkbench` | 纯文字提示词生成图像，支持多图并行 |
+| 🖼️ 图生图 | `ImageGenerationWorkbench` | 上传参考图，编辑、转换或调整风格 |
 | 🤖 Agent 智能体 | `AgentChatWorkspace` | 通过对话识别意图，支持生图提案、SVG 与像素画（静态/动图）、GIF、反推提示词、提示词广场、视频和素材。绘图在对话中实时预览与导出，其他任务复用原有工作台及确认弹窗，画布和切图进入完整编辑器并可返回会话。可选择已配置的文本模型及其支持的思考程度，带上下文压缩 |
 | ✂️ UI设计模式 | `SliceWorkspace` | UI 图 → 切图资产 → 网页复刻（仅宽屏可用，详见下节） |
 | 🔍 反推提示词 | `ReversePromptForm` | 上传图片流式反推提示词（支持所有已配置的文字模型） |
 | 🎬 动图生成 | `GifGenerationWorkspace` | GPT Image 2.6 原生 GIF，或多帧生图 + 网格拼合、浏览器端编码 GIF（`gifenc`） |
 | 🎥 视频工作台 | `PluginWorkbench` | 由**视频插件**提供能力，本体不内置任何上游协议（详见下节） |
+| 数字人 | `DigitalHumanWorkspace` | 管理形象、生成口播稿、录制或合成声音并提交给已安装的视频插件 |
+| 无限画布 | `CanvasWorkspace` | 编排文字、图片和视频，也可以让画布 Agent 创建节点、连线和整理布局 |
+
+向 Agent 提问视频内容时，浏览器会为每段视频抽取最多 8 帧画面，交给支持视觉输入的模型分析。此功能不转写音轨。
 
 ### 视频工作台与内置供应商（插件化）
 
-视频生成与内置赞助商接入不把上游协议或供应商列表硬编码在主程序里——tab、任务队列、历史记录、素材上传、模型预设入口与表单渲染由本体提供；支持**仅文本/图像的单文件供应商（只写 `manifest.json`）**、**极简双文件 JS 驱动（`manifest.json` + `index.js`，可选手写 `ui.schema.json`）** 以及 **经典三 JSON 声明式** 三种形态：
+主程序提供任务队列、历史、素材上传和表单。插件声明上游协议、模型、参数和赞助信息。支持只含 `manifest.json` 的文字与图片供应商、使用 `index.js` 的视频驱动，以及三份 JSON 组成的声明式插件。
 
 - **安装方式**：管理员把插件目录放进 `backend/plugins/`，重启后端（或在设置里点「重新读取」）
-- **能力隔离**：只声明 `text` / `image` 的插件仅出现在「设置 → 模型配置」的**「内置供应商」**卡片，不在「设置 → 插件」生成多余密钥栏；包含 `video` 的插件（如 `["text", "image", "video"]`）同时支持在模型配置接入对话/出图，并在「设置 → 插件」单独填写视频密钥
+- 在 **设置 → 供应商** 配置文字和图片模型的凭据。支持 `video` 的插件还可以在 **设置 → 插件** 单独填写视频密钥。
 - **出网需申报**：`permissions.hosts` 之外的主机、以及所有内网地址一律被拒绝
 - **凭据与 URL 权限**：API Key 由用户在浏览器本地填写不入库；内置供应商若配置了 `defaultBaseUrl`，默认**禁止修改 Base URL**，除非 `manifest.json` 显式开启；也可通过 `NOVA_LOCK_PROVIDERS=true` 全局锁定只用内置供应商
 - **设置页只读**：只展示已装插件与加载失败原因，装卸插件需要管理员操作服务器目录
-- **内置参考实现**：`backend/plugins/ccode/`（Ccode API 全能力插件：文本/图像预设与自动识别规则、Seedance 2 / Seedance 2.5 / MiniMax H3 共 25 个视频模型，以及完整 [`locales/en.json`](backend/plugins/ccode/locales/en.json)）与 `backend/plugins/orcarouter/`（单文件供应商插件 + [`locales/en.json`](backend/plugins/orcarouter/locales/en.json)）
+- **参考实现**：[Ccode](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/ccode) 提供文字、图片和视频能力，[OrcaRouter](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/orcarouter) 展示了单文件供应商的写法。
 - **产物地址原样透传**：不替上游改写域名，视频链接就是上游返回的原生地址
 
 #### 内置供应商与插件定制教程（`manifest.json`）
@@ -201,14 +239,14 @@ Nova Studio 是一个面向个人/团队的 AI 视频/图像生成工作台。�
 5. **插件独立多语言包（`locales/<locale>.json`）**：
    - 将翻译放在各自插件目录 `backend/plugins/<id>/locales/<locale>.json`（如 `en.json`、`zh-CN.json`），不侵入宿主翻译字典，格式见 [docs/plugins/manifest.md](docs/plugins/manifest.md#插件多语言localeslocalejson)
    - 支持翻译 `name`、`description`、`credential.label`、`sponsor`、`provider.presetModels`、`models` 及 `uiSchema`（facet、选项、字段与提示词预设）；缺失键自动回退至 `manifest.json` / `ui.schema.json`
-   - 官方参考包：[`backend/plugins/ccode/locales/en.json`](backend/plugins/ccode/locales/en.json) 与 [`backend/plugins/orcarouter/locales/en.json`](backend/plugins/orcarouter/locales/en.json)
+   - 官方参考包见 [Ccode 英文词条](https://github.com/tianjiangqiji/nova-studio-plugins/blob/main/ccode/locales/en.json) 和 [OrcaRouter 英文词条](https://github.com/tianjiangqiji/nova-studio-plugins/blob/main/orcarouter/locales/en.json)。
 6. **本地自检**：写完后在 `backend/` 运行 `npm run plugins:verify <id>`（无需真实 API Key 即可验证结构、`locales/*.json` 与 `fixtures/` 契约）
 
 📦 **官方插件合集：[nova-studio-plugins](https://github.com/tianjiangqiji/nova-studio-plugins)**
 ——含单文件供应商模板 [`_template-provider/`](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_template-provider) 与视频驱动模板 `_template-video/`，可直接 clone 进 `backend/plugins/`：
 
 ```bash
-cd backend/plugins && git clone https://github.com/tianjiangqiji/nova-studio-plugins.git .
+git clone https://github.com/tianjiangqiji/nova-studio-plugins.git backend/plugins
 ```
 
 👉 **想自己写插件（或让 AI 写）：[docs/plugins/](docs/plugins/)**
@@ -247,6 +285,7 @@ cd backend/plugins && git clone https://github.com/tianjiangqiji/nova-studio-plu
 Nova Studio 采用**用户自定义模型**架构：
 
 - **模型级配置**：每个图片模型和文本模型都独立保存协议、显示名称、模型 ID、API Key 与 Base URL
+- **MiniMax H3 文生图**：在设置中添加图片模型，选择兼容图片协议，填写 MiniMax API Key 和对应地区的 `https://api.minimax.io` 或 `https://api.minimax.cn`，模型 ID 使用 `MiniMax-H3-Image` 或 `MiniMax-H3-Image-Highspeed`。
 - **图像模型**：用户自由添加、编辑、删除，支持设置协议、显示名称、模型 ID、最大参考图数量、最大分辨率
 - **Image 2 额外参数**：仅 OpenAI 图片模型显示，透明背景、质量、风格控件默认开启，用户可手动关闭
 - **GPT Image 2.6 原生输出**：支持 `gpt-image-2.6-flare`、`gpt-image-2.6-sunburst` 及兼容的供应商模型 ID；文字生成可选择原生 SVG，动图工作台可直接获取原生 GIF。两者均走 Images generations 接口并保留原始文件，详见[原生输出说明](docs/2026-11-11-gpt-image-2.6-native-output.md)
@@ -272,11 +311,11 @@ Nova Studio 采用**用户自定义模型**架构：
 - 历史任务持久化（IndexedDB / localStorage）
 - 一键备份 / 恢复（`JSZip` 打包 localStorage + IndexedDB，支持跳过不兼容旧配置并恢复其余数据）
 - 历史图片懒加载（`@tanstack/react-virtual`）
-- 随机图、Toast 通知、确认对话框
+- Toast 通知、确认对话框
 
 ---
 
-## 📁 项目结构
+### 项目结构
 
 ```text
 nova-image-studio/
@@ -317,7 +356,7 @@ nova-image-studio/
 ├── scripts/
 │   ├── pack.js               # 打包：build + 汇总到 out.zip
 │   └── generate-icons.js     # 生成 PWA 图标
-├── package.json              # npm workspaces 根
+├── package.json              # 根目录安装、构建和启动脚本
 ├── LICENSE                   # AGPL-3.0 许可证
 └── README.md
 ```
@@ -326,7 +365,11 @@ nova-image-studio/
 
 ---
 
-## 🚀 部署指南
+</details>
+
+<a id="deploy"></a>
+
+## 部署指南
 
 <details>
 <summary><strong>🐳 Docker Compose 部署</strong></summary>
@@ -417,8 +460,8 @@ docker compose up -d --force-recreate
 
 ### 环境要求
 
-- **Node.js**：20 或 22
-- **npm**：自带 workspaces 支持
+- **Node.js** 22.19+
+- **npm**
 - `better-sqlite3` 是原生依赖，**生产服务器必须本地 `npm ci --omit=dev`**，不要直接复制本机 `node_modules`
 
 ### 部署步骤
@@ -487,8 +530,8 @@ npm run go
 
 ### 环境要求
 
-- **Node.js**：20 或 22
-- **npm**：自带 workspaces 支持
+- **Node.js** 22.19+
+- **npm**
 
 ### 安装与运行
 
@@ -497,8 +540,9 @@ npm run go
 git clone https://github.com/tianjiangqiji/nova-image-studio.git
 cd nova-image-studio
 
-# 2. 安装依赖（自动安装根、frontend、backend）
-npm install
+# 2. 安装根目录工具和前后端依赖
+npm ci
+npm run install:all
 
 # 3. 复制后端环境变量（本地 cwd=backend，使用相对路径 ./data/...）
 cp backend/.env.example backend/.env
@@ -553,7 +597,10 @@ docker push tianjiangqiji/nova-image-studio:latest
 
 ---
 
-## ⚙️ 环境变量
+<details>
+<summary><strong>环境变量与 API 参考</strong></summary>
+
+### 环境变量
 
 | 场景 | 模板 | 复制到 | 数据路径（模板已写好） |
 | --- | --- | --- | --- |
@@ -623,7 +670,9 @@ docker push tianjiangqiji/nova-image-studio:latest
 
 ---
 
-## ❓ 常见问题
+</details>
+
+## 常见问题
 
 **为什么生产环境不用 `next start`？**
 项目使用 `output: 'export'`，构建产物是纯静态 `out/`。`server.js` 同时托管静态文件 + 任务 API，不再依赖 `next start`。

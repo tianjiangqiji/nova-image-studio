@@ -2,6 +2,18 @@
 
 import { getCompleteImageModels, getCompleteTextModels, loadRegistry } from '@/lib/nova-models';
 
+export type UiMode = 'space' | 'classic';
+const UI_MODE_KEY = 'nova-ui-mode';
+
+export function getUiMode(): UiMode | null {
+  const mode = localStorage.getItem(UI_MODE_KEY);
+  return mode === 'space' || mode === 'classic' ? mode : null;
+}
+
+export function saveUiMode(mode: UiMode) {
+  localStorage.setItem(UI_MODE_KEY, mode);
+}
+
 export function getStoredApiKey(): string {
   const registry = loadRegistry();
   const imageModel = getCompleteImageModels(registry)[0];

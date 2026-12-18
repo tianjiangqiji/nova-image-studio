@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import {
   ArrowUp,
@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Save,
   ScrollText,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Thermometer,
@@ -30,7 +31,7 @@ import {
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Slider } from '@/components/ui/slider';
-import { AttachmentChips } from '@/components/AttachmentChips';
+import { AttachmentChips, ReferenceImagePicker } from '@/components/AttachmentChips';
 import { GptImageAdvancedParamsControl } from '@/components/GptImageAdvancedParamsControl';
 import { Banana3Controls } from '@/components/Banana3Controls';
 import { ConfirmDialog } from '@/components/workspace/dialogs/ConfirmDialog';
@@ -38,6 +39,11 @@ import { Toast, type ToastData } from '@/components/workspace/Toast';
 import { AgentProposalCard } from '@/components/agent/AgentProposalCard';
 import { MemoizedAgentMessageBubble } from '@/components/agent/AgentMessageBubble';
 import { AgentInputEditor, type AgentInputEditorHandle } from '@/components/agent/AgentInputEditor';
+import { AgentVideoAttachments } from '@/components/agent/AgentVideoAttachments';
+import { AgentSkillHub } from '@/components/agent/AgentSkillHub';
+import { StudioEngineeringRail } from '@/components/agent/StudioEngineeringRail';
+import { HitokotoLine } from '@/components/HitokotoLine';
+import type { NovaSkill } from '@/lib/nova-skills';
 import { AgentAssetPickerDialog, AgentTextAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
 import { cn } from '@/lib/utils';
 import { t, useI18n } from '@/lib/i18n';
@@ -45,6 +51,7 @@ import { renderReasoning, renderMarkdown } from '@/lib/render-reasoning';
 import { handleMarkdownCodeCopyButtonClick } from '@/lib/markdown-code-copy';
 import { generateUUID } from '@/lib/uuid';
 import { prepareUploadImage, getOptimizationBadge } from '@/lib/upload-image-cache';
+import { MAX_AGENT_VIDEO_SIZE } from '@/lib/video-upload';
 import { useAgentChat, type PendingUpload, type AgentPhase } from '@/hooks/useAgentChat';
 import { MODEL_OPTIONS, type ModelId } from '@/lib/gemini-config';
 import { addTextAsset, getAssetBlob, type ImageAsset, type TextAsset } from '@/lib/asset-store';
@@ -113,6 +120,8 @@ interface AgentParamsSettings {
 
 interface AgentChatWorkspaceProps {
   activeSessionId: string;
+  space?: boolean;
+  spaceModeSwitch?: ReactNode;
   wideMode?: boolean;
   disabled?: boolean;
   onConfigureApiKey?: () => void;
@@ -136,6 +145,8 @@ function phaseLabel(phase: AgentPhase): string | null {
 
 export function AgentChatWorkspace({
   activeSessionId,
+  space = false,
+  spaceModeSwitch,
   wideMode = false,
   disabled = false,
   onConfigureApiKey,
@@ -156,6 +167,17 @@ export function AgentChatWorkspace({
   const [isDragOver, setIsDragOver] = useState(false);
   const [hasEditorContent, setHasEditorContent] = useState(false);
   const editorRef = useRef<AgentInputEditorHandle>(null);
+  const [selectedSkillId, setSelectedSkillId] = useState<string>();
+  const [engineeringOpen, setEngineeringOpen] = useState(false);
+  const insertPrompt = (prompt: string) => {
+    editorRef.current?.setText(prompt);
+    setHasEditorContent(true);
+    editorRef.current?.focus();
+  };
+  const handleUseSkill = (skill: NovaSkill) => {
+    insertPrompt(skill.promptTemplate);
+    setSelectedSkillId(skill.id);
+  };
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
@@ -294,13 +316,14 @@ export function AgentChatWorkspace({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (space && agent.messages.length === 0 && !agent.streamingText) return;
     const approve = el.querySelector('[data-agent-approve]') as HTMLElement | null;
     if (approve) {
       approve.scrollIntoView({ block: 'nearest' });
       return;
     }
     el.scrollTop = el.scrollHeight;
-  }, [agent.messages, agent.streamingText, agent.proposal, agent.phase, agent.generationDraft]);
+  }, [space, agent.messages, agent.streamingText, agent.proposal, agent.phase, agent.generationDraft]);
 
   const busy = agent.phase !== 'idle';
   const interactionDisabled = disabled || !agent.ready;
@@ -396,12 +419,22 @@ export function AgentChatWorkspace({
     }
   }, [showToast, tr]);
 
-  const handleFiles = useCallback(async (fileList: FileList | null) => {
+  const handleFiles = useCallback(async (fileList: FileList | File[] | null) => {
     if (!fileList || fileList.length === 0) return;
-    if (disabled || !agent.ready) return;
+    if (disabled || !agent.ready || busy || uploading) return;
     setUploading(true);
     try {
       for (const file of Array.from(fileList)) {
+        if (file.type.startsWith('video/')) {
+          if (!file.size || file.size > MAX_AGENT_VIDEO_SIZE) {
+            showToast(locale === 'en' ? 'Select a video file up to 100 MB.' : '请选择不超过 100 MB 的视频文件。', 'error');
+            continue;
+          }
+          setUploads(prev => prev.some(upload => upload.kind === 'video' && upload.file.name === file.name && upload.file.size === file.size && upload.file.lastModified === file.lastModified)
+            ? prev
+            : [...prev, { id: generateUUID(), kind: 'video', name: file.name, preview: '', dataUrl: '', mimeType: file.type, file }]);
+          continue;
+        }
         if (!file.type.startsWith('image/')) continue;
         if (file.size > MAX_UPLOAD_SIZE_BYTES) continue;
         const prepared = await prepareUploadImage(file);
@@ -420,34 +453,7 @@ export function AgentChatWorkspace({
     } finally {
       setUploading(false);
     }
-  }, [agent.ready, disabled]);
-
-  /** 接受 File[]（来自粘贴事件），复用 handleFiles 的逻辑 */
-  const handleFileArray = useCallback(async (files: File[]) => {
-    if (files.length === 0) return;
-    if (disabled || !agent.ready) return;
-    setUploading(true);
-    try {
-      for (const file of files) {
-        if (!file.type.startsWith('image/')) continue;
-        if (file.size > MAX_UPLOAD_SIZE_BYTES) continue;
-        const prepared = await prepareUploadImage(file);
-        const uploadId = prepared.id || generateUUID();
-        setUploads(prev => prev.some(u => u.id === uploadId)
-          ? prev
-          : [...prev, {
-              id: uploadId,
-              name: prepared.name,
-              preview: prepared.preview,
-              dataUrl: prepared.dataUrl,
-              mimeType: prepared.mimeType,
-              badge: getOptimizationBadge(prepared.originalSize, prepared.processedSize, prepared.cacheHit),
-            }]);
-      }
-    } finally {
-      setUploading(false);
-    }
-  }, [agent.ready, disabled]);
+  }, [agent.ready, busy, disabled, locale, showToast, uploading]);
 
   // Ctrl+V 粘贴图片
   useEffect(() => {
@@ -457,21 +463,21 @@ export function AgentChatWorkspace({
       if (!containerRef.current?.contains(target)) return;
       const items = e.clipboardData?.items;
       if (!items) return;
-      const imageFiles: File[] = [];
+      const files: File[] = [];
       for (const item of items) {
-        if (item.type.startsWith('image/')) {
+        if (item.type.startsWith('image/') || item.type.startsWith('video/')) {
           const file = item.getAsFile();
-          if (file) imageFiles.push(file);
+          if (file) files.push(file);
         }
       }
-      if (imageFiles.length > 0) {
+      if (files.length > 0) {
         e.preventDefault();
-        void handleFileArray(imageFiles);
+        void handleFiles(files);
       }
     };
     document.addEventListener('paste', handlePaste);
     return () => document.removeEventListener('paste', handlePaste);
-  }, [agent.ready, busy, uploading, handleFileArray, disabled]);
+  }, [busy, uploading, handleFiles]);
 
   const dispatchSend = useCallback((text: string, currentUploads: PendingUpload[], imageRefs: string[]) => {
     void agent.sendMessage(text, currentUploads, imageRefs).then(messageId => {
@@ -488,6 +494,7 @@ export function AgentChatWorkspace({
     const currentUploads = uploads;
     editor.clear();
     setHasEditorContent(false);
+    setSelectedSkillId(undefined);
     setUploads([]);
     dispatchSend(text, currentUploads, imageRefs);
   }, [canSend, dispatchSend, interactionDisabled, uploads]);
@@ -500,6 +507,7 @@ export function AgentChatWorkspace({
     const editor = editorRef.current;
     if (editor) editor.clear();
     setHasEditorContent(false);
+    setSelectedSkillId(undefined);
     setUploads([]);
     dispatchSend(text, currentUploads, imageRefs);
   }, [interactionDisabled, busy, dispatchSend, uploading, uploads]);
@@ -575,6 +583,7 @@ export function AgentChatWorkspace({
       setHasEditorContent(false);
     }
     setUploads([]);
+    setSelectedSkillId(undefined);
   }, []);
 
   const handleOptimizeCancel = useCallback(() => {
@@ -596,7 +605,19 @@ export function AgentChatWorkspace({
     setOptimizeError(null);
   }, [optimizedText]);
 
-  const phaseHint = phaseLabel(agent.phase);
+  const phaseHint = agent.phase === 'describing-video'
+    ? (locale === 'en' ? 'Analyzing video frames…' : '正在理解视频画面…')
+    : phaseLabel(agent.phase);
+  const videoAttachments = (
+    <AgentVideoAttachments
+      space={space}
+      uploads={uploads}
+      onAddFiles={files => void handleFiles(files)}
+      onRemove={id => setUploads(prev => prev.filter(upload => upload.id !== id))}
+      disabled={busy || uploading || interactionDisabled}
+    />
+  );
+  const imageUploads = uploads.filter(upload => upload.kind !== 'video');
 
   // 生成计时器
   const [elapsedNow, setElapsedNow] = useState(() => Date.now());
@@ -622,7 +643,8 @@ export function AgentChatWorkspace({
   // 右上角「系统与上下文」预览：系统指令全文 + 当前上下文统计 + 最近消息
   const [contextView, setContextView] = useState<'current' | 'request'>('current');
   const [contextOpen, setContextOpen] = useState(false);
-  const systemContext = contextOpen ? (() => {
+  const isEmpty = agent.messages.length === 0 && !agent.streamingText && !agent.streamingReasoning;
+  const systemContext = contextOpen || (space && engineeringOpen) ? (() => {
     const modelCatalog = getCompleteImageModels(loadRegistry()).map(m => ({ id: m.id, name: m.name, maxOutputSize: m.maxOutputSize }));
     const active = prepareChatContext(agent.messages, agent.images);
     const catalog = active.catalog.map(img => ({ imgId: img.imgId, description: img.description, productKey: img.productKey, productName: img.productName }));
@@ -631,12 +653,27 @@ export function AgentChatWorkspace({
     return { instructions, tokens: fitted.estimatedTokens + estimateAgentTokens(instructions), messages: fitted.history, images: catalog.length };
   })() : null;
 
+  const textModelControls = (
+    <AgentTextModelControls
+      models={agent.textModels}
+      modelId={agent.textModelId}
+      effectiveModel={agent.effectiveTextModel}
+      onModelChange={agent.setTextModelId}
+      effort={agent.reasoningEffort}
+      onEffortChange={agent.setReasoningEffort}
+      disabled={busy || interactionDisabled}
+      onConfigure={onConfigureApiKey}
+    />
+  );
+
   return (
     <div
       ref={containerRef}
       className={cn(
         'relative flex h-full min-w-0 flex-1 min-h-[400px] flex-col rounded-2xl border border-border bg-card/60 overflow-hidden',
-        wideMode && 'h-full min-h-0 w-full'
+        wideMode && 'h-full min-h-0 w-full',
+        space && 'min-h-0 rounded-none border-0 bg-transparent',
+        space && isEmpty && 'agent-nova-home overflow-x-hidden overflow-y-auto'
       )}
       onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
       onDragLeave={() => setIsDragOver(false)}
@@ -646,7 +683,7 @@ export function AgentChatWorkspace({
         void handleFiles(e.dataTransfer.files);
       }}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-4 py-2.5">
+      {(!space || !isEmpty) && <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-4 py-2.5', space && 'shrink-0 border-border/50 py-1.5')}>
         <div className="flex shrink-0 items-center gap-2 text-sm font-medium">
           {onToggleSidebar && (
             <button
@@ -659,19 +696,9 @@ export function AgentChatWorkspace({
               <PanelLeft className="h-4 w-4 text-primary" />
             </button>
           )}
-          <Bot className="h-4 w-4 text-primary" />
-          Agent
+          {!space && <><Bot className="h-4 w-4 text-primary" />Agent</>}
         </div>
-        <AgentTextModelControls
-          models={agent.textModels}
-          modelId={agent.textModelId}
-          effectiveModel={agent.effectiveTextModel}
-          onModelChange={agent.setTextModelId}
-          effort={agent.reasoningEffort}
-          onEffortChange={agent.setReasoningEffort}
-          disabled={busy || interactionDisabled}
-          onConfigure={onConfigureApiKey}
-        />
+        {space ? <div className="mx-auto flex min-w-0 justify-center">{spaceModeSwitch}</div> : textModelControls}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Popover open={contextOpen} onOpenChange={setContextOpen}>
             <PopoverTrigger asChild>
@@ -743,13 +770,24 @@ export function AgentChatWorkspace({
             {tr('agent.resetSessionBtn')}
           </Button>
         </div>
-      </div>
+      </div>}
 
+      <div className={space && isEmpty ? 'nova-hero nova-page-enter shrink-0' : 'contents'}>
       <div
         ref={scrollRef}
-        className="min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4"
+        className={cn(
+          'min-w-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4',
+          space && (isEmpty ? 'flex w-full flex-none flex-col items-center gap-6 space-y-0 overflow-visible p-0' : 'agent-nova-messages min-h-0')
+        )}
       >
-        {agent.messages.length === 0 && !agent.streamingText && (
+        {space && isEmpty && <>
+          <div className="nova-creation-guide">
+            <h1 className="studio-greeting">{locale === 'en' ? 'What will you create today?' : '今天想要创作什么？'}</h1>
+            <p className="max-w-xl text-center text-sm text-muted-foreground">{locale === 'en' ? 'Create with Agent, images or video.' : '描述你的想法，Agent、图片、视频都在这里切换。'}</p>
+          </div>
+          {spaceModeSwitch}
+        </>}
+        {!space && isEmpty && (
           <div className="mx-auto flex min-h-full max-w-lg flex-col items-center justify-center gap-4 py-6 text-center">
             <div className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary"><Sparkles className="size-6" /></div>
             <div className="space-y-1.5">
@@ -919,16 +957,16 @@ export function AgentChatWorkspace({
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {phaseHint}
-            {agent.phase === 'describing' && (
+            {(agent.phase === 'describing' || agent.phase === 'describing-video') && (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setSkipConfirmOpen(true)}
                 className="h-6 gap-1 px-2 text-xs"
-                title={tr('agent.skipDescribeTitle')}
+                title={agent.phase === 'describing-video' ? (locale === 'en' ? 'Skip video analysis' : '跳过视频理解') : tr('agent.skipDescribeTitle')}
               >
                 <X className="h-3 w-3" />
-                {tr('agent.skipDescribeBtn')}
+                {agent.phase === 'describing-video' ? (locale === 'en' ? 'Skip analysis' : '跳过理解') : tr('agent.skipDescribeBtn')}
               </Button>
             )}
             {agent.phase === 'generating' && (
@@ -954,19 +992,33 @@ export function AgentChatWorkspace({
       </div>
 
       {agent.error && (
-        <div className="mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div role="alert" className={cn('mx-4 mb-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive', space && 'mx-auto w-[calc(100%_-_2rem)] max-w-[960px]')}>
           <span>{agent.error}</span>
-          <button onClick={agent.dismissError} className="opacity-70 hover:opacity-100">
+          <button type="button" onClick={agent.dismissError} className="opacity-70 hover:opacity-100" aria-label={tr('common.close')}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      <div className="border-t border-border p-3 pt-2">
-        {uploads.length > 0 && (
-          <div className="mb-2">
+      <div className={cn(space ? (isEmpty ? 'flex w-full max-w-[960px] shrink-0 justify-center' : 'agent-nova-dock shrink-0') : 'border-t border-border p-3 pt-2')}>
+        <div className={cn(space ? 'nova-composer studio-composer nova-blur-in agent-nova-composer w-full max-w-[960px]' : 'contents', space && isDragOver && 'ring-2 ring-primary/30')}>
+        {space && <div className="nova-composer-attachments">
+          <ReferenceImagePicker
+            disabled={busy || uploading || interactionDisabled}
+            onUpload={() => fileInputRef.current?.click()}
+            onOpenLibrary={() => setAssetPickerOpen(true)}
+          >
+            {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <ImagePlus className="size-3.5" />}
+            <span>{locale === 'en' ? 'Reference image' : '参考图片'}</span>
+            {imageUploads.length > 0 && <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">{imageUploads.length}</span>}
+          </ReferenceImagePicker>
+          {videoAttachments}
+          {!agent.hasApiKey && onConfigureApiKey && <Button variant="outline" size="sm" onClick={onConfigureApiKey}>{tr('agent.workbench.configureModels')}</Button>}
+        </div>}
+        {imageUploads.length > 0 && (
+          <div className={space ? 'min-w-0 px-4 pt-2' : 'mb-2'}>
             <AttachmentChips
-              files={uploads}
+              files={imageUploads}
               onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
               sourceKind="agent"
               sourceLabel={tr('agent.agentUploadSource')}
@@ -974,8 +1026,8 @@ export function AgentChatWorkspace({
           </div>
         )}
         <div className={cn(
-          'flex items-center gap-2 rounded-xl border bg-background px-2 py-1.5 transition-colors',
-          isDragOver ? 'border-primary ring-2 ring-primary/20' : 'border-input'
+          space ? 'nova-composer-text' : 'flex items-center gap-2 rounded-xl border bg-background px-2 py-1.5 transition-colors',
+          !space && (isDragOver ? 'border-primary ring-2 ring-primary/20' : 'border-input')
         )}>
           <input
             ref={fileInputRef}
@@ -989,11 +1041,11 @@ export function AgentChatWorkspace({
             ref={editorRef}
             images={agent.images}
             disabled={interactionDisabled}
-            placeholder={disabled ? tr('missingApiKey.title') : tr('agent.inputPlaceholder')}
+            placeholder={disabled ? tr('missingApiKey.title') : space ? (locale === 'en' ? 'Describe an idea or attach media…' : '描述创作需求，或添加参考素材…') : tr('agent.inputPlaceholder')}
             onSubmit={handleEditorSubmit}
             onInputChange={(hasContent) => setHasEditorContent(hasContent)}
           />
-          {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' ? (
+          {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' || agent.phase === 'describing-video' ? (!space && (
             <Button
               variant="outline"
               size="icon-sm"
@@ -1003,8 +1055,8 @@ export function AgentChatWorkspace({
             >
               <Square className="h-3.5 w-3.5" />
             </Button>
-          ) : (
-            <>
+          )) : (
+            <div className={space ? 'flex shrink-0 items-center gap-0.5 pt-0.5' : 'contents'}>
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -1015,8 +1067,8 @@ export function AgentChatWorkspace({
               >
                 <Sparkles className="h-4 w-4" />
               </Button>
-              <Button
-                variant="outline"
+              {(!space || hasEditorContent || uploads.length > 0) && <Button
+                variant={space ? 'ghost' : 'outline'}
                 size="icon-sm"
                 className="shrink-0"
                 onClick={handleClearDraft}
@@ -1024,8 +1076,8 @@ export function AgentChatWorkspace({
                 title={tr('agent.clearInputTitle')}
               >
                 <X className="h-4 w-4" />
-              </Button>
-              <Button
+              </Button>}
+              {!space && <Button
                 size="icon-sm"
                 className="shrink-0"
                 onClick={handleSend}
@@ -1033,15 +1085,20 @@ export function AgentChatWorkspace({
                 title={tr('agent.sendTitle')}
               >
                 <ArrowUp className="h-4 w-4" />
-              </Button>
-            </>
+              </Button>}
+            </div>
           )}
         </div>
 
         {/* 第二行：上传、联网、意图识别 + 参数控件 */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className={space ? 'nova-composer-toolbar studio-pill-controls' : 'mt-2 flex flex-wrap items-center gap-1.5'}>
+          {space && (
+            <div className="contents max-sm:flex max-sm:w-full max-sm:min-w-0 max-sm:[&>div]:w-full max-sm:[&>div]:flex-nowrap max-sm:[&>div]:gap-1 max-sm:[&>div>button:first-child]:flex-1 max-sm:[&>div>button:first-child]:max-w-none max-sm:[&>div>button:last-child]:max-w-[48%] max-sm:[&>div>button:last-child>span]:truncate">
+              {textModelControls}
+            </div>
+          )}
           {/* 上传图片 */}
-          <Button
+          {!space && <><Button
             variant="ghost"
             size="sm"
             className="shrink-0 gap-1.5 text-muted-foreground"
@@ -1052,6 +1109,7 @@ export function AgentChatWorkspace({
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CloudUpload className="h-4 w-4" />}
             <span className="text-xs">{tr('agent.uploadImage')}</span>
           </Button>
+          {videoAttachments}
           <Button
             variant="ghost"
             size="sm"
@@ -1062,7 +1120,7 @@ export function AgentChatWorkspace({
           >
             <ImagePlus className="h-4 w-4" />
             <span className="text-xs">{tr('agent.imageAssetsBtn')}</span>
-          </Button>
+          </Button></>}
           <Button
             variant="ghost"
             size="sm"
@@ -1070,9 +1128,10 @@ export function AgentChatWorkspace({
             onClick={() => setTextAssetPickerOpen(true)}
             disabled={busy || interactionDisabled}
             title={tr('agent.importPromptAsset')}
+            aria-label={tr('agent.importPromptAsset')}
           >
             <FileText className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.promptAssetsBtn')}</span>
+            <span className={cn('text-xs', space && 'hidden md:inline')}>{tr('agent.promptAssetsBtn')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -1081,9 +1140,10 @@ export function AgentChatWorkspace({
             onClick={() => void handleSavePromptAsset()}
             disabled={!hasEditorContent || busy || interactionDisabled}
             title={tr('agent.savePromptAsset')}
+            aria-label={tr('agent.savePromptAsset')}
           >
             <Save className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.savePromptBtn')}</span>
+            <span className={cn('text-xs', space && 'hidden md:inline')}>{tr('agent.savePromptBtn')}</span>
           </Button>
 
           {agent.agentSupportsWebSearch && (
@@ -1092,6 +1152,7 @@ export function AgentChatWorkspace({
               size="sm"
               className={cn(
                 'shrink-0 gap-1.5',
+                space && 'agent-web-search',
                 agent.webSearchEnabled
                   ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                   : 'text-muted-foreground'
@@ -1099,9 +1160,11 @@ export function AgentChatWorkspace({
               onClick={() => agent.toggleWebSearch()}
               disabled={busy || interactionDisabled}
               title={agent.webSearchEnabled ? tr('agent.webSearchOnTitle') : tr('agent.webSearchOffTitle')}
+              aria-label={tr('agent.webSearchBtn')}
+              aria-pressed={agent.webSearchEnabled}
             >
               <Globe className="h-4 w-4" />
-              <span className="text-xs">{tr('agent.webSearchBtn')}</span>
+              <span className={cn('text-xs', space && 'hidden md:inline')}>{tr('agent.webSearchBtn')}</span>
             </Button>
           )}
 
@@ -1112,14 +1175,17 @@ export function AgentChatWorkspace({
               'shrink-0 gap-1.5',
               agent.cdpEnabled
                 ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                : 'text-muted-foreground'
+                : 'text-muted-foreground',
+              space && agent.cdpEnabled && '!text-primary !bg-primary/10'
             )}
             onClick={() => agent.toggleCdp()}
             disabled={busy || interactionDisabled}
             title={agent.cdpEnabled ? tr('agent.cdpOnTitle') : tr('agent.cdpOffTitle')}
+            aria-label={tr('agent.cdpBtn')}
+            aria-pressed={agent.cdpEnabled}
           >
             <Chrome className="h-4 w-4" />
-            <span className="text-xs">{tr('agent.cdpBtn')}</span>
+            <span className={cn('text-xs', space && 'hidden md:inline')}>{tr('agent.cdpBtn')}</span>
           </Button>
 
           {/* 意图识别开关 */}
@@ -1135,9 +1201,11 @@ export function AgentChatWorkspace({
             onClick={() => agent.toggleIntentRecognition()}
             disabled={busy || interactionDisabled}
             title={intentRecognition ? tr('agent.intentOnTitle') : tr('agent.intentOffTitle')}
+            aria-label={tr('agent.intentBtn')}
+            aria-pressed={intentRecognition}
           >
             <Brain className="h-3 w-3" />
-            {tr('agent.intentBtn')}
+            <span className={cn(space && 'hidden md:inline')}>{tr('agent.intentBtn')}</span>
             <span className={cn(
               'ml-0.5 rounded-full px-1 text-[10px] font-medium',
               intentRecognition ? 'bg-primary/10 text-primary' : 'bg-destructive/10 text-destructive'
@@ -1346,7 +1414,7 @@ export function AgentChatWorkspace({
                 outputFormat={activeUserOutputFormat}
                 banana3Feature={activeUserBanana3Feature}
                 gptImageBackground={userAdvancedParams.background}
-                hasReferenceImages={uploads.length > 0}
+                hasReferenceImages={imageUploads.length > 0}
                 onOutputFormatChange={setUserOutputFormat}
                 onBanana3FeatureChange={setUserBanana3Feature}
                 onBackgroundChange={(bg) => setUserAdvancedParams(prev => ({ ...prev, background: bg }))}
@@ -1354,8 +1422,24 @@ export function AgentChatWorkspace({
               />
             </>
           )}
+          {space && <>
+            <Button type="button" variant="ghost" size="sm" className="shrink-0 gap-1.5 text-muted-foreground" aria-pressed={engineeringOpen} onClick={() => setEngineeringOpen(open => !open)} aria-label={locale === 'en' ? 'Engineering' : '工程'} title={locale === 'en' ? 'Prompt and context engineering' : '提示词工程与上下文工程'}>
+              <SlidersHorizontal className="size-4" /><span className="hidden md:inline">{locale === 'en' ? 'Engineering' : '工程'}</span>
+            </Button>
+            {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' || agent.phase === 'describing-video' ? (
+              <button type="button" className="nova-send ml-auto shrink-0" title={tr('agent.stopBtn')} aria-label={tr('agent.stopBtn')} onClick={() => setStopConfirmOpen(true)}><Square className="size-3.5" /></button>
+            ) : (
+              <button type="button" className="nova-send ml-auto shrink-0" title={tr('agent.sendTitle')} aria-label={tr('agent.sendTitle')} disabled={!canSend || interactionDisabled} onClick={handleSend}><ArrowUp className="size-4" /></button>
+            )}
+          </>}
+        </div>
         </div>
       </div>
+
+      {space && isEmpty && <HitokotoLine />}
+      </div>
+
+      {space && isEmpty && <AgentSkillHub onUseSkill={handleUseSkill} selectedSkillId={selectedSkillId} disabled={busy || interactionDisabled} />}
 
       {agent.messages.map(message => {
         const task = message.workbench;
@@ -1433,8 +1517,8 @@ export function AgentChatWorkspace({
 
       {skipConfirmOpen && createPortal(
         <ConfirmDialog
-          title={tr('agent.skipDescribeDialogTitle')}
-          message={tr('agent.skipDescribeConfirmMsg')}
+          title={agent.phase === 'describing-video' ? (locale === 'en' ? 'Skip video analysis?' : '跳过视频理解？') : tr('agent.skipDescribeDialogTitle')}
+          message={agent.phase === 'describing-video' ? (locale === 'en' ? 'Continue with the available analysis and chat context.' : '使用已有的画面分析结果及会话上下文继续。') : tr('agent.skipDescribeConfirmMsg')}
           confirmText={tr('agent.skipBtn')}
           onConfirm={() => {
             setSkipConfirmOpen(false);
@@ -1509,6 +1593,15 @@ export function AgentChatWorkspace({
         onOpenChange={setCustomSizeDialogOpen}
         onApply={size => setUserCustomSize(size)}
       />
+      {space && engineeringOpen && <StudioEngineeringRail
+        onClose={() => setEngineeringOpen(false)}
+        onInsertPrompt={insertPrompt}
+        onClearContext={() => void agent.clearContext()}
+        canClearContext={canClearContext}
+        disabled={busy || interactionDisabled}
+        systemContext={systemContext ?? undefined}
+        lastRequest={agent.lastRequest}
+      />}
     </div>
   );
 }

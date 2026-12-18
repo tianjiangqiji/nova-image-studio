@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Loader2, PackageOpen, RotateCcw, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowUp, ListPlus, Loader2, PackageOpen, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { HitokotoLine } from '@/components/HitokotoLine';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
@@ -12,6 +14,10 @@ import { SchemaMediaField } from '@/components/plugin/SchemaMediaField';
 import { PluginTotalPrice } from '@/components/plugin/PluginPriceTag';
 import { PluginEmptyState } from '@/components/plugin/PluginEmptyState';
 import { PluginPicker } from '@/components/plugin/PluginPicker';
+import { PluginSpacePreview } from '@/components/plugin/PluginSpacePreview';
+import { AgentAssetPickerDialog } from '@/components/agent/AgentAssetPickerDialog';
+import { AgentSkillHub } from '@/components/agent/AgentSkillHub';
+import { getAssetBlob, type ImageAsset } from '@/lib/asset-store';
 import { GenerationConfirmDialog, type GenerationConfirmation } from '@/components/workspace/dialogs/GenerationConfirmDialog';
 import {
   getPluginCredential,
@@ -52,7 +58,7 @@ import {
 import { describeRejections, getMediaConfig, selectFiles } from '@/lib/plugin-media-config';
 import { compressImageToWebp } from '@/lib/image-compress';
 import { startPluginJob, type PendingMedia } from '@/lib/plugin-upload-runner';
-import type { PluginJob, PluginParamChip } from '@/lib/plugin-job-store';
+import { getPluginJobsServerSnapshot, getPluginJobsSnapshot, subscribePluginJobs, type PluginJob, type PluginParamChip } from '@/lib/plugin-job-store';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 import { loadWorkbenchDraft, saveWorkbenchDraft } from '@/lib/workbench-task-draft-store';
 
@@ -62,6 +68,10 @@ interface PluginWorkbenchProps {
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob?: PluginJob | null;
   agentTask?: AgentWorkbenchBinding;
+  space?: boolean;
+  spaceModeSwitch?: ReactNode;
+  spaceJobId?: string | null;
+  onSpaceJobChange?: (id: string | null) => void;
 }
 
 /** 截断到上限，并回收被丢弃项的本地预览地址（切档位会缩小名额） */
@@ -91,6 +101,10 @@ export function PluginWorkbench({
   showToast,
   initialJob,
   agentTask,
+  space = false,
+  spaceModeSwitch,
+  spaceJobId,
+  onSpaceJobChange,
 }: PluginWorkbenchProps) {
   const { locale, t } = useI18n();
   const registry = useSyncExternalStore(
@@ -99,17 +113,28 @@ export function PluginWorkbench({
     getPluginRegistryServerSnapshot,
   );
   const [loading, setLoading] = useState(true);
+  const jobs = useSyncExternalStore(subscribePluginJobs, space ? getPluginJobsSnapshot : getPluginJobsServerSnapshot, getPluginJobsServerSnapshot);
+  const selectedSpaceJob = space && spaceJobId ? jobs.find(job => job.id === spaceJobId) : undefined;
+  const [reuse, setReuse] = useState<{ job: PluginJob | null; revision: number }>({ job: initialJob ?? null, revision: 0 });
+  const [observedInitialJobId, setObservedInitialJobId] = useState(initialJob?.id ?? null);
 
   useEffect(() => {
     void loadPluginRegistry().finally(() => setLoading(false));
   }, []);
 
   const taskKey = agentTask ? JSON.stringify([agentTask.sessionId, agentTask.task.id]) : undefined;
-  const [pickedPluginId, setPickedPluginId] = useState<string>(() => taskKey && typeof window !== 'undefined' ? localStorage.getItem(`nova-plugin-choice:${taskKey}`) || '' : '');
+  const [pickedPluginId, setPickedPluginId] = useState<string>(() => taskKey && typeof window !== 'undefined' ? localStorage.getItem(`nova-plugin-choice:${taskKey}`) || '' : initialJob?.pluginId ?? '');
   const plugins = useMemo(
     () => getVideoPlugins(registry.plugins).map(item => localizePlugin(item, locale)),
     [locale, registry.plugins],
   );
+  if ((initialJob?.id ?? null) !== observedInitialJobId) {
+    setObservedInitialJobId(initialJob?.id ?? null);
+    if (initialJob) {
+      setPickedPluginId(initialJob.pluginId);
+      setReuse(previous => ({ ...previous, job: initialJob }));
+    }
+  }
 
   // 当前插件在渲染期直接推导，不用 effect 同步：用户选过的优先，否则上次用过的，否则第一个。
   // 插件列表是异步到位的，用 effect 回填 state 会多渲染一帧并触发级联更新。
@@ -119,36 +144,74 @@ export function PluginWorkbench({
     ?? plugins.find(item => item.id === getLastUsedPluginId())
     ?? plugins[0]
     ?? null;
-
-  if (loading && plugins.length === 0) {
-    return (
-      <div className="flex items-center justify-center rounded-2xl border border-border bg-card p-12 text-sm text-muted-foreground">
-        <Loader2 className="mr-2 size-4 animate-spin" />
-        {t('plugins.loadingInstalled')}
-      </div>
-    );
-  }
-
-  if (!plugin) {
-    return <PluginEmptyState registry={registry} />;
-  }
-
-  return (
+  const videoTitle = locale === 'zh-CN' ? '今天想要创作什么视频？' : 'What video would you like to create?';
+  const content = loading && plugins.length === 0 ? (
+    <div className="flex items-center justify-center rounded-2xl border border-border bg-card p-12 text-sm text-muted-foreground">
+      <Loader2 className="mr-2 size-4 animate-spin" />
+      {t('plugins.loadingInstalled')}
+    </div>
+  ) : !plugin ? (
+    <PluginEmptyState registry={registry} />
+  ) : (
     <PluginForm
-      key={plugin.id}
+      key={`${plugin.id}:${reuse.revision}`}
       plugin={plugin}
       plugins={plugins}
       wideMode={wideMode}
+      space={space}
+      spaceModeSwitch={spaceModeSwitch}
+      videoTitle={videoTitle}
+      onSpaceJobChange={onSpaceJobChange}
       onSelectPlugin={id => {
         setPickedPluginId(id);
+        if (id !== plugin.id) setReuse(previous => ({ ...previous, job: null }));
         if (taskKey) localStorage.setItem(`nova-plugin-choice:${taskKey}`, id);
         else setLastUsedPluginId(id);
       }}
       onConfigureCredential={onConfigureCredential}
       showToast={showToast}
-      initialJob={initialJob && initialJob.pluginId === plugin.id ? initialJob : null}
+      initialJob={reuse.job?.pluginId === plugin.id ? reuse.job : null}
       agentTask={agentTask}
     />
+  );
+
+  return (
+    <div className={!space
+        ? 'contents'
+        : selectedSpaceJob
+        ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden'
+        : 'agent-nova-home min-h-0 flex-1 overflow-y-auto p-0'}>
+      {selectedSpaceJob && (
+        <>
+          <div className="flex shrink-0 justify-center border-b border-border/50 py-1.5">{spaceModeSwitch}</div>
+          <PluginSpacePreview
+            key={selectedSpaceJob.id}
+            job={selectedSpaceJob}
+            showToast={showToast}
+            onBack={() => onSpaceJobChange?.(null)}
+            onReuse={!selectedSpaceJob.digitalHuman && plugins.some(item => item.id === selectedSpaceJob.pluginId) ? () => {
+              setPickedPluginId(selectedSpaceJob.pluginId);
+              setLastUsedPluginId(selectedSpaceJob.pluginId);
+              setReuse(previous => ({ job: selectedSpaceJob, revision: previous.revision + 1 }));
+              onSpaceJobChange?.(null);
+            } : undefined}
+          />
+        </>
+      )}
+      <div hidden={Boolean(selectedSpaceJob)} className={selectedSpaceJob ? 'hidden' : 'contents'}>
+        {space && !plugin ? <section className="nova-hero nova-page-enter">
+          <h1 className="studio-greeting">{videoTitle}</h1>
+          {spaceModeSwitch}
+          {content}
+          {!loading && onConfigureCredential && (
+            <Button type="button" onClick={onConfigureCredential} className="gap-2">
+              <Settings2 className="size-4" />
+              {locale === 'zh-CN' ? '打开插件设置' : 'Open plugin settings'}
+            </Button>
+          )}
+        </section> : content}
+      </div>
+    </div>
   );
 }
 
@@ -161,6 +224,10 @@ interface PluginFormProps {
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   initialJob: PluginJob | null;
   agentTask?: AgentWorkbenchBinding;
+  space: boolean;
+  spaceModeSwitch?: ReactNode;
+  videoTitle: string;
+  onSpaceJobChange?: (id: string | null) => void;
 }
 
 /**
@@ -179,11 +246,15 @@ function PluginForm({
   showToast,
   initialJob,
   agentTask,
+  space,
+  spaceModeSwitch,
+  videoTitle,
+  onSpaceJobChange,
 }: PluginFormProps) {
   const { locale, t } = useI18n();
   const schema = plugin.uiSchema;
 
-  const [parallelCount, setParallelCount] = useState(1);
+  const [parallelCount, setParallelCount] = useState(initialJob?.parallelCount ?? 1);
 
   const [facets, setFacets] = useState<FacetValues>(() => {
     const requestedModel = agentTask?.task.parameters?.model;
@@ -198,6 +269,8 @@ function PluginForm({
   });
   /** 素材字段 key → 已选中但尚未上传的文件 */
   const [media, setMedia] = useState<Record<string, PendingMedia[]>>({});
+  const [assetPickerSlot, setAssetPickerSlot] = useState<string | null>(null);
+  const [selectedSkillId, setSelectedSkillId] = useState<string>();
   const draftKey = agentTask ? `plugin:${JSON.stringify([agentTask.sessionId, agentTask.task.id, plugin.id])}` : undefined;
   const [draftReady, setDraftReady] = useState(!draftKey);
   const [seedAppliedCount, setSeedAppliedCount] = useState(0);
@@ -257,6 +330,7 @@ function PluginForm({
 
   const model = resolveModel(schema, facets);
   const mediaFields = resolvedMediaFields(schema, facets, fields);
+  const assetPickerField = mediaFields.find(entry => entry.field.key === assetPickerSlot);
   const mediaCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const [key, items] of Object.entries(media)) counts[key] = items.length;
@@ -273,6 +347,7 @@ function PluginForm({
   if (initialJob && initialJob.id !== appliedJobId) {
     const nextFacets = coerceFacets(schema, { ...facets, ...facetsFromModel(schema, initialJob.model), ...initialJob.facets });
     setAppliedJobId(initialJob.id);
+    setParallelCount(initialJob.parallelCount ?? 1);
     setFacets(nextFacets);
     setFields(coerceFieldValues(schema, nextFacets, {
       ...defaultFieldValues(schema, nextFacets),
@@ -374,6 +449,24 @@ function PluginForm({
       setCompressingSlot(null);
     }
   }, [media, showToast, t]);
+
+  async function handleImportAssets(assets: ImageAsset[], slot: string, maxCount: number) {
+    setAssetPickerSlot(null);
+    setCompressingSlot(slot);
+    try {
+      const files: File[] = [];
+      for (const asset of assets) {
+        const blob = await getAssetBlob(asset.id);
+        if (!blob) continue;
+        files.push(new File([blob], asset.name, { type: asset.mimeType || blob.type }));
+      }
+      await handleFilesPick(slot, 'images', maxCount, files);
+    } catch (error) {
+      showToast?.(error instanceof Error ? error.message : t('plugins.processMediaFailed'), 'error');
+    } finally {
+      setCompressingSlot(null);
+    }
+  }
 
   const agentImagesApplied = useRef(false);
   useEffect(() => {
@@ -505,6 +598,7 @@ function PluginForm({
         }),
       });
       agentTask?.onUpdate({ status: 'running', resourceId: job.id, error: undefined, result: undefined });
+      if (space) onSpaceJobChange?.(job.id);
 
       // 素材已交给 runner，清空表单并回收本地预览地址。
       for (const item of items) URL.revokeObjectURL(item.previewUrl);
@@ -518,12 +612,33 @@ function PluginForm({
     };
     pendingRef.current = true;
     setPending({ summary, submit });
-  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, parallelCount, plugin, promptField, schema, showToast, t]);
+  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, onSpaceJobChange, parallelCount, plugin, promptField, schema, showToast, space, t]);
 
   const body = bodyEntries(schema);
+  const attachments = mediaFields.filter(entry => body.includes(entry.field.key));
+  const guide = attachments.some(entry => entry.field.style === 'frame')
+    ? (locale === 'zh-CN' ? '参考帧 · 用图片控制画面，描述镜头如何运动。' : 'Use reference frames and describe the camera movement.')
+    : attachments.length === 3 && attachments.every(entry => !entry.required) && new Set(attachments.map(entry => entry.field.kind)).size === 3
+      ? (locale === 'zh-CN' ? '全能参考 · 支持纯文本或结合图片、视频、音频生成。' : 'Describe a scene or add images, video, and audio as references.')
+      : (locale === 'zh-CN' ? '描述画面、动作和镜头，选择模型开始创作。' : 'Describe the scene, action, and camera movement.');
+  const submitDisabled = !draftReady || submitting || agentTask?.task.status === 'running' || !check.ok || Boolean(compressingSlot);
+  const toolbar = (
+    <SchemaToolbar
+      plugin={plugin}
+      facets={facets}
+      fields={fields}
+      model={model}
+      onFacetChange={handleFacetChange}
+      onFieldChange={handleFieldChange}
+      parallelCount={parallelCount}
+      onParallelChange={setParallelCount}
+      compact={space}
+      className={space ? 'contents' : undefined}
+    />
+  );
 
   return (
-    <div className={cn('flex flex-col gap-4', wideMode && 'xl:min-h-full')}>
+    <div className={space ? 'contents' : cn('flex flex-col gap-4', wideMode && 'xl:min-h-full')}>
       {pending && (
         <GenerationConfirmDialog
           summary={pending.summary}
@@ -540,27 +655,25 @@ function PluginForm({
         />
       )}
       {draftSaveError && <p role="alert">{t('agent.workbench.saveFailed')}</p>}
+      <section className={space ? 'nova-hero nova-page-enter' : 'contents'}>
+      {space && <>
+        <div className="nova-creation-guide">
+          <h1 className="studio-greeting">{videoTitle}</h1>
+          <p className="max-w-xl text-center text-sm text-muted-foreground">{guide}</p>
+        </div>
+        {spaceModeSwitch}
+      </>}
       <div
         className={cn(
-          'space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5',
+          space ? 'nova-composer studio-composer nova-blur-in min-w-0' : 'space-y-4 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5',
           // 宽屏下卡片撑满高度，主提示词吃掉剩余空间，和右侧历史卡片上下对齐
-          wideMode && 'xl:flex xl:min-h-full xl:flex-1 xl:flex-col xl:gap-4 xl:space-y-0',
+          wideMode && !space && 'xl:flex xl:min-h-full xl:flex-1 xl:flex-col xl:gap-4 xl:space-y-0',
         )}
       >
-        <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
+        {!space && <PluginPicker plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />}
+        {!space && toolbar}
 
-        <SchemaToolbar
-          plugin={plugin}
-          facets={facets}
-          fields={fields}
-          model={model}
-          onFacetChange={handleFacetChange}
-          onFieldChange={handleFieldChange}
-          parallelCount={parallelCount}
-          onParallelChange={setParallelCount}
-        />
-
-        {!credential.apiKey && (
+        {!space && !credential.apiKey && (
           <button
             type="button"
             onClick={onConfigureCredential}
@@ -574,11 +687,9 @@ function PluginForm({
         )}
 
         {/* 素材区：显示哪些槽、每槽几个名额，全部由 schema + 当前 facet 求出 */}
-        {mediaFields.length > 0 && (
-          <div className="space-y-3 rounded-2xl border border-border/50 bg-muted/30 p-3.5">
-            {mediaFields
-              .filter(entry => body.includes(entry.field.key))
-              .map(entry => (
+        {attachments.length > 0 && (
+          <div className={space ? 'nova-composer-attachments w-full max-w-none' : 'space-y-3 rounded-2xl border border-border/50 bg-muted/30 p-3.5'}>
+            {attachments.map(entry => (
                 <SchemaMediaField
                   key={entry.field.key}
                   field={entry.field}
@@ -586,6 +697,8 @@ function PluginForm({
                   required={entry.required}
                   items={media[entry.field.key] || []}
                   busy={compressingSlot === entry.field.key}
+                  compact={space}
+                  onImport={space && (entry.field.kind || 'images') === 'images' ? () => setAssetPickerSlot(entry.field.key) : undefined}
                   onPick={files => void handleFilesPick(
                     entry.field.key,
                     (entry.field.kind || 'images') as MediaKind,
@@ -611,6 +724,7 @@ function PluginForm({
                 field={field}
                 value={fields[field.key] === true}
                 onChange={value => handleFieldChange(field.key, value)}
+                space={space}
               />
             );
           }
@@ -620,29 +734,46 @@ function PluginForm({
               key={field.key}
               field={field}
               value={String(fields[field.key] ?? '')}
-              stretch={isPrompt && wideMode}
+              stretch={isPrompt && wideMode && !space}
+              space={space}
+              isPrompt={isPrompt}
               onChange={value => handleFieldChange(field.key, value)}
             />
           );
         })}
 
         {/* 提交栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3">
+        <div className={space ? 'nova-composer-toolbar studio-pill-controls min-w-0' : 'flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3'}>
+          {space && <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <PluginPicker compact plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
+            {toolbar}
+            {!credential.apiKey && <button type="button" onClick={onConfigureCredential}
+              className="inline-flex items-center gap-1 px-2.5 text-[11px] font-medium text-primary"
+              title={t('plugins.missingCredentialBanner', { label: plugin.credential.label })}>
+              <Settings2 className="size-3" />{locale === 'zh-CN' ? '配置密钥' : 'Set API key'}
+            </button>}
+          </div>}
           {/* 插件没申报价格时整行不出现，留一个「预估计费：」空标签更像故障 */}
           {model && cost !== null ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span>{t('plugins.estimatedCost')}</span>
               <PluginTotalPrice plugin={plugin} modelId={model} cost={cost} parallelCount={parallelCount} />
             </div>
-          ) : (
+          ) : !space ? (
             <span />
-          )}
+          ) : null}
 
+          {space ? (
+            <button type="button" className="nova-send ml-auto shrink-0" disabled={submitDisabled}
+              onClick={handleSubmit} title={check.reason ?? t('plugins.startGenerate')} aria-label={t('plugins.startGenerate')}>
+              {compressingSlot ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+            </button>
+          ) : (
           <Button
             type="button"
             variant="default"
             size="default"
-            disabled={!draftReady || submitting || agentTask?.task.status === 'running' || !check.ok || Boolean(compressingSlot)}
+            disabled={submitDisabled}
             onClick={handleSubmit}
             title={check.reason ?? undefined}
             className="h-10 rounded-xl px-6 text-xs font-bold shadow-md shadow-primary/20 transition-all hover:scale-[1.01] sm:text-sm"
@@ -659,13 +790,37 @@ function PluginForm({
               </>
             )}
           </Button>
+          )}
         </div>
 
-        <p className="text-[11px] text-muted-foreground/80">
+        <p className={cn('text-[11px] text-muted-foreground/80', space && 'hidden')}>
           {t('plugins.currentCombo')}{buildParamSummary(plugin, facets, fields).map(chip => chip.value).join(' · ')}
           {model && <span className="ml-1 font-mono opacity-70">({model})</span>}
         </p>
       </div>
+      {space && <HitokotoLine />}
+      </section>
+      {space && assetPickerField && (
+        <AgentAssetPickerDialog
+          open
+          maxSelected={Math.max(1, assetPickerField.maxCount - (media[assetPickerField.field.key]?.length ?? 0))}
+          onOpenChange={open => { if (!open) setAssetPickerSlot(null); }}
+          onConfirm={assets => void handleImportAssets(assets, assetPickerField.field.key, assetPickerField.maxCount)}
+        />
+      )}
+      {space && promptField && body.includes(promptField.key) && isFieldVisible(promptField, buildScope(facets, fields)) && (
+        <AgentSkillHub
+          mediaFilter="video"
+          selectedSkillId={selectedSkillId}
+          onUseSkill={skill => {
+            setSelectedSkillId(skill.id);
+            setFields(previous => ({
+              ...previous,
+              [promptField.key]: promptField.maxLength ? skill.promptTemplate.slice(0, promptField.maxLength) : skill.promptTemplate,
+            }));
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -675,13 +830,15 @@ function SwitchFieldControl({
   field,
   value,
   onChange,
+  space,
 }: {
   field: PluginField;
   value: boolean;
   onChange: (value: boolean) => void;
+  space: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 rounded-2xl border border-border/50 bg-muted/20 px-3.5 py-2.5">
+    <div className={cn('flex items-center justify-between gap-3 rounded-2xl border border-border/50 bg-muted/20 px-3.5 py-2.5', space && 'mx-4 my-1')}>
       <div className="min-w-0 space-y-0.5">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
           <SchemaIcon name={field.icon} className="size-3.5 text-primary" />
@@ -702,19 +859,39 @@ function TextFieldControl({
   value,
   stretch,
   onChange,
+  space,
+  isPrompt,
 }: {
   field: PluginField;
   value: string;
   stretch: boolean;
   onChange: (value: string) => void;
+  space: boolean;
+  isPrompt: boolean;
 }) {
   const { locale, t } = useI18n();
   const maxLength = field.maxLength || 0;
   const separator = locale === 'zh-CN' ? '，' : ', ';
+  const compactPrompt = space && isPrompt;
+  const presets = field.presets?.map(preset => (
+    <button
+      key={preset}
+      type="button"
+      onClick={() => {
+        const next = value ? `${value}${separator}${preset}` : preset;
+        onChange(maxLength > 0 ? next.slice(0, maxLength) : next);
+      }}
+      className={compactPrompt
+        ? 'w-full rounded-lg px-3 py-2 text-left text-xs leading-relaxed hover:bg-muted'
+        : 'inline-flex items-center rounded-xl border border-border/40 bg-muted/50 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'}
+    >
+      {compactPrompt ? preset : `+ ${preset.split(/[，,]/)[0]}`}
+    </button>
+  ));
 
   return (
-    <div className={cn('space-y-2', stretch && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:space-y-0 xl:gap-2')}>
-      <div className="flex items-center justify-between">
+    <div className={compactPrompt ? 'contents' : cn('space-y-2', space && 'px-4 py-2', stretch && 'xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:space-y-0 xl:gap-2')}>
+      {!compactPrompt && <div className="flex items-center justify-between">
         <label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
           <SchemaIcon name={field.icon} className="size-3.5 text-primary" />
           {field.label || field.key}
@@ -737,37 +914,39 @@ function TextFieldControl({
             </button>
           )}
         </div>
-      </div>
+      </div>}
 
+      <div className={compactPrompt ? 'nova-composer-text' : 'contents'}>
       <Textarea
         value={value}
         onChange={event => onChange(maxLength > 0 ? event.target.value.slice(0, maxLength) : event.target.value)}
-        placeholder={field.placeholder}
-        rows={field.rows || (field.type === 'textarea' ? 9 : 2)}
+        aria-label={field.label || field.key}
+        maxLength={maxLength || undefined}
+        placeholder={field.placeholder || (compactPrompt ? field.label : undefined)}
+        rows={compactPrompt ? 3 : field.rows || (field.type === 'textarea' ? 9 : 2)}
         className={cn(
-          'resize-y rounded-2xl border-border bg-muted/20 p-3.5 text-xs leading-relaxed focus-visible:ring-primary sm:text-sm',
-          field.type === 'textarea' && 'min-h-[180px] sm:min-h-[220px]',
+          compactPrompt
+            ? 'min-h-[68px] max-h-44 flex-1 resize-none border-0 bg-transparent px-0 py-1 text-[15px] leading-[26px] placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0'
+            : 'resize-y rounded-2xl border-border bg-muted/20 p-3.5 text-xs leading-relaxed focus-visible:ring-primary sm:text-sm',
+          !space && field.type === 'textarea' && 'min-h-[180px] sm:min-h-[220px]',
           stretch && 'xl:min-h-[140px] xl:flex-1 xl:resize-none',
         )}
       />
+      {compactPrompt && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">
+        {value.length > 0 && <>
+          {maxLength > 0 && <span className="hidden text-[11px] tabular-nums sm:inline">{value.length}/{maxLength}</span>}
+          <button type="button" className="nova-icon-btn" aria-label={t('plugins.clearField')} onClick={() => onChange('')}><X className="size-4" /></button>
+        </>}
+        {!!presets?.length && <Popover>
+          <PopoverTrigger className="nova-icon-btn" aria-label={locale === 'zh-CN' ? '提示词预设' : 'Prompt presets'} title={locale === 'zh-CN' ? '提示词预设' : 'Prompt presets'}>
+            <ListPlus className="size-4" />
+          </PopoverTrigger>
+          <PopoverContent align="end" className="max-h-72 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-1">{presets}</PopoverContent>
+        </Popover>}
+      </div>}
+      </div>
 
-      {field.presets && field.presets.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {field.presets.map((preset, index) => (
-            <button
-              key={index}
-              type="button"
-              onClick={() => {
-                const next = value ? `${value}${separator}${preset}` : preset;
-                onChange(maxLength > 0 ? next.slice(0, maxLength) : next);
-              }}
-              className="inline-flex items-center rounded-xl border border-border/40 bg-muted/50 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              + {preset.split(/[，,]/)[0]}
-            </button>
-          ))}
-        </div>
-      )}
+      {!compactPrompt && !!presets?.length && <div className="flex flex-wrap gap-1.5">{presets}</div>}
     </div>
   );
 }

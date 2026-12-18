@@ -55,6 +55,7 @@ import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 interface PluginHistoryListProps {
   wideMode?: boolean;
   active?: boolean;
+  space?: boolean;
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onReuseParams?: (job: PluginJob) => void;
   agentTask?: AgentWorkbenchBinding;
@@ -71,6 +72,7 @@ const CURRENCY_SYMBOL: Record<string, string> = { CNY: '¥', USD: '$', EUR: '€
 export function PluginHistoryList({
   wideMode = false,
   active = true,
+  space = false,
   showToast,
   onReuseParams,
   agentTask,
@@ -201,11 +203,11 @@ export function PluginHistoryList({
   }, [showToast, t]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active && !space) return;
     const timer = setInterval(() => void pollActiveJobs(), 5000);
     void pollActiveJobs();
     return () => clearInterval(timer);
-  }, [active, pollActiveJobs]);
+  }, [active, pollActiveJobs, space]);
 
   const handleCopy = useCallback(async (
     text: string,
@@ -303,6 +305,8 @@ export function PluginHistoryList({
   }), [jobs, filter, searchQuery, agentTask]);
 
   const activeCount = jobs.filter(isActivePluginJob).length;
+
+  if (space) return null;
 
   return (
     <div className={cn('flex flex-col', wideMode && 'h-full min-h-0')}>

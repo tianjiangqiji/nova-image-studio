@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { X, ImageIcon, BadgeCheck } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { X, ImageIcon, BadgeCheck, Upload } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
@@ -29,6 +29,50 @@ interface AttachmentChipsProps {
   showCopy?: boolean;
   showAddToAssets?: boolean;
   showUseAsReference?: boolean;
+}
+
+export function ReferenceImagePicker({ children, disabled, onUpload, onOpenLibrary }: {
+  children: ReactNode;
+  disabled: boolean;
+  onUpload: () => void;
+  onOpenLibrary: () => void;
+}) {
+  const { locale, t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+  const picker = useRef<HTMLSpanElement>(null);
+  const uploadLabel = locale === 'en' ? 'Local' : '本地';
+
+  useEffect(() => {
+    if (!expanded) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!picker.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [expanded]);
+
+  return (
+    <span
+      ref={picker}
+      className="studio-split-attach"
+      role="group"
+      aria-label={t('imageGen.refImagesOptional')}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') setExpanded(false);
+      }}
+    >
+      <button type="button" className="studio-split-attach-base" disabled={disabled} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {children}
+      </button>
+      <span className="studio-split-attach-actions" onClick={() => setExpanded(false)}>
+        <button type="button" disabled={disabled} onClick={onUpload} aria-label={locale === 'en' ? 'Upload reference images' : '从本地上传参考图'}><Upload className="size-3.5" />{uploadLabel}</button>
+        <button type="button" disabled={disabled} onClick={onOpenLibrary} aria-label={t('imageGen.importFromAssetsTitle')}><ImageIcon className="size-3.5" />{t('imageGen.assetsTitle')}</button>
+      </span>
+    </span>
+  );
 }
 
 export function AttachmentChips({

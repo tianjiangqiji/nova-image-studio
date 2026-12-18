@@ -14,6 +14,7 @@ describe('WorkspaceModeTabs', () => {
     expect(screen.getByRole('tab', { name: /Agent/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /生图工作台/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /视频工作台/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /数字人/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /无限画布/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /UI设计模式/i })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /我的素材/i })).toBeInTheDocument();
@@ -86,7 +87,7 @@ describe('WorkspaceModeTabs', () => {
     expect(tabsList).not.toBeNull();
     // Compact mode applies flex + overflow-x-auto without sm:grid
     expect(tabsList?.className).toContain('overflow-x-auto');
-    expect(tabsList?.className).not.toContain('sm:grid-cols-9');
+    expect(tabsList?.className).not.toContain('sm:grid-cols-10');
 
     // Restore methods
     HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
@@ -131,7 +132,7 @@ describe('WorkspaceModeTabs', () => {
 
     const tabsList = container.querySelector('[data-slot="tabs-list"]');
     expect(tabsList?.className).toContain('sm:grid');
-    expect(tabsList?.className).toContain('sm:grid-cols-8');
+    expect(tabsList?.className).toContain('sm:grid-cols-9');
 
     HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
   });

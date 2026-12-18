@@ -8,6 +8,8 @@
 
 import type { FacetValues, FieldValues } from '@/lib/plugin-schema';
 import type { PluginAsset } from '@/lib/plugin-task-client';
+import type { DigitalHumanMode, DigitalHumanStyle, SpeechClip } from '@/lib/digital-human-client';
+import { deleteAsset, getImageAsset } from '@/lib/asset-store';
 import { t } from '@/lib/i18n';
 
 export type PluginJobStatus = 'uploading' | 'queued' | '排队中' | 'processing' | 'completed' | 'failed';
@@ -34,8 +36,24 @@ export interface PluginParamChip {
   value: string;
 }
 
+export interface DigitalHumanDraft {
+  mode: DigitalHumanMode;
+  style: DigitalHumanStyle;
+  script: string;
+  brief: string;
+  duration: number;
+  profile: string;
+  voice: string;
+  tone?: string;
+  recordingId?: string;
+  trackName?: string;
+  audio?: Omit<SpeechClip, 'file'>;
+  inputs: { id: string; name: string; slot: string; kind?: 'images' | 'videos' | 'audios' }[];
+}
+
 export interface PluginJob {
   id: string;
+  digitalHuman?: { title: string; script: string; localAssetId?: string; draft?: DigitalHumanDraft };
   serverTaskId?: string;
   status: PluginJobStatus;
   pluginId: string;
@@ -145,9 +163,19 @@ export function getPluginJobsServerSnapshot(): PluginJob[] {
 export function savePluginJobs(jobs: PluginJob[]): void {
   if (typeof window === 'undefined') return;
   const trimmed = jobs.slice(0, MAX_STORED_JOBS);
+  const previous = loadPluginJobs();
   cachedJobs = trimmed;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    const retained = new Set(trimmed.flatMap(job => job.digitalHuman?.draft?.inputs.map(input => input.id) ?? []));
+    const removed = new Set(previous.filter(job => !trimmed.some(item => item.id === job.id))
+      .flatMap(job => job.digitalHuman?.draft?.inputs.map(input => input.id) ?? []));
+    for (const id of removed) {
+      if (retained.has(id)) continue;
+      void getImageAsset(id).then(asset => {
+        if (asset?.cache === 'input') return deleteAsset(id);
+      }).catch(error => console.error('[plugin-job-store] error removing draft asset', error));
+    }
   } catch (error) {
     console.error('[plugin-job-store] error saving jobs', error);
   }

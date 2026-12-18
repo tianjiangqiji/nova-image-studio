@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateUUID } from '@/lib/uuid';
 import { getLocale, t } from '@/lib/i18n';
+import { materializeAgentSession } from '@/lib/agent-sessions';
 import { createNovaTask, getNovaTask, resolveImageTaskProvider, type ImageReference } from '@/lib/ccode-task-client';
 import { fetchImageAsBlob } from '@/lib/image-downloader';
 import {
@@ -43,6 +44,7 @@ import {
   AGENT_DEFAULT_IMAGE_MODEL_FALLBACK,
   extractProductLinks,
   normalizeProductKey,
+  withAgentVideoContext,
   type AgentMessage,
   type AgentImageRecord,
   type AgentProposal,
@@ -75,6 +77,7 @@ import {
   updateAgentWorkbenchMessage,
 } from '@/lib/agent-context-store';
 import { getDefaultConfiguredTextModel } from '@/lib/model-endpoints';
+import { understandVideo } from '@/lib/video-understanding';
 import { createEmptyArtifact } from '@/lib/draw-agent/blank';
 import { buildDrawSystemPrompt } from '@/lib/draw-agent/prompts';
 import { getDrawToolDefs, runDrawTool } from '@/lib/draw-agent/tools';
@@ -87,7 +90,7 @@ import { buildAgentIntentContext, createAgentWorkbenchTask, prepareChatContext, 
 import { resolveAgentReasoningEffort } from '@/lib/agent-model-capabilities';
 import { getPluginJobsSnapshot, subscribePluginJobs, primaryAsset } from '@/lib/plugin-job-store';
 
-export type AgentPhase = 'idle' | 'loading' | 'describing' | 'routing' | 'streaming' | 'proposal' | 'generating';
+export type AgentPhase = 'idle' | 'loading' | 'describing' | 'describing-video' | 'routing' | 'streaming' | 'proposal' | 'generating';
 
 export type AgentCheckResult = 'idle' | 'completed' | 'processing' | 'queued' | 'failed' | 'error';
 
@@ -100,7 +103,7 @@ export interface AgentGenerationDraft {
   startedAt: number;
 }
 
-export interface PendingUpload {
+interface BasePendingUpload {
   id: string;
   name: string;
   preview: string;
@@ -109,6 +112,11 @@ export interface PendingUpload {
   badge?: string;
   source?: AgentImageRecord['source'];
 }
+
+export type PendingUpload = BasePendingUpload & (
+  | { kind?: 'image' }
+  | { kind: 'video'; file: File }
+);
 
 const PREVIEW_MAX_SIDE = 512;
 
@@ -985,7 +993,13 @@ export function useAgentChat(sessionId = 'default') {
     const catalog = [...current.catalog, ...selectedImages.filter(image => !current.catalog.some(existing => existing.imgId === image.imgId))];
     const previousMessages = current.history.filter(message => message.id !== userMessage.id);
     const model = resolveAgentTextModel();
-    const routeContext = buildAgentIntentContext(previousMessages, catalog, selectedIds, drawArtifactRef.current);
+    const routeContext = buildAgentIntentContext(previousMessages.map(withAgentVideoContext), catalog, selectedIds, drawArtifactRef.current);
+    if (userMessage.videoContext) {
+      routeContext.history = [...(routeContext.history || []), {
+        role: 'user',
+        text: withAgentVideoContext(userMessage).text.slice(0, 6000),
+      }];
+    }
     try {
       const route = draw ? null : await routeAgentIntent(originalText, {
         model,
@@ -1000,7 +1014,8 @@ export function useAgentChat(sessionId = 'default') {
         setPhase('idle');
         return resumed.id;
       }
-      const task = route && createAgentWorkbenchTask(route, generateUUID(), selectedIds, catalog.map(image => image.imgId));
+      const videoReversePrompt = userMessage.videoContext && selectedIds.length === 0 && route?.intent === 'reverse-prompt';
+      const task = route && !videoReversePrompt && createAgentWorkbenchTask(route, generateUUID(), selectedIds, catalog.map(image => image.imgId));
       if (task) {
         if (task.intent === 'reverse-prompt' && model) {
           task.parameters = { ...task.parameters, model: model.id };
@@ -1077,7 +1092,9 @@ export function useAgentChat(sessionId = 'default') {
       uploadedRecords.map(record => deleteAgentImageIfUnreferenced(record, sessionIdRef.current, sessionGeneration)),
     );
     const linkedIds: string[] = [];
-    if (uploads.length > 0) {
+    const videoUploads = uploads.filter(upload => upload.kind === 'video');
+    const imageUploads = uploads.filter(upload => upload.kind !== 'video');
+    if (imageUploads.length > 0) {
       const descController = new AbortController();
       describeAbortRef.current = descController;
 
@@ -1085,7 +1102,7 @@ export function useAgentChat(sessionId = 'default') {
       setPhase('describing');
       const seenHashes = new Set<string>();
       try {
-        for (const upload of uploads) {
+        for (const upload of imageUploads) {
           if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
             await cleanupUploads();
             return null;
@@ -1157,21 +1174,61 @@ export function useAgentChat(sessionId = 'default') {
     const batchSuffix = links.length > 1
       ? `\n${t('agent.chatLog.batchLinksHint', { count: links.length })}`
       : '';
-    const userMessage: AgentMessage = {
+    const english = getLocale() === 'en';
+    const question = trimmed || (videoUploads.length ? (english ? 'Describe the attached video.' : '请描述所附视频。') : '');
+    const videoNames = videoUploads.length
+      ? `\n${english ? 'Video attachments' : '视频附件'}: ${videoUploads.map(upload => upload.name).join(', ')}`
+      : '';
+    const unavailable = english ? 'No visual analysis is available. Reattach the video to analyze it.' : '暂无画面分析结果，如需分析请重新添加视频。';
+    let userMessage: AgentMessage = {
       id: generateUUID(),
       role: 'user',
-      text: `${trimmed}${refSuffix}${noteSuffix}${batchSuffix}`.trim(),
+      text: `${question}${refSuffix}${noteSuffix}${videoNames}${batchSuffix}`.trim(),
+      videoContext: videoUploads.length ? unavailable : undefined,
       imageIds: allIds.length > 0 ? allIds : undefined,
       drawRequest: options?.draw,
       createdAt: Math.max(Date.now(), (messagesRef.current.at(-1)?.createdAt ?? 0) + 1),
     };
+    materializeAgentSession(sessionIdRef.current, question);
     if (!await appendMessage(userMessage, sessionGeneration)) {
       await cleanupUploads();
       return null;
     }
     if (controller.signal.aborted) return null;
-    return dispatchUserTurn(userMessage, controller, sessionGeneration, options?.draw, trimmed);
-  }, [appendMessage, dispatchUserTurn, ingestImage, isSessionCurrent, ready]);
+    if (videoUploads.length) {
+      const descController = new AbortController();
+      describeAbortRef.current = descController;
+      phaseRef.current = 'describing-video';
+      setPhase('describing-video');
+      const descriptions: string[] = [];
+      try {
+        for (const upload of videoUploads) {
+          if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+          try {
+            const visionModel = getDefaultConfiguredTextModel('imageDescribe');
+            const configured = visionModel?.apiKey && visionModel.baseUrl && visionModel.modelId
+              ? visionModel : getAgentTextModelConfig();
+            descriptions.push(await understandVideo(upload.file, question, configured, descController.signal));
+          } catch (error) {
+            if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+            descriptions.push(`${upload.name}: ${unavailable}`);
+            if (!descController.signal.aborted) {
+              setError(`${upload.name}: ${error instanceof Error ? error.message : unavailable}`);
+            }
+          }
+        }
+      } finally {
+        if (describeAbortRef.current === descController) describeAbortRef.current = null;
+      }
+      if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+      userMessage = { ...userMessage, videoContext: descriptions.join('\n\n') };
+      messagesRef.current = messagesRef.current.map(message => message.id === userMessage.id ? userMessage : message);
+      setMessages(messagesRef.current);
+      await putMessage(userMessage, sessionIdRef.current, sessionGeneration);
+      if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) return null;
+    }
+    return dispatchUserTurn(userMessage, controller, sessionGeneration, options?.draw, question);
+  }, [appendMessage, dispatchUserTurn, getAgentTextModelConfig, ingestImage, isSessionCurrent, ready]);
 
   /** 批量轮里自动续跑的次数上限——纯粹防失控兜底，不是业务规则 */
   const AUTO_CONTINUE_LIMIT = 10;
