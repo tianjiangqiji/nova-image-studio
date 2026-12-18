@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PluginWorkbench } from '@/components/plugin/PluginWorkbench';
 import type { AgentWorkbenchBinding } from '@/lib/agent-workbench';
 import { loadWorkbenchDraft } from '@/lib/workbench-task-draft-store';
 import { startPluginJob } from '@/lib/plugin-upload-runner';
+import { getPluginRegistrySnapshot, getPluginRegistryServerSnapshot } from '@/lib/plugin-registry-client';
+import { addPluginJob, __resetPluginJobsCacheForTests, updatePluginJob } from '@/lib/plugin-job-store';
+import { setLocale } from '@/lib/i18n';
+import { getBuiltinSkills } from '@/lib/nova-skills';
 
 vi.mock('@/lib/plugin-registry-client', () => {
   const plugin = {
@@ -16,19 +20,31 @@ vi.mock('@/lib/plugin-registry-client', () => {
     },
   };
   const snapshot = { plugins: [plugin, { ...plugin, id: 'second', name: 'Second' }], failures: [], loadedAt: '', pluginsDir: '', providersLocked: false };
-  return { subscribePluginRegistry: () => () => {}, getPluginRegistrySnapshot: () => snapshot, getPluginRegistryServerSnapshot: () => snapshot,
+  return { subscribePluginRegistry: () => () => {}, getPluginRegistrySnapshot: vi.fn(() => snapshot), getPluginRegistryServerSnapshot: vi.fn(() => snapshot),
     loadPluginRegistry: async () => snapshot, getLastUsedPluginId: () => '', setLastUsedPluginId: vi.fn(),
     subscribePluginCredentials: () => () => {}, getCredentialVersion: () => 0, getPluginCredential: () => ({ apiKey: 'test', baseUrl: 'https://example.test' }) };
 });
 vi.mock('@/components/plugin/SchemaToolbar', () => ({
   SchemaIcon: () => null,
-  SchemaToolbar: ({ onFacetChange }: { onFacetChange: (key: string, value: string) => void }) => <button onClick={() => onFacetChange('tier', 'b')}>switch model</button>,
+  SchemaToolbar: ({ onFacetChange, onParallelChange }: { onFacetChange: (key: string, value: string) => void; onParallelChange: (count: number) => void }) => <>
+    <button onClick={() => onFacetChange('tier', 'b')}>switch model</button>
+    <button onClick={() => onParallelChange(3)}>parallel three</button>
+  </>,
 }));
 vi.mock('@/components/plugin/SchemaMediaField', () => ({
-  SchemaMediaField: ({ items, field }: { items: { file: File }[]; field: { key: string } }) => <div data-testid={`media-${field.key}`}>{items.map(item => item.file.name).join(',')}</div>,
+  SchemaMediaField: ({ items, field, onPick }: { items: { file: File }[]; field: { key: string }; onPick: (files: File[]) => void }) => <>
+    <div data-testid={`media-${field.key}`}>{items.map(item => item.file.name).join(',')}</div>
+    <button type="button" onClick={() => onPick([new File(['reference'], 'reference.png', { type: 'image/png' })])}>pick {field.key}</button>
+  </>,
 }));
 vi.mock('@/lib/image-compress', () => ({ compressImageToWebp: async (file: File) => ({ file }) }));
-vi.mock('@/lib/plugin-upload-runner', () => ({ startPluginJob: vi.fn() }));
+vi.mock('@/lib/plugin-upload-runner', () => ({
+  startPluginJob: vi.fn(),
+  canRetry: () => false,
+  getUploadProgress: () => null,
+  subscribeUploadProgress: () => () => {},
+  retryPluginJob: vi.fn(),
+}));
 vi.mock('@/components/workspace/dialogs/GenerationConfirmDialog', () => ({ GenerationConfirmDialog: ({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) => <div role="dialog"><button onClick={onConfirm}>confirm generation</button><button onClick={onCancel}>cancel generation</button></div> }));
 
 function binding(id: string): AgentWorkbenchBinding {
@@ -39,6 +55,7 @@ function binding(id: string): AgentWorkbenchBinding {
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  __resetPluginJobsCacheForTests();
   vi.stubGlobal('fetch', vi.fn(async () => ({ blob: async () => new Blob(['image'], { type: 'image/png' }) })));
   URL.createObjectURL = vi.fn(() => 'blob:test');
   URL.revokeObjectURL = vi.fn();
@@ -91,4 +108,115 @@ it('distributes images across slots and retains unassigned images in the draft',
   render(<PluginWorkbench agentTask={task} />);
   await waitFor(() => expect(screen.getByTestId('media-last').textContent).toBe('1.png'));
   expect(screen.getByTestId('media-images').textContent).toBe('0.png');
+});
+
+async function chooseSecondPlugin() {
+  fireEvent.click(await screen.findByRole('combobox'));
+  const option = await screen.findByRole('option', { name: 'Second' });
+  fireEvent.pointerDown(option);
+  fireEvent.pointerUp(option);
+  fireEvent.click(option);
+  await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent('Second'));
+}
+
+it('opens the selected job after confirmation and restores its plugin parameters on reuse', async () => {
+  const onSpaceJobChange = vi.fn();
+  const modeSwitch = <button type="button">Video mode</button>;
+  const view = render(<PluginWorkbench space spaceModeSwitch={modeSwitch} onSpaceJobChange={onSpaceJobChange} />);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Video mode' })).toBeTruthy());
+  await chooseSecondPlugin();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'new video prompt' } });
+  fireEvent.click(screen.getByText('switch model'));
+  const submit = screen.getByRole('button', { name: /生成|generate/i });
+  fireEvent.click(submit);
+  expect(onSpaceJobChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('confirm generation'));
+  const job = vi.mocked(startPluginJob).mock.calls[0][0].job;
+  expect(onSpaceJobChange).toHaveBeenCalledWith(job.id);
+  expect(job.pluginId).toBe('second');
+
+  act(() => addPluginJob(job));
+  view.rerender(<PluginWorkbench space spaceModeSwitch={modeSwitch} spaceJobId={job.id} onSpaceJobChange={onSpaceJobChange} />);
+  expect(screen.queryByRole('textbox', { name: 'Prompt' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Video mode' })).toBeTruthy();
+
+  act(() => updatePluginJob(job.id, {
+    status: 'completed',
+    assets: [
+      { kind: 'video', url: 'https://example.test/first.mp4' },
+      { kind: 'video', url: 'https://example.test/second.mp4' },
+    ],
+  }));
+  expect(document.querySelector('video')?.getAttribute('src')).toBe('https://example.test/first.mp4');
+  fireEvent.click(screen.getByRole('button', { name: /成片 2|Output 2/ }));
+  expect(document.querySelector('video')?.getAttribute('src')).toBe('https://example.test/second.mp4');
+  fireEvent.click(screen.getByRole('button', { name: /重用参数|复用参数|Reuse/ }));
+  expect(onSpaceJobChange).toHaveBeenLastCalledWith(null);
+  view.rerender(<PluginWorkbench space spaceModeSwitch={modeSwitch} onSpaceJobChange={onSpaceJobChange} />);
+  expect(screen.getByRole('combobox')).toHaveTextContent('Second');
+  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('new video prompt');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'edited reused prompt' } });
+  view.rerender(<PluginWorkbench space={false} onSpaceJobChange={onSpaceJobChange} />);
+  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('edited reused prompt');
+  view.rerender(<PluginWorkbench space onSpaceJobChange={onSpaceJobChange} />);
+  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('edited reused prompt');
+});
+
+it('applies a video skill and preserves the complete plugin draft across both UI switches', async () => {
+  const modeSwitch = <button type="button">Video mode</button>;
+  const view = render(<PluginWorkbench space spaceModeSwitch={modeSwitch} />);
+  await chooseSecondPlugin();
+  fireEvent.click(screen.getByText('switch model'));
+  fireEvent.click(screen.getByText('parallel three'));
+  fireEvent.click(screen.getByText('pick images'));
+  await waitFor(() => expect(screen.getByTestId('media-images').textContent).toBe('reference.png'));
+  const prompt = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+  fireEvent.change(prompt, { target: { value: 'original draft' } });
+
+  const skill = getBuiltinSkills('zh-CN').find(item => item.mediaType === 'video')!;
+  const card = screen.getByRole('heading', { name: skill.title }).closest('article')!;
+  fireEvent.click(within(card).getByRole('button', { name: '使用' }));
+  expect(prompt.value).toBe(skill.promptTemplate);
+  expect(screen.getByTestId('media-images').textContent).toBe('reference.png');
+  view.rerender(<PluginWorkbench space={false} spaceModeSwitch={modeSwitch} />);
+  expect(screen.getByRole('textbox', { name: 'Prompt' })).toBe(prompt);
+  expect(prompt.value).toBe(skill.promptTemplate);
+  expect(screen.getByTestId('media-images').textContent).toBe('reference.png');
+  view.rerender(<PluginWorkbench space spaceModeSwitch={modeSwitch} />);
+  expect(screen.getByRole('textbox', { name: 'Prompt' })).toBe(prompt);
+  expect(screen.getByRole('combobox')).toHaveTextContent('Second');
+  expect(screen.getByTestId('media-images').textContent).toBe('reference.png');
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: /生成|generate/i }));
+  fireEvent.click(screen.getByText('confirm generation'));
+  const submission = vi.mocked(startPluginJob).mock.calls[0][0];
+  expect(submission.job.prompt).toBe(skill.promptTemplate);
+  expect(submission.job.model).toBe('model-b');
+  expect(submission.job.pluginId).toBe('second');
+  expect(submission.parallelCount).toBe(3);
+  expect(submission.items.map(item => item.file.name)).toEqual(['reference.png']);
+});
+
+it('keeps mode switching and plugin settings reachable when no video plugin is installed', async () => {
+  const original = getPluginRegistrySnapshot();
+  const empty = { ...original, plugins: [] };
+  vi.mocked(getPluginRegistrySnapshot).mockReturnValue(empty);
+  vi.mocked(getPluginRegistryServerSnapshot).mockReturnValue(empty);
+  try {
+    const configure = vi.fn();
+    render(<PluginWorkbench space spaceModeSwitch={<button type="button">Image mode</button>} onConfigureCredential={configure} />);
+    expect(screen.getByRole('button', { name: 'Image mode' })).toBeTruthy();
+    const settings = await screen.findByRole('button', { name: /打开插件设置|Open plugin settings/ });
+    fireEvent.click(settings);
+    expect(configure).toHaveBeenCalledOnce();
+    act(() => setLocale('en'));
+    expect(screen.getByRole('heading', { name: 'What video would you like to create?' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open plugin settings' })).toBeTruthy();
+  } finally {
+    cleanup();
+    setLocale('zh-CN');
+    vi.mocked(getPluginRegistrySnapshot).mockReturnValue(original);
+    vi.mocked(getPluginRegistryServerSnapshot).mockReturnValue(original);
+  }
 });

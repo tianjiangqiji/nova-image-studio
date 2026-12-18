@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentChatWorkspace } from '../AgentChatWorkspace';
 
@@ -58,5 +58,19 @@ describe('AgentChatWorkspace Header', () => {
     expect(screen.getByTitle('思考程度（越高越慢，推理更充分）')).toBeInTheDocument();
     expect(screen.getByText('跟随默认 · GPT')).toBeInTheDocument();
     expect(screen.getByText('思考：中')).toBeInTheDocument();
+  });
+
+  it('renders the space composer and inserts a skill prompt while retaining model controls', () => {
+    render(<AgentChatWorkspace activeSessionId="draft" space spaceModeSwitch={<button>图片创作</button>} />);
+
+    expect(screen.getByRole('heading', { name: '今天想要创作什么？' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '图片创作' })).toBeInTheDocument();
+    expect(screen.getByTitle('选择 Agent 使用的文本模型')).toBeInTheDocument();
+    const skill = screen.getByRole('heading', { name: '产品主视觉' }).closest('article')!;
+    fireEvent.click(within(skill).getByRole('button', { name: '使用' }));
+    expect(screen.getByRole('textbox')).toHaveTextContent('以{{product}}为主体');
+    expect(skill).toHaveAttribute('data-selected', 'true');
+    fireEvent.click(screen.getByTitle('提示词工程与上下文工程'));
+    expect(screen.getByRole('complementary', { name: '工程面板' })).toBeInTheDocument();
   });
 });

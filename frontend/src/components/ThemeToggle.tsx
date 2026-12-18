@@ -34,7 +34,7 @@ function applyTheme(newTheme: Theme) {
   }
 }
 
-export function ThemeToggle() {
+export function ThemeToggle({ space = false }: { space?: boolean }) {
   const { t } = useI18n();
   const [theme, setTheme] = useState<Theme>('system');
   const [mounted, setMounted] = useState(false);
@@ -87,7 +87,7 @@ export function ThemeToggle() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-0 px-2 sm:gap-2 sm:px-3")}
+        className={space ? 'nova-icon-btn' : cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-0 px-2 sm:gap-2 sm:px-3")}
         title={t('theme.title', { label: currentLabel })}
         aria-label={t('theme.toggle')}
       >

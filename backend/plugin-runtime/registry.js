@@ -263,7 +263,7 @@ function describeForClient(plugin) {
 function describeRegistryForClient() {
   const state = ensureLoaded();
   return {
-    plugins: Array.from(state.plugins.values()).map(describeForClient),
+    plugins: listPlugins().map(describeForClient),
     failures: state.failures.slice(),
     loadedAt: new Date(state.loadedAt).toISOString(),
     pluginsDir: getPluginsDir(),

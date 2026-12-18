@@ -1,0 +1,66 @@
+.canvas-space-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--background);
+}
+
+.canvas-space-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.canvas-space-agent {
+  position: relative;
+  display: flex;
+  width: min(var(--canvas-agent-width, 400px), 45%);
+  min-width: 320px;
+  min-height: 0;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+}
+
+.canvas-space-agent[hidden] {
+  display: none;
+}
+
+.canvas-space-agent-resize {
+  position: absolute;
+  z-index: 20;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.canvas-space-agent-resize:hover,
+.canvas-space-agent-resize:focus-visible {
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
+@media (max-width: 1023px) {
+  .canvas-space-shell {
+    flex-direction: column;
+  }
+
+  .canvas-space-agent {
+    width: 100%;
+    min-width: 0;
+    max-height: 45vh;
+    flex: 0 1 45vh;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .canvas-space-agent-resize {
+    display: none;
+  }
+}

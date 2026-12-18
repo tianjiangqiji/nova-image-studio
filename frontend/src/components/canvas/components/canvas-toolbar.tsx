@@ -13,6 +13,7 @@ import type { CanvasArrangeMode } from "../utils/canvas-layout";
 import { CanvasTooltip } from "./canvas-ui";
 
 type CanvasToolbarProps = {
+  className?: string;
   selectedCount: number;
   nodeCount: number;
   selectedConfigCount: number;
@@ -43,6 +44,7 @@ type CanvasToolbarProps = {
 };
 
 export function CanvasToolbar({
+  className,
   selectedCount,
   nodeCount,
   selectedConfigCount,
@@ -76,7 +78,7 @@ export function CanvasToolbar({
     // 定位用 -translate-x-1/2（Tailwind v4 走独立的 translate 属性），与 animate-in 的 transform 关键帧互不覆盖
     <div
       data-canvas-no-zoom
-      className="absolute top-4 left-1/2 z-50 flex -translate-x-1/2 animate-in items-center gap-1 rounded-2xl border border-border bg-card/95 px-2 py-1.5 shadow-lg duration-200 fade-in-0 slide-in-from-top-2 backdrop-blur transition-shadow hover:shadow-xl"
+      className={cn("absolute top-4 left-1/2 z-50 flex -translate-x-1/2 animate-in items-center gap-1 rounded-2xl border border-border bg-card/95 px-2 py-1.5 shadow-lg duration-200 fade-in-0 slide-in-from-top-2 backdrop-blur transition-shadow hover:shadow-xl", className)}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <Segmented

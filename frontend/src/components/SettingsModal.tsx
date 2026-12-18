@@ -69,8 +69,7 @@ import {
 import { syncDynamicModelExports } from '@/lib/gemini-config';
 import { exportAllData, importAllData, downloadBlob, generateBackupFilename, type BackupProgress as BackupProgressType } from '@/lib/backup-utils';
 import { checkModelsAvailability, type ModelStatus } from '@/lib/ccode-task-client';
-import { hasAnyApiKey } from '@/lib/settings-storage';
-import { BA_RANDOM_URL, BING_WALLPAPER_URL } from '@/lib/constants';
+import { hasAnyApiKey, type UiMode } from '@/lib/settings-storage';
 import { PROMPT_DATA_SOURCES, getPromptSourceLabel } from '@/lib/prompt-gallery-data';
 import { useI18n } from '@/lib/i18n';
 
@@ -88,6 +87,8 @@ interface SettingsModalProps {
   onApiKeyChange?: (hasKey: boolean) => void;
   /** 打开时默认停在哪一页，缺省「模型配置」 */
   initialTab?: SettingsTab;
+  uiMode?: UiMode;
+  onUiModeChange?: (mode: UiMode) => void;
 }
 
 function isCompleteImageModel(model: ImageModelConfig): boolean {
@@ -142,8 +143,10 @@ function normalizeDefaults(
   };
 }
 
-export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'models' }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'models', uiMode, onUiModeChange }: SettingsModalProps) {
   const { locale, t } = useI18n();
+  const space = uiMode === 'space';
+  const tabClass = space ? 'nova-nav-item' : SETTINGS_TAB_CLASS;
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   // 每次打开都回到调用方指定的那一页：从「插件凭据未配置」的提示条点进来要直达插件页。
   // 用「渲染期按 prop 变化调整 state」而不是 effect，避免先渲染出模型页再跳一帧。
@@ -450,33 +453,52 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
         }
       }
     }}>
-      <DialogContent className="flex max-h-[100dvh] flex-col overflow-hidden p-0 pt-0 gap-0 sm:max-h-[92vh] sm:max-w-[min(82rem,calc(100vw-2rem))]">
-        <DialogHeader className="p-4 pb-3">
-          <div className="flex items-center gap-2">
-            <Settings className="w-5 h-5 text-muted-foreground" />
-            <DialogTitle>{t('settings.title')}</DialogTitle>
+      <DialogContent
+        className={space
+          ? 'space-settings gap-0 overflow-hidden p-0 sm:h-[min(780px,90dvh)] sm:max-w-[min(80rem,calc(100vw-2rem))] sm:rounded-3xl'
+          : 'flex max-h-[100dvh] flex-col overflow-hidden p-0 pt-0 gap-0 sm:max-h-[92vh] sm:max-w-[min(82rem,calc(100vw-2rem))]'}
+        overlayClassName={space ? 'bg-black/40 backdrop-blur-sm' : undefined}
+      >
+        <DialogHeader className={space ? 'contents' : 'p-4 pb-3'}>
+          <div className={space ? 'space-settings-title' : 'flex items-center gap-2'}>
+            {!space && <Settings className="w-5 h-5 text-muted-foreground" />}
+            <DialogTitle className={space ? 'text-lg font-semibold' : undefined}>{t('settings.title')}</DialogTitle>
           </div>
+          {onUiModeChange && (
+            <div className={space ? 'space-settings-mode' : 'mt-1 flex items-center justify-between'}>
+              <span className="text-xs text-muted-foreground">{t('space.interface')}</span>
+              <div className="flex rounded-xl bg-muted p-1" role="group" aria-label={t('space.interface')}>
+                {(['space', 'classic'] as const).map(mode => (
+                  <button key={mode} type="button" aria-pressed={mode === uiMode} disabled={isBackupActive}
+                    onClick={() => onUiModeChange(mode)}
+                    className="flex-auto rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm">
+                    {t(mode === 'space' ? 'space.modern' : 'space.classic')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={value => setTab(value as SettingsTab)} className="min-h-0 flex-1 gap-0">
-          <TabsList className="w-full shrink-0 flex-wrap justify-start rounded-none border-b bg-transparent h-auto p-0">
-            <TabsTrigger value="models" className={SETTINGS_TAB_CLASS}>
+        <Tabs value={tab} onValueChange={value => setTab(value as SettingsTab)} className={space ? 'contents' : 'min-h-0 flex-1 gap-0'}>
+          <TabsList className={space ? 'space-settings-nav' : 'w-full shrink-0 flex-wrap justify-start rounded-none border-b bg-transparent h-auto p-0'}>
+            <TabsTrigger value="models" className={tabClass}>
               <ImageIcon className="w-4 h-4" />
               {t('settings.tabModels')}
             </TabsTrigger>
-            <TabsTrigger value="defaults" className={SETTINGS_TAB_CLASS}>
+            <TabsTrigger value="defaults" className={tabClass}>
               <SlidersHorizontal className="w-4 h-4" />
               {t('settings.tabDefaults')}
             </TabsTrigger>
-            <TabsTrigger value="plugins" className={SETTINGS_TAB_CLASS}>
+            <TabsTrigger value="plugins" className={tabClass}>
               <Package className="w-4 h-4" />
               {t('settings.tabPlugins')}
             </TabsTrigger>
-            <TabsTrigger value="backup" className={SETTINGS_TAB_CLASS}>
+            <TabsTrigger value="backup" className={tabClass}>
               <Database className="w-4 h-4" />
               {t('settings.tabBackup')}
             </TabsTrigger>
-            <TabsTrigger value="about" className={SETTINGS_TAB_CLASS}>
+            <TabsTrigger value="about" className={tabClass}>
               <Info className="w-4 h-4" />
               {t('settings.tabAbout')}
             </TabsTrigger>
@@ -666,6 +688,23 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                 </a>
               </p>
 
+              <section className="space-y-3 rounded-2xl border p-4">
+                <h4 className="font-semibold">{t('space.sponsors')}</h4>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {[
+                    ['88API', 'https://88api.net/register?aff=90gU'],
+                    [locale === 'zh-CN' ? 'Infistar 无限星河AI' : 'Infistar', 'https://www.infistar.cc/register?aff=KB2QKELD&ref_source=link'],
+                    ['OrcaRouter', 'https://www.orcarouter.ai/ref/ref_e5d3f1237deee083dd71'],
+                    [locale === 'zh-CN' ? '模真真 Mozhenzhen' : 'Mozhenzhen', 'https://mozhenzhen.com/go/nova-image-studio'],
+                  ].map(([name, url]) => (
+                    <a key={url} href={url} target="_blank" rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 rounded-xl bg-muted/60 px-3 py-2.5 hover:bg-muted">
+                      {name}<ExternalLink className="size-3.5 text-muted-foreground" />
+                    </a>
+                  ))}
+                </div>
+              </section>
+
               <details className="group rounded-lg bg-muted/50 p-3">
                 <summary className="flex cursor-pointer select-none items-center gap-2 font-medium">
                   <span className="text-[10px] opacity-60 transition-transform group-open:rotate-90">▶</span>
@@ -695,18 +734,6 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                         </li>
                       ))}
                     </ul>
-                  </li>
-                  <li>
-                    <span className="text-foreground">{t('settings.aboutRandomBa')}</span> -{' '}
-                    <a href={BA_RANDOM_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-                      img.catcdn.cn <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </li>
-                  <li>
-                    <span className="text-foreground">{t('settings.aboutRandomBing')}</span> -{' '}
-                    <a href={BING_WALLPAPER_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-                      bing.img.run <ExternalLink className="w-3 h-3" />
-                    </a>
                   </li>
                 </ul>
               </details>

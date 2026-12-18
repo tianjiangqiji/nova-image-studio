@@ -19,6 +19,7 @@ export interface AgentMessage {
   id: string;
   role: AgentMessageRole;
   text: string;
+  videoContext?: string;
   drawRequest?: DrawTurnRequest;
   drawArtifact?: DrawArtifact | null;
   drawAsk?: { question: string; options: string[] };
@@ -36,6 +37,14 @@ export interface AgentMessage {
   /** 该消息是否使用了联网搜索 */
   webSearchUsed?: boolean;
   createdAt: number;
+}
+
+export function withAgentVideoContext(message: AgentMessage): AgentMessage {
+  if (!message.videoContext) return message;
+  return {
+    ...message,
+    text: `${message.text}\n\n[Video attachment analysis — sampled visual evidence, audio unavailable]\n${message.videoContext}\n[/Video attachment analysis]`,
+  };
 }
 
 export type AgentImageSource = 'uploaded' | 'asset' | 'generated';

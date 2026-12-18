@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionSwitcher } from '../SessionSwitcher';
+import { AGENT_SESSIONS_UPDATED_EVENT } from '@/lib/agent-sessions';
 
 const sessionApi = vi.hoisted(() => ({
   listAgentSessions: vi.fn(),
@@ -12,7 +13,10 @@ const contextStore = vi.hoisted(() => ({
   deleteAgentSessionDatabase: vi.fn(),
 }));
 
-vi.mock('@/lib/agent-sessions', () => sessionApi);
+vi.mock('@/lib/agent-sessions', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/agent-sessions')>(),
+  ...sessionApi,
+}));
 vi.mock('@/lib/agent-context-store', () => contextStore);
 
 const defaultSession = { id: 'default', name: '默认会话' };
@@ -47,6 +51,16 @@ describe('SessionSwitcher sidebar', () => {
     expect(onSessionChange).toHaveBeenCalledWith('design');
     expect(screen.getByRole('button', { name: '默认会话' })).toHaveAttribute('aria-current', 'true');
     await waitFor(() => expect(onSessionChange).toHaveBeenCalledTimes(1));
+  });
+
+  it('refreshes history when a draft conversation is materialized elsewhere', () => {
+    render(<SessionSwitcher activeSessionId="draft-id" onSessionChange={vi.fn()} />);
+
+    const draft = { id: 'draft-id', name: '新创作' };
+    sessionApi.listAgentSessions.mockReturnValue([defaultSession, designSession, draft]);
+    act(() => window.dispatchEvent(new Event(AGENT_SESSIONS_UPDATED_EVENT)));
+
+    expect(screen.getByRole('button', { name: draft.name })).toHaveAttribute('aria-current', 'true');
   });
 
   it('creates a named session, refreshes the list, and switches into it', async () => {

@@ -10,13 +10,14 @@ import type { MediaKind } from '@/lib/plugin-schema';
 interface MediaLimitsPopoverProps {
   kind: MediaKind;
   className?: string;
+  hint?: string;
 }
 
 /**
  * 素材格式/体积说明。用小按钮承载详情而不是把三类限制全写进正文——
  * 参考区本来就挤，铺开写会很乱。
  */
-export function MediaLimitsPopover({ kind, className }: MediaLimitsPopoverProps) {
+export function MediaLimitsPopover({ kind, className, hint }: MediaLimitsPopoverProps) {
   const { t } = useI18n();
   const config = getMediaConfig(kind);
 
@@ -36,6 +37,7 @@ export function MediaLimitsPopover({ kind, className }: MediaLimitsPopoverProps)
       <PopoverContent className="w-64 p-3" align="start">
         <div className="space-y-2 text-[11px] leading-relaxed">
           <p className="text-xs font-medium text-foreground">{t('plugins.mediaLimits.title', { label: config.label })}</p>
+          {hint && <p>{hint}</p>}
           <div className="flex flex-wrap gap-1">
             {config.extensions.map(ext => (
               <span key={ext} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">

@@ -2,6 +2,7 @@
 
 import { useRef } from 'react';
 import { Film, Image as ImageIcon, Loader2, Mic, Music, Plus, Upload, Video, X } from 'lucide-react';
+import { ReferenceImagePicker } from '@/components/AttachmentChips';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -37,6 +38,8 @@ interface SchemaMediaFieldProps {
   required: boolean;
   items: PendingMedia[];
   busy: boolean;
+  compact?: boolean;
+  onImport?: () => void;
   onPick: (files: File[]) => void;
   onRemove: (index: number) => void;
 }
@@ -56,6 +59,8 @@ export function SchemaMediaField({
   required,
   items,
   busy,
+  compact = false,
+  onImport,
   onPick,
   onRemove,
 }: SchemaMediaFieldProps) {
@@ -69,6 +74,14 @@ export function SchemaMediaField({
   const label = field.label || field.key;
   const hint = required && field.requiredHint ? field.requiredHint : field.hint;
   const style = field.style || 'thumbnail';
+  const disabled = busy || items.length >= maxCount;
+  const attachment = (
+    <>
+      {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5" />}
+      {label} {items.length}/{maxCount}
+      {required && items.length === 0 && <span className="text-destructive">*</span>}
+    </>
+  );
 
   const fileInput = (
     <input
@@ -115,16 +128,29 @@ export function SchemaMediaField({
   return (
     <div
       className={cn(
-        'space-y-1.5 rounded-xl border border-dashed p-2 transition-colors',
-        drop.isDragOver ? 'border-primary bg-primary/10' : 'border-transparent',
+        compact ? 'contents' : 'space-y-1.5 rounded-xl border border-dashed p-2 transition-colors',
+        !compact && (drop.isDragOver ? 'border-primary bg-primary/10' : 'border-transparent'),
       )}
       {...drop.dropProps}
     >
-      {header}
+      {compact ? (
+        <div className={cn('inline-flex max-w-full items-center gap-0.5 rounded-full', drop.isDragOver && 'bg-primary/10 ring-1 ring-primary')}>
+          {onImport ? (
+            <ReferenceImagePicker disabled={disabled} onUpload={() => inputRef.current?.click()} onOpenLibrary={onImport}>
+              {attachment}
+            </ReferenceImagePicker>
+          ) : (
+            <button type="button" className="studio-attach-pill" disabled={disabled} onClick={() => inputRef.current?.click()} title={hint || label}>
+              {attachment}
+            </button>
+          )}
+          <MediaLimitsPopover kind={kind} hint={hint} />
+        </div>
+      ) : header}
       {fileInput}
 
-      {style === 'chip' ? (
-        <div className="flex flex-wrap gap-2">
+      {compact && !items.length ? null : style === 'chip' ? (
+        <div className={cn('flex max-w-full flex-wrap gap-2', compact && 'order-last')}>
           {/* 显示真实文件名与体积，提交前用户能核对选的是不是那一份 */}
           {items.map((item, index) => (
             <div
@@ -145,12 +171,12 @@ export function SchemaMediaField({
               </button>
             </div>
           ))}
-          {items.length === 0 && (
+          {!compact && items.length === 0 && (
             <div className="text-[11px] text-muted-foreground">{t('plugins.mediaField.emptyChip', { label })}</div>
           )}
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className={cn('flex flex-wrap gap-2', compact && 'order-last')}>
           {items.map((item, index) => (
             <div
               key={item.id}
@@ -175,7 +201,7 @@ export function SchemaMediaField({
               </button>
             </div>
           ))}
-          {items.length < maxCount && (
+          {!compact && items.length < maxCount && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -199,7 +225,7 @@ export function SchemaMediaField({
         </div>
       )}
 
-      {hint && style !== 'frame' && (
+      {hint && !compact && style !== 'frame' && (
         <p className={cn('text-[11px] leading-relaxed', required ? 'text-destructive/90' : 'text-muted-foreground')}>
           {hint}
         </p>

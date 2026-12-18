@@ -51,13 +51,14 @@ interface GenerationParamsBarProps {
   onChange: (patch: Partial<GenerationParamsValue>) => void;
   size?: ButtonSize;
   className?: string;
+  space?: boolean;
 }
 
 /**
  * 共享的「模型 + 生成参数」控件条（自宿主 TextToImageForm 抽取）。受控：对外只发最终 patch，
  * 模型/分辨率联动级联在内部完成。文生图与无限画布编排节点共用，保证展示一致并支持自定义分辨率。
  */
-export function GenerationParamsBar({ value, onChange, size = 'xs', className }: GenerationParamsBarProps) {
+export function GenerationParamsBar({ value, onChange, size = 'xs', className, space = false }: GenerationParamsBarProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t } = useI18n();
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
@@ -137,11 +138,11 @@ export function GenerationParamsBar({ value, onChange, size = 'xs', className }:
   };
 
   return (
-    <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
+    <div className={cn('flex flex-wrap items-center gap-1.5', space && 'min-w-0', className)}>
       {/* 模型选择 */}
       <Popover modal={false} open={modelPopoverOpen} onOpenChange={setModelPopoverOpen}>
         <PopoverTrigger
-          className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1')}
+          className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1', space && 'sm:max-w-[22rem] max-w-[16rem]')}
           title={MODEL_OPTIONS.find(o => o.value === model)?.label || t('params.selectModel')}
         >
           <Sparkles className="h-3 w-3 shrink-0" />

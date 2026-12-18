@@ -1,41 +1,55 @@
-# Nova Studio
-
 <div align="center">
 
-**English** · [简体中文](README.zh-CN.md)
+<img src="frontend/public/icon-192.png" width="76" alt="Nova Studio">
 
-**Self-hosted AI video/image generation workbench · bring your own models · multi-mode · PWA · live task updates**
+# Nova Studio
 
-[![Version](https://img.shields.io/badge/version-v4.0.2-blue.svg)](https://github.com)
-[![License](https://img.shields.io/badge/license-AGPL--3.0-green.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
-[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev)
+**Turn an idea into a storyboard, a video, or a talking avatar.**
+
+Self-hosted AI workspace · Your choice of models and providers · English and 简体中文 · Installable PWA
+
+[![Nova Studio 5.0.0](https://img.shields.io/badge/Nova_Studio-5.0.0-16834c?style=flat-square)](package.json)
+[![AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-303238?style=flat-square)](LICENSE)
+[![Plugins](https://img.shields.io/badge/Plugins-Official_collection-7454e8?style=flat-square)](https://github.com/tianjiangqiji/nova-studio-plugins)
+
+**English** · [简体中文](README.zh-CN.md)　｜　[Quick start](#start) · [Tour](#tour) · [Deployment](#deploy) · [Build a plugin](docs/plugins/)
+
+![The Nova Studio 5.0 workspace with creation modes, recent projects and skills](docs/images/v5/home-en.png)
 
 </div>
 
----
+## Upgrading from 4.x
 
-## 📖 Overview
+On your first visit to 5.0.0, choose **Try the new workspace** or **Return to Classic**. Switch anytime in **Settings → Workspace layout**. The browser remembers your choice. Both layouts use the same chats, assets, history, and model settings. Keep the same browser and site address, or export a backup before changing browsers, hosts, or ports.
 
-Nova Studio is an AI video/image generation workbench for individuals and small teams. The frontend is a Next.js 16 + React 19 static export (PWA); the backend is a small Node.js service (`server.js` + SQLite + WebSocket) that schedules tasks and proxies generation APIs.
+| Goal | Where to start |
+| --- | --- |
+| Plan a sequence | Switch between Agent, Image, and Video in **Create**. Pick a skill, then fill in your product, setting, or style. |
+| Make a talking avatar | Open **Avatar**, choose a portrait, and write a script or ask AI for a draft. Record, upload, or synthesize speech when the selected model supports it. |
+| Resume a project | Search **All projects** for a chat, image, video, canvas, or avatar. Open a card to return to its workspace. |
+| Reuse your work | Pick references from **Assets**, connect nodes in **Canvas**, or open **More** for UI design, reverse prompting, and GIFs. |
 
-**What the open-source edition gives you:**
+<a id="start"></a>
 
-- **Image models** and text models are configured separately, each with its own API key and base URL
-- You define the model list and endpoints yourself; the backend routes by protocol and passes your parameters through
-- For MiniMax H3 text-to-image, add an image model in Settings with the compatible image protocol, a MiniMax API key, and the regional base URL (`https://api.minimax.io` or `https://api.minimax.cn`). Enter `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` as the model ID.
-- For ImagineArt text-to-image, pick the ImagineArt 2.0 preset (or add an image model with the compatible image protocol, an ImagineArt API key, and base URL `https://api.imagine.art`). `imagineart-2.0`, `imagineart-1.5-pro`, and `imagineart-1.5` work; generation is submit-and-poll, and reference-image editing is not wired up yet.
-- All client configuration lives in the browser's localStorage
-- Text models support Google (`generateContent`) and OpenAI (Responses protocol)
-- **Bilingual UI (English / 简体中文)**: automatically detects system language on first startup (`zh*` → Simplified Chinese, all others → English), with a 1-click switcher directly in the workspace header/sidebar (no Settings menu required) and dedicated dictionaries under `frontend/src/locales/`
-- **Video generation is fully plugin-based**: the host ships no upstream video protocol at all — capability comes from plugin packs (with optional per-plugin `locales/<locale>.json` packs)
+## Quick start
 
-> Current version: **v4.0.2**
+Run these commands in a fresh checkout with Node.js 22.19+ and npm. Skip the plugin checkout if you only need text and images.
 
-## 📚 Documentation
+```sh
+npm ci
+npm run install:all
+git clone --depth 1 https://github.com/tianjiangqiji/nova-studio-plugins.git backend/plugins
+npm run dev
+```
 
-Everything lives under [`docs/`](docs/). The plugin protocol docs are written in Chinese.
+Open <http://localhost:3000>. In **Settings**, add a provider and choose your default text and image models. Enter video credentials separately under **Plugins**. Avatars need a video plugin that accepts reference images. Audio-driven animation also requires an audio input. Speech synthesis has its own configuration.
+
+Keep existing data volumes and plugin directories when upgrading. For containers, see [Docker Compose](#deploy).
+
+<details>
+<summary><strong>Plugin development and troubleshooting</strong></summary>
+
+The plugin protocol guides are in Chinese.
 
 | I want to… | Go here |
 | --- | --- |
@@ -47,6 +61,9 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
 | Debug a plugin that won't load / a failing task | [docs/plugins/errors.md](docs/plugins/errors.md) |
 | Copy a known-good pattern | [docs/plugins/cookbook.md](docs/plugins/cookbook.md) |
 | Understand the task lifecycle | [docs/plugins/lifecycle.md](docs/plugins/lifecycle.md) |
+| Configure native GIF and SVG output | [GPT Image 2.6 guide](docs/2026-11-11-gpt-image-2.6-native-output.md) |
+
+</details>
 
 ## ❤️ Sponsors & Supporters
 
@@ -97,21 +114,33 @@ Everything lives under [`docs/`](docs/). The plugin protocol docs are written in
 
 ---
 
-## 🖼️ UI Preview
+<a id="tour"></a>
 
-### Image workbench
+## Workspace tour
 
-| Wide | Narrow | Mobile |
-|:---:|:---:|:---:|
-| ![wide](docs/images/生图工作台宽屏.png) | ![narrow](docs/images/生图工作台窄屏.png) | ![mobile](docs/images/生图工作台手机版.png) |
-
-### Video workbench (plugin-driven)
-
-The whole left-hand form is rendered from the plugin's `ui.schema.json` — tiers, resolutions, durations and media slots are all declared by the plugin; the host knows nothing about any specific upstream. Credentials are filled in per plugin under Settings → Plugins.
-
-| Workbench | Settings → Plugins |
+| Image creation | Plugin-powered video |
 |:---:|:---:|
-| ![video workbench](docs/images/视频工作台.png) | ![settings plugins](docs/images/设置-插件.png) |
+| ![Image workspace](docs/images/v5/image-en.png) | ![Video workspace](docs/images/v5/video-en.png) |
+| **Talking avatars** | **All projects** |
+| ![Avatar workspace](docs/images/v5/avatar-en.png) | ![Browse projects by type](docs/images/v5/projects-en.png) |
+| **Canvas Agent** | **Plugins** |
+| ![A storyboard with four image nodes and Canvas Agent](docs/images/v5/canvas-editor-en.png) | ![Provider and plugin settings](docs/images/v5/plugins-en.png) |
+
+<details>
+<summary><strong>Welcome screen, Classic layout, saved projects, and mobile</strong></summary>
+
+| Choose a layout | Classic |
+|:---:|:---:|
+| ![Welcome screen](docs/images/v5/welcome-en.png) | ![Classic workspace](docs/images/v5/classic-en.png) |
+| **Reuse image settings** | **Recent canvases** |
+| ![Image preview and prompt](docs/images/v5/image-stage-en.png) | ![Canvas project library](docs/images/v5/canvas-en.png) |
+
+<p align="center"><img src="docs/images/v5/mobile-en.png" width="320" alt="Nova Studio on mobile"></p>
+
+</details>
+
+<details>
+<summary><strong>Classic examples · UI design, Agent, GIFs, and assets</strong></summary>
 
 ### UI design mode (image slicing + web reproduction)
 
@@ -151,30 +180,39 @@ Starting from one UI mockup: AI auto-slices it → you adjust in the slice edito
 
 ---
 
-## ✨ Features
+</details>
 
-### Seven working modes
+## Workspace and plugins
+
+<details>
+<summary><strong>Features, plugin customization, and project layout</strong></summary>
+
+### Working modes
 
 | Mode | Entry point | Summary |
 | --- | --- | --- |
-| 🎨 Text to image | `TextToImageForm` | Generate from a text prompt, multiple images in parallel |
-| 🖼️ Image to image | `ImageToImageForm` | Upload references to edit / convert / restyle |
+| 🎨 Text to image | `ImageGenerationWorkbench` | Generate multiple images in parallel from a text prompt |
+| 🖼️ Image to image | `ImageGenerationWorkbench` | Upload references to edit, convert, or restyle images |
 | 🤖 Agent | `AgentChatWorkspace` | Conversational entry for image proposals, SVG and pixel art (static or animated), GIFs, reverse prompts, prompt gallery, video and assets. Drawing has live previews and export, other workflows reuse the original workbenches and confirmation dialogs, and canvas/slicing open their full editors with a return to the conversation. Choose a configured text model and its supported reasoning levels, with context compaction |
 | ✂️ UI design mode | `SliceWorkspace` | UI mockup → slice assets → web reproduction (wide screens only, see below) |
 | 🔍 Reverse prompt | `ReversePromptForm` | Upload an image and stream back a prompt (any configured text model) |
 | 🎬 GIF generation | `GifGenerationWorkspace` | Multi-frame generation + grid assembly, GIF encoded in-browser (`gifenc`) |
 | 🎥 Video workbench | `PluginWorkbench` | Powered by **video plugins**; the host ships no upstream protocol (see below) |
+| Talking avatars | `DigitalHumanWorkspace` | Manage portraits, draft a script, record or synthesize speech, and submit a video job through a compatible plugin |
+| Infinite canvas | `CanvasWorkspace` | Arrange text, images, and video, or ask Canvas Agent to create, connect, and lay out nodes |
+
+When you ask Agent about a video, the browser samples up to eight frames per clip for a vision model to analyze. This feature does not transcribe audio.
 
 ### Video workbench & built-in providers (plugin-based)
 
-Neither upstream video protocols nor built-in sponsor lists are hardcoded into the host core. Tabs, task queue, history, media upload, built-in provider onboarding, and form rendering are provided by the host; packages come in three forms: **single-file provider (`manifest.json` only for text/image)**, **two-file JS driver (`manifest.json` + `index.js`, optional `ui.schema.json`)**, or **classic 3-JSON declarative**:
+The host handles queues, history, uploads, and forms. Plugins declare provider protocols, models, parameters, and sponsor information. Text and image providers can ship a single `manifest.json`. Video plugins can use a JavaScript driver or a declarative three-file configuration.
 
 - **Installation**: an admin drops the plugin directory into `backend/plugins/`, then restarts the backend (or clicks "Reload" in Settings)
-- **Capability routing**: packs declaring only `text` / `image` appear strictly under **Built-in Providers** (`内置供应商`) in Settings → Models with no extra Key field in Settings → Plugins; packs including `video` (e.g. `["text", "image", "video"]`) support Model Settings for text/image while keeping the Video API Key in Settings → Plugins
+- **Provider credentials** belong in **Settings → Providers** for text and image models. Plugins that support `video` also have a separate video API key field in **Settings → Plugins**.
 - **Egress must be declared**: any host outside `permissions.hosts`, plus every private/loopback address, is refused
 - **Credentials & URL lock**: API keys are stored locally in the user's browser; whenever `credential.defaultBaseUrl` is set, **Base URL editing is disabled by default** unless `manifest.json` opts in with `baseUrlEditable: true` (or locked globally via `NOVA_LOCK_PROVIDERS=true`)
 - **The settings page is read-only**: it lists what is installed and why a pack failed to load; installing and removing plugins requires server access
-- **Built-in reference packages**: `backend/plugins/ccode/` (Ccode API unified pack — text/image presets & rules, Seedance 2 / Seedance 2.5 / MiniMax H3 25 video models, plus [`locales/en.json`](backend/plugins/ccode/locales/en.json)) and `backend/plugins/orcarouter/` (single-file provider pack + [`locales/en.json`](backend/plugins/orcarouter/locales/en.json))
+- **Examples** include [Ccode](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/ccode) for text, image, and video, and [OrcaRouter](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/orcarouter) for a single-file provider.
 - **Result URLs pass through untouched**: no domain rewriting, the video link is exactly what the upstream returned
 
 #### Customizing built-in providers & plugins (`manifest.json`)
@@ -203,14 +241,14 @@ Inside `backend/plugins/<id>/manifest.json`, you can customize both UI cards in 
 5. **Per-plugin translations (`locales/<locale>.json`)**:
    - Place translation files inside each plugin folder at `backend/plugins/<id>/locales/<locale>.json` (e.g., `en.json`, `zh-CN.json`) rather than modifying host dictionaries; see [docs/plugins/manifest.md](docs/plugins/manifest.md#插件多语言localeslocalejson)
    - Supports `name`, `description`, `credential.label`, `sponsor`, `provider.presetModels`, `models`, and `uiSchema` (`modelSelector` facets/options, fields, and prompt presets); missing keys fall back to `manifest.json` / `ui.schema.json`
-   - Reference implementations: [`backend/plugins/ccode/locales/en.json`](backend/plugins/ccode/locales/en.json) and [`backend/plugins/orcarouter/locales/en.json`](backend/plugins/orcarouter/locales/en.json)
+   - See the English language files for [Ccode](https://github.com/tianjiangqiji/nova-studio-plugins/blob/main/ccode/locales/en.json) and [OrcaRouter](https://github.com/tianjiangqiji/nova-studio-plugins/blob/main/orcarouter/locales/en.json).
 6. **Local verification**: run `npm run plugins:verify <id>` under `backend/` (validates schemas, `locales/*.json`, and offline `fixtures/` without an API key)
 
 📦 **Official plugin collection: [nova-studio-plugins](https://github.com/tianjiangqiji/nova-studio-plugins)**
 — includes the single-file [`_template-provider/`](https://github.com/tianjiangqiji/nova-studio-plugins/tree/main/_template-provider) and video template `_template-video/`, and can be cloned straight into `backend/plugins/`:
 
 ```bash
-cd backend/plugins && git clone https://github.com/tianjiangqiji/nova-studio-plugins.git .
+git clone https://github.com/tianjiangqiji/nova-studio-plugins.git backend/plugins
 ```
 
 👉 **Writing your own plugin (or having an AI write it): [docs/plugins/](docs/plugins/)**
@@ -248,6 +286,8 @@ Content is maintained in `backend/prompts.json`, with profanity filtering via `b
 Nova Studio is built around **user-defined models**:
 
 - **Per-model configuration**: every image and text model stores its own protocol, display name, model ID, API key and base URL
+- For MiniMax H3 text-to-image, add an image model in Settings with the compatible image protocol, a MiniMax API key, and the regional base URL (`https://api.minimax.io` or `https://api.minimax.cn`). Enter `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` as the model ID.
+- For ImagineArt text-to-image, pick the ImagineArt 2.0 preset (or add an image model with the compatible image protocol, an ImagineArt API key, and base URL `https://api.imagine.art`). `imagineart-2.0`, `imagineart-1.5-pro`, and `imagineart-1.5` work; generation is submit-and-poll, and reference-image editing is not wired up yet.
 - **Image models**: add, edit and delete freely; set protocol, display name, model ID, max reference images and max resolution
 - **Image 2 extra parameters**: shown for OpenAI image models only — transparent background, quality and style controls are on by default and can be turned off
 - **Text models**: freely extensible, compatible with Gemini and OpenAI Responses
@@ -272,11 +312,11 @@ Nova Studio is built around **user-defined models**:
 - Persistent task history (IndexedDB / localStorage)
 - One-click backup / restore (`JSZip` over localStorage + IndexedDB; incompatible legacy config is skipped and the rest still restores)
 - Lazy-loaded history images (`@tanstack/react-virtual`)
-- Random wallpapers, toasts, confirmation dialogs
+- Toast notifications and confirmation dialogs
 
 ---
 
-## 📁 Project layout
+### Project layout
 
 ```text
 nova-image-studio/
@@ -320,7 +360,7 @@ nova-image-studio/
 ├── scripts/
 │   ├── pack.js               # packaging: build + collect into out.zip
 │   └── generate-icons.js     # generate PWA icons
-├── package.json              # npm workspaces root
+├── package.json              # Install, build, and start scripts
 ├── LICENSE                   # AGPL-3.0
 └── README.md
 ```
@@ -329,7 +369,12 @@ nova-image-studio/
 
 ---
 
-## 🖥️ Desktop (Windows / macOS)
+</details>
+
+<details>
+<summary><strong>Desktop app and browser integration</strong></summary>
+
+### Desktop (Windows / macOS)
 
 The desktop build packs frontend, backend and the Electron shell into a single installer. No separate Node.js setup is required.
 
@@ -361,7 +406,11 @@ CDP only binds `127.0.0.1` and only reads tabs you opened.
 
 ---
 
-## 🚀 Deployment
+</details>
+
+<a id="deploy"></a>
+
+## Deployment
 
 <details>
 <summary><strong>🐳 Docker Compose</strong></summary>
@@ -451,8 +500,8 @@ What actually ends up in `./data` (determined by the `NOVA_*` paths):
 
 ### Requirements
 
-- **Node.js** 20 or 22
-- **npm** (workspaces support is built in)
+- **Node.js** 22.19+
+- **npm**
 - `better-sqlite3` is a native dependency — the production server **must** run `npm ci --omit=dev` locally; do not copy `node_modules` from your dev machine
 
 ### Steps
@@ -521,8 +570,8 @@ Produces `out.zip` in the root; unzip it and follow steps 1–3 above.
 
 ### Requirements
 
-- **Node.js** 20 or 22
-- **npm** (workspaces support is built in)
+- **Node.js** 22.19+
+- **npm**
 
 ### Install and run
 
@@ -531,8 +580,9 @@ Produces `out.zip` in the root; unzip it and follow steps 1–3 above.
 git clone https://github.com/tianjiangqiji/nova-image-studio.git
 cd nova-image-studio
 
-# 2. install (root, frontend and backend together)
-npm install
+# 2. install the root tools and both applications
+npm ci
+npm run install:all
 
 # 3. copy the backend env file (locally cwd=backend, so paths are ./data/...)
 cp backend/.env.example backend/.env
@@ -586,7 +636,10 @@ docker push tianjiangqiji/nova-image-studio:latest
 
 ---
 
-## ⚙️ Environment variables
+<details>
+<summary><strong>Environment variables and API reference</strong></summary>
+
+### Environment variables
 
 | Scenario | Template | Copy to | Data paths (already set in the template) |
 | --- | --- | --- | --- |
@@ -675,7 +728,9 @@ The backend lives under `/api/nova/*`; the frontend calls it same-origin.
 
 ---
 
-## ❓ FAQ
+</details>
+
+## FAQ
 
 **Why not `next start` in production?**
 The project uses `output: 'export'`, so the build is a plain static `out/`. `server.js` serves those static files *and* the task API, so `next start` isn't needed.

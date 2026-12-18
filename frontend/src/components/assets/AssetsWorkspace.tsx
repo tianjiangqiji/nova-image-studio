@@ -14,11 +14,13 @@ import {
   ImageIcon,
   ImagePlus,
   Loader2,
+  Music,
   Pencil,
   Search,
   Sparkles,
   Trash2,
   Upload,
+  Video,
   Wand2,
   X,
 } from 'lucide-react';
@@ -38,11 +40,13 @@ import {
   deleteAsset,
   formatAssetSize,
   getAssetBlob,
+  getAssetFileExtension,
   getAssetThumbnailBlob,
   getSourceKindLabel,
   listAssets,
   updateImageAsset,
   type AssetItem,
+  type AssetKind,
   type AssetSourceKind,
   type ImageAsset,
   type TextAsset,
@@ -61,6 +65,8 @@ interface AssetsWorkspaceProps {
   wideMode?: boolean;
   active?: boolean;
   agentTask?: AgentWorkbenchBinding;
+  space?: boolean;
+  onUseProfile?: (asset: ImageAsset) => void;
 }
 
 const SETTINGS_KEY = 'nova-assets-settings';
@@ -78,6 +84,17 @@ const VIEW_SIZE_OPTIONS: Array<{ value: AssetViewSize; labelKey: 'assets.viewCom
 ];
 type AssetViewSize = 'compact' | 'normal' | 'large';
 type AssetSettings = { sort: 'newest' | 'oldest' | 'used'; viewSize: AssetViewSize };
+type LibraryFilter = '' | AssetKind | 'profile' | 'voice';
+
+const LIBRARY_FILTERS: { value: LibraryFilter; zh: string; en: string }[] = [
+  { value: '', zh: '我的素材', en: 'All assets' },
+  { value: 'image', zh: '图片', en: 'Images' },
+  { value: 'video', zh: '视频', en: 'Videos' },
+  { value: 'audio', zh: '音频', en: 'Audio' },
+  { value: 'text', zh: '提示词', en: 'Prompts' },
+  { value: 'profile', zh: '数字人', en: 'Digital humans' },
+  { value: 'voice', zh: '我的声音', en: 'My voices' },
+];
 
 export function loadAssetSettings(): AssetSettings {
   if (typeof window === 'undefined') return { sort: 'newest', viewSize: 'normal' };
@@ -96,8 +113,18 @@ function isTextAsset(asset: AssetItem): asset is TextAsset {
   return asset.kind === 'text';
 }
 
-function isImageAsset(asset: AssetItem): asset is ImageAsset {
+function isMediaAsset(asset: AssetItem): asset is ImageAsset {
   return asset.kind !== 'text';
+}
+
+function getMediaKind(asset: ImageAsset): Exclude<AssetKind, 'text'> {
+  if (asset.kind === 'audio' || asset.mimeType.startsWith('audio/')) return 'audio';
+  if (asset.kind === 'video' || asset.mimeType.startsWith('video/')) return 'video';
+  return 'image';
+}
+
+function isImageAsset(asset: AssetItem): asset is ImageAsset {
+  return isMediaAsset(asset) && getMediaKind(asset) === 'image';
 }
 
 function uniqueTags(assets: AssetItem[], locale: string): string[] {
@@ -130,7 +157,7 @@ function makePayload(asset: ImageAsset): ImageActionPayload {
 
 function getZipEntryName(asset: ImageAsset): string {
   const safeName = (asset.name || asset.id).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, '-').slice(0, 80) || asset.id;
-  const ext = asset.mimeType.includes('jpeg') ? 'jpg' : asset.mimeType.split('/')[1] || 'png';
+  const ext = getAssetFileExtension(asset.mimeType);
   return safeName.toLowerCase().endsWith(`.${ext}`) ? safeName : `${safeName}.${ext}`;
 }
 
@@ -148,9 +175,12 @@ function getTextEntryName(asset: TextAsset): string {
   return `${content || asset.id}.txt`;
 }
 
-function matchesAsset(asset: AssetItem, query: string, tag: string, source: string): boolean {
+function matchesAsset(asset: AssetItem, query: string, tag: string, source: string, kind: LibraryFilter): boolean {
+  if (kind === 'profile' && (!isMediaAsset(asset) || !asset.digitalHuman)) return false;
+  if (kind === 'voice' && (!isMediaAsset(asset) || getMediaKind(asset) !== 'audio' || (asset.voiceTranscript === undefined && !asset.tags.some(tag => tag === '声音样本' || tag === 'Voice sample')))) return false;
+  if (kind && kind !== 'profile' && kind !== 'voice' && (isTextAsset(asset) ? 'text' : getMediaKind(asset)) !== kind) return false;
   if (tag === PROMPT_TAG && !isTextAsset(asset)) return false;
-  if (tag && tag !== PROMPT_TAG && (!isImageAsset(asset) || !asset.tags.includes(tag))) return false;
+  if (tag && tag !== PROMPT_TAG && (!isMediaAsset(asset) || !asset.tags.includes(tag))) return false;
   if (source && asset.sourceKind !== source) return false;
   const q = query.trim().toLowerCase();
   if (!q) return true;
@@ -167,6 +197,7 @@ function matchesAsset(asset: AssetItem, query: string, tag: string, source: stri
     asset.sourceLabel,
     asset.sourceRef || '',
     asset.prompt || '',
+    asset.voiceTranscript || '',
     asset.tags.join(' '),
   ].some(value => value.toLowerCase().includes(q));
 }
@@ -218,20 +249,25 @@ function AssetThumbnail({
   asset,
   viewSize,
   onPreview,
+  space,
 }: {
   asset: ImageAsset;
   viewSize: AssetViewSize;
   onPreview: () => void;
+  space: boolean;
 }) {
   const lazyLoad = useImageLazyLoad<HTMLButtonElement>({ rootMargin: '300px' });
   const [thumbUrl, setThumbUrl] = useState<string | null>(null);
+  const kind = getMediaKind(asset);
 
   useEffect(() => {
     if (!lazyLoad.isVisible) return;
     let cancelled = false;
     let objectUrl: string | null = null;
 
-    void getAssetThumbnailBlob(asset).then(blob => {
+    if (kind === 'audio') return;
+    const loader = kind === 'image' ? getAssetThumbnailBlob(asset) : getAssetBlob(asset.id);
+    void loader.then(blob => {
       if (!blob || cancelled) return;
       objectUrl = URL.createObjectURL(blob);
       setThumbUrl(objectUrl);
@@ -241,7 +277,7 @@ function AssetThumbnail({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [asset, lazyLoad.isVisible]);
+  }, [asset, kind, lazyLoad.isVisible]);
 
   const { elementRef, isLoaded, handleImageLoad } = lazyLoad;
 
@@ -250,9 +286,14 @@ function AssetThumbnail({
       ref={elementRef}
       type="button"
       onClick={onPreview}
-      className="relative block aspect-square w-full overflow-hidden bg-muted"
+      aria-label={asset.name}
+      className={cn('relative block w-full overflow-hidden bg-muted', space && viewSize !== 'large' ? 'nova-media-preview aspect-[16/10]' : 'aspect-square')}
     >
-      {thumbUrl ? (
+      {kind === 'audio' ? (
+        <div className="grid h-full w-full place-items-center bg-gradient-to-br from-primary/15 to-transparent text-primary"><Music className="size-9" strokeWidth={1.5} /></div>
+      ) : thumbUrl && kind === 'video' ? (
+        <video src={thumbUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+      ) : thumbUrl ? (
         <img
           src={thumbUrl}
           alt={asset.name}
@@ -262,17 +303,57 @@ function AssetThumbnail({
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-          <ImageIcon className={cn('opacity-50', viewSize === 'compact' ? 'h-5 w-5' : 'h-7 w-7')} />
+          {kind === 'video' ? <Video className="size-7 opacity-50" /> : <ImageIcon className={cn('opacity-50', viewSize === 'compact' ? 'h-5 w-5' : 'h-7 w-7')} />}
         </div>
       )}
-      {!isLoaded && thumbUrl && (
+      {kind === 'image' && !isLoaded && thumbUrl && (
         <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted via-muted/50 to-muted" />
       )}
     </button>
   );
 }
 
-export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: AssetsWorkspaceProps) {
+function AssetMediaPreview({ asset }: { asset: AssetItem }) {
+  const { t, locale } = useI18n();
+  const [url, setUrl] = useState<string | null | undefined>();
+  useEffect(() => {
+    if (isTextAsset(asset)) return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void getAssetBlob(asset.id).then(blob => {
+      if (cancelled) return;
+      objectUrl = blob ? URL.createObjectURL(blob) : null;
+      setUrl(objectUrl);
+    }).catch(() => {
+      if (!cancelled) setUrl(null);
+    });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [asset]);
+  if (isTextAsset(asset)) return <p className="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted/50 p-4 text-sm leading-relaxed">{asset.content}</p>;
+  return (
+    <div className="grid min-h-36 place-items-center gap-4 rounded-xl bg-muted/30 p-4">
+      {url ? getMediaKind(asset) === 'audio' ? (
+        <div className="grid w-full justify-items-center gap-4">
+          <Music className="size-12 text-muted-foreground" />
+          <audio src={url} controls className="w-full max-w-md" />
+          {asset.voiceTranscript && <p className="max-h-40 overflow-auto whitespace-pre-wrap text-sm text-muted-foreground">{asset.voiceTranscript}</p>}
+        </div>
+      ) : <video src={url} controls playsInline className="max-h-[65vh] w-full rounded-lg" /> : url === null ? (
+        <p role="alert" className="text-sm text-muted-foreground">{t('assets.errors.cannotReadBlob')}</p>
+      ) : (
+        <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{locale === 'en' ? 'Loading preview…' : '正在加载预览…'}</span>
+      )}
+      {asset.note && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{asset.note}</p>}
+      {asset.tags.length > 0 && <div className="flex flex-wrap gap-1">{asset.tags.map(tag => <Badge key={tag} variant="outline">{tag}</Badge>)}</div>}
+      <span className="text-xs text-muted-foreground">{t('assets.storageSummary', { size: formatAssetSize(asset.sizeBytes) })}</span>
+    </div>
+  );
+}
+
+export function AssetsWorkspace({ wideMode = false, active = true, agentTask, space = false, onUseProfile }: AssetsWorkspaceProps) {
   const { t: tr, locale } = useI18n();
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -281,11 +362,15 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   const debouncedQuery = useDebouncedValue(query, 180);
   const [selectedTag, setSelectedTag] = useState('');
   const [selectedSource, setSelectedSource] = useState('');
+  const [kindFilter, setKindFilter] = useState<LibraryFilter>('');
+  const libraryFilter = space ? kindFilter : '';
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [sort, setSort] = useState<'newest' | 'oldest' | 'used'>(() => loadAssetSettings().sort);
   const [viewSize, setViewSize] = useState<AssetViewSize>(() => loadAssetSettings().viewSize);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [previewImages, setPreviewImages] = useState<string[]>([]);
+  const [previewPayloads, setPreviewPayloads] = useState<ImageActionPayload[]>([]);
+  const [previewAsset, setPreviewAsset] = useState<AssetItem | null>(null);
   const [editingAsset, setEditingAsset] = useState<ImageAsset | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AssetItem | null>(null);
   const [deleteSelectedOpen, setDeleteSelectedOpen] = useState(false);
@@ -303,10 +388,12 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   const [textDialogOpen, setTextDialogOpen] = useState(false);
   const [textContent, setTextContent] = useState('');
   const fullObjectUrlsRef = useRef<string[]>([]);
+  const previewRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tagDragRef = useRef({ pointerId: -1, startX: 0, scrollLeft: 0, dragged: false });
 
   const revokeFullObjectUrls = useCallback(() => {
+    previewRequest.current++;
     for (const url of fullObjectUrlsRef.current) URL.revokeObjectURL(url);
     fullObjectUrlsRef.current = [];
   }, []);
@@ -339,7 +426,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   }, [sort, viewSize]);
 
   const filteredAssets = useMemo(() => {
-    const filtered = assets.filter(asset => matchesAsset(asset, debouncedQuery, selectedTag, selectedSource));
+    const filtered = assets.filter(asset => matchesAsset(asset, debouncedQuery, selectedTag, selectedSource, libraryFilter));
     if (sort === 'oldest') {
       return filtered.sort((a, b) => a.createdAt - b.createdAt);
     }
@@ -347,7 +434,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       return filtered.sort((a, b) => (b.lastUsedAt || b.updatedAt || b.createdAt) - (a.lastUsedAt || a.updatedAt || a.createdAt));
     }
     return filtered.sort((a, b) => b.createdAt - a.createdAt);
-  }, [assets, debouncedQuery, selectedSource, selectedTag, sort]);
+  }, [assets, debouncedQuery, selectedSource, selectedTag, sort, libraryFilter]);
 
   const visibleAssets = useMemo(() => filteredAssets.slice(0, visibleCount), [filteredAssets, visibleCount]);
   useEffect(() => {
@@ -355,6 +442,8 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
     setPreviewIndex(null);
     revokeFullObjectUrls();
     setPreviewImages([]);
+    setPreviewAsset(null);
+    setPreviewPayloads([]);
   }, [active, revokeFullObjectUrls, visibleAssets]);
 
   useEffect(() => {
@@ -362,6 +451,8 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       revokeFullObjectUrls();
       setPreviewImages([]);
       setPreviewIndex(null);
+      setPreviewAsset(null);
+      setPreviewPayloads([]);
     }
   }, [active, revokeFullObjectUrls]);
 
@@ -369,7 +460,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [debouncedQuery, selectedSource, selectedTag, sort]);
+  }, [debouncedQuery, selectedSource, selectedTag, sort, libraryFilter]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const allTags = useMemo(() => uniqueTags(assets, locale), [assets, locale]);
@@ -378,7 +469,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
     const seen = new Set<string>();
     let total = 0;
     for (const asset of assets) {
-      if (isImageAsset(asset)) {
+      if (isMediaAsset(asset)) {
         if (seen.has(asset.blobKey)) continue;
         seen.add(asset.blobKey);
       }
@@ -402,28 +493,43 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   }, [assets]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const openPreview = useCallback(async (assetId: string) => {
+  const openPreview = useCallback(async (asset: AssetItem) => {
     revokeFullObjectUrls();
+    setPreviewIndex(null);
+    setPreviewImages([]);
+    setPreviewPayloads([]);
+    if (!isImageAsset(asset)) {
+      setPreviewAsset(asset);
+      return;
+    }
+    setPreviewAsset(null);
+    const request = previewRequest.current;
     const imageAssets = visibleAssets.filter(isImageAsset);
-    const urls = await Promise.all(imageAssets.map(async asset => {
-      const blob = await getAssetBlob(asset.id);
-      if (!blob) return '';
-      const url = URL.createObjectURL(blob);
-      fullObjectUrlsRef.current.push(url);
-      return url;
-    }));
+    const entries = await Promise.all(imageAssets.map(async item => ({ item, blob: await getAssetBlob(item.id).catch(() => null) })));
+    if (request !== previewRequest.current) return;
+    const available = entries.flatMap(entry => entry.blob ? [{ item: entry.item, blob: entry.blob }] : []);
+    const index = available.findIndex(entry => entry.item.id === asset.id);
+    if (index < 0) {
+      dispatchImageActionToast(tr('assets.errors.cannotReadBlob'), 'error');
+      return;
+    }
+    const urls = available.map(entry => URL.createObjectURL(entry.blob));
+    fullObjectUrlsRef.current = urls;
     setPreviewImages(urls);
-    setPreviewIndex(Math.max(0, imageAssets.findIndex(asset => asset.id === assetId)));
-  }, [revokeFullObjectUrls, visibleAssets]);
+    setPreviewPayloads(available.map(entry => makePayload(entry.item)));
+    setPreviewIndex(index);
+  }, [revokeFullObjectUrls, visibleAssets, tr]);
 
   const closePreview = useCallback(() => {
     setPreviewIndex(null);
     revokeFullObjectUrls();
     setPreviewImages([]);
+    setPreviewPayloads([]);
+    setPreviewAsset(null);
   }, [revokeFullObjectUrls]);
 
   const handleImportFiles = useCallback(async (files?: FileList | File[]) => {
-    const localImages = files ? Array.from(files).filter(file => file.type.startsWith('image/')) : undefined;
+    const localImages = files ? Array.from(files).filter(file => space ? /^(image|video|audio)\//.test(file.type) : file.type.startsWith('image/')) : undefined;
     const sessionImages = files ? [] : agentTask?.images || [];
     if (!localImages?.length && !sessionImages.length) {
       dispatchImageActionToast(tr('assets.toastSelectImage'), 'error');
@@ -450,14 +556,16 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       }
       agentTask?.onUpdate({ status: 'completed', ...(importedIds.length === 1 ? { resourceId: importedIds[0] } : { result: JSON.stringify(importedIds) }) });
       await reload();
-      dispatchImageActionToast(tr('assets.toastImportedImages', { count: importedIds.length }), 'success');
+      dispatchImageActionToast(space && files
+        ? (locale === 'en' ? `Imported ${importedIds.length} assets` : `已导入 ${importedIds.length} 个素材`)
+        : tr('assets.toastImportedImages', { count: importedIds.length }), 'success');
     } catch (error) {
       agentTask?.onUpdate({ status: 'failed', error: error instanceof Error ? error.message : tr('assets.toastImportFailed') });
       dispatchImageActionToast(error instanceof Error ? error.message : tr('assets.toastImportFailed'), 'error');
     } finally {
       setImporting(false);
     }
-  }, [agentTask, reload, tr]);
+  }, [agentTask, locale, reload, space, tr]);
 
   const saveTextAsset = useCallback(async () => {
     try {
@@ -606,7 +714,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   }, [assets, locale, packing, selectedAssetIds, tr]);
 
   const generateEditMetadata = useCallback(async () => {
-    if (!editingAsset || metadataGenerating) return;
+    if (!editingAsset || getMediaKind(editingAsset) !== 'image' || metadataGenerating) return;
     let textModel;
     try {
       textModel = requireDefaultConfiguredTextModel('imageDescribe');
@@ -646,16 +754,26 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
   }, [metadataGenerating, metadataSuggestion]);
 
   return (
-    <section className={cn('min-w-0 space-y-4 overflow-hidden', wideMode && 'xl:flex xl:h-full xl:min-h-0 xl:flex-col')}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <section className={space ? 'nova-library-page nova-page-enter min-w-0' : cn('min-w-0 space-y-4 overflow-hidden', wideMode && 'xl:flex xl:h-full xl:min-h-0 xl:flex-col')}>
+      {space && (
+        <div className="nova-library-tabs">
+          {LIBRARY_FILTERS.map(filter => (
+            <button key={filter.value} type="button" aria-pressed={kindFilter === filter.value} onClick={() => { setKindFilter(filter.value); setSelectedTag(''); }}>
+              {locale === 'en' ? filter.en : filter.zh}
+            </button>
+          ))}
+          <div className="ml-auto flex shrink-0 items-center gap-2"><StorageEstimate totalBytes={totalBytes} /></div>
+        </div>
+      )}
+      <div className={cn('flex flex-wrap items-start justify-between gap-3', space && 'nova-library-toolbar')}>
         <div className="space-y-1">
-          <h3 className="text-base font-medium text-foreground">{tr('assets.title')}</h3>
+          {!space && <h3 className="text-base font-medium text-foreground">{tr('assets.title')}</h3>}
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-xs text-muted-foreground">{tr('assets.summaryCount', { total: assets.length, filtered: filteredAssets.length })}</p>
-            <StorageEstimate totalBytes={totalBytes} />
+            {!space && <StorageEstimate totalBytes={totalBytes} />}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn('flex flex-wrap items-center gap-2', space && 'nova-library-actions')}>
           <Button
             variant="outline"
             size="sm"
@@ -679,7 +797,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept={space ? 'image/*,video/*,audio/*' : 'image/*'}
             multiple
             className="hidden"
             onChange={event => {
@@ -689,7 +807,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
           />
           <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={importing} className="gap-1.5">
             {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            {tr('assets.importImageBtn')}
+            {space ? (locale === 'en' ? 'Import media' : '导入素材') : tr('assets.importImageBtn')}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setTextDialogOpen(true)} className="gap-1.5">
             <FileText className="h-3.5 w-3.5" />
@@ -710,7 +828,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
         </div>
       )}
 
-      <div className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-border bg-card p-3">
+      <div className={cn('min-w-0 space-y-3 overflow-hidden rounded-xl border border-border bg-card p-3', space && 'mb-4 rounded-2xl')}>
         <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
             <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -861,7 +979,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       </div>
 
       {visibleAssets.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={cn('flex flex-wrap items-center justify-between gap-2', space && 'mb-4')}>
           <Button variant="outline" size="sm" onClick={toggleSelectVisible} className="gap-1.5">
             <Check className="h-3.5 w-3.5" />
             {allVisibleSelected ? tr('assets.deselectPage') : tr('assets.selectPage')}
@@ -885,12 +1003,13 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       ) : (
         <div className={cn(
           'grid items-start gap-3',
+          space && 'nova-library-content gap-4',
           viewSize === 'compact' && 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-6',
           viewSize === 'normal' && 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4',
           viewSize === 'large' && 'grid-cols-2 sm:grid-cols-1 lg:grid-cols-2',
-          wideMode && viewSize === 'compact' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-8',
-          wideMode && viewSize === 'normal' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-5',
-          wideMode && viewSize === 'large' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-3'
+          !space && wideMode && viewSize === 'compact' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-8',
+          !space && wideMode && viewSize === 'normal' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-5',
+          !space && wideMode && viewSize === 'large' && 'xl:min-h-0 xl:flex-1 xl:auto-rows-max xl:items-start xl:overflow-y-auto xl:pr-1 2xl:grid-cols-3'
         )}>
           {visibleAssets.map((asset) => {
             const selected = selectedAssetIds.has(asset.id);
@@ -900,6 +1019,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                   key={asset.id}
                   className={cn(
                     'relative flex min-h-36 flex-col overflow-hidden rounded-lg border bg-card p-3 transition-colors hover:border-muted-foreground/40',
+                    space && 'nova-media-card rounded-[14px]',
                     selected ? 'border-primary ring-1 ring-primary/30' : 'border-border'
                   )}
                 >
@@ -912,12 +1032,13 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                       title={tr('assets.selectAssetTitle')}
                     />
                   </label>
-                  <p className={cn(
+                  <button type="button" onClick={() => void openPreview(asset)} className={cn(
+                    'text-left',
                     'min-h-0 whitespace-pre-wrap leading-relaxed text-foreground',
                     viewSize === 'compact' ? 'line-clamp-5 pl-6 text-xs' : 'line-clamp-8 pl-7 text-sm'
                   )}>
                     {asset.content}
-                  </p>
+                  </button>
                   <div className="mt-auto flex justify-end gap-1 pt-2">
                     {asset.sourceKind === 'layout' && (
                       <Button
@@ -948,11 +1069,13 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
               );
             }
             const payload = makePayload(asset);
+            const kind = getMediaKind(asset);
             return (
               <div
                 key={asset.id}
                 className={cn(
                   'relative overflow-hidden rounded-lg border bg-card transition-colors hover:border-muted-foreground/40',
+                  space && 'nova-media-card rounded-[14px]',
                   viewSize === 'large' && 'sm:flex sm:min-h-44',
                   selected ? 'border-primary ring-1 ring-primary/30' : 'border-border'
                 )}
@@ -966,8 +1089,9 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                     title={tr('assets.selectAssetTitle')}
                   />
                 </label>
-                <div className={cn(viewSize === 'large' && 'sm:w-40 sm:shrink-0 2xl:w-44')}>
-                  <AssetThumbnail asset={asset} viewSize={viewSize} onPreview={() => void openPreview(asset.id)} />
+                <div className={cn('relative', viewSize === 'large' && 'sm:w-40 sm:shrink-0 2xl:w-44')}>
+                  <AssetThumbnail asset={asset} viewSize={viewSize} space={space} onPreview={() => void openPreview(asset)} />
+                  {space && kind !== 'image' && <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white">{locale === 'en' ? (kind === 'audio' ? 'Audio' : 'Video') : (kind === 'audio' ? '音频' : '视频')}</span>}
                 </div>
                 <div className={cn(
                   'flex flex-col p-2',
@@ -1007,9 +1131,24 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                     'flex justify-end gap-1',
                     viewSize === 'compact' ? 'pt-1' : 'mt-auto pt-2'
                   )}>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('copy', payload)} title={tr('assets.copyImageTitle')}><Copy className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('download', payload)} title={tr('common.download')}><Download className="h-3.5 w-3.5" /></Button>
-                    <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('use-as-reference', payload)} title={tr('assets.useAsRefTitle')}><Wand2 className="h-3.5 w-3.5" /></Button>
+                    {kind === 'image' && <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('copy', payload)} title={tr('assets.copyImageTitle')}><Copy className="h-3.5 w-3.5" /></Button>}
+                    <Button variant="ghost" size="icon-xs" onClick={() => {
+                      if (kind === 'image') {
+                        void runImageAction('download', payload);
+                        return;
+                      }
+                      void getAssetBlob(asset.id).then(blob => {
+                        if (!blob) return;
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.download = getZipEntryName(asset);
+                        link.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      });
+                    }} title={tr('common.download')}><Download className="h-3.5 w-3.5" /></Button>
+                    {kind === 'image' && <Button variant="ghost" size="icon-xs" onClick={() => void runImageAction('use-as-reference', payload)} title={tr('assets.useAsRefTitle')}><Wand2 className="h-3.5 w-3.5" /></Button>}
+                    {asset.digitalHuman && onUseProfile && <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => onUseProfile(asset)}>{locale === 'en' ? 'Use' : '去使用'}</Button>}
                     <Button variant="ghost" size="icon-xs" onClick={() => setDeleteTarget(asset)} title={tr('common.delete')} className="text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>
                 </div>
@@ -1020,7 +1159,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
       )}
 
       {visibleCount < filteredAssets.length && (
-        <div className="flex justify-center">
+        <div className={cn('flex justify-center', space && 'mt-5')}>
           <Button variant="outline" onClick={() => setVisibleCount(count => count + PAGE_SIZE)}>
             {tr('assets.loadMore')}
           </Button>
@@ -1033,11 +1172,18 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
           alt={tr('assets.assetImageAlt')}
           initialIndex={previewIndex}
           onClose={closePreview}
-          actionPayloads={visibleAssets.filter(isImageAsset).map(makePayload)}
+          actionPayloads={previewPayloads}
           showAddToAssets={false}
         />,
         document.body,
       )}
+
+      <Dialog open={!!previewAsset} onOpenChange={open => { if (!open) closePreview(); }}>
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader><DialogTitle>{previewAsset && (isTextAsset(previewAsset) ? tr('assets.promptAssetFallback') : previewAsset.name)}</DialogTitle></DialogHeader>
+          {previewAsset && <AssetMediaPreview key={previewAsset.id} asset={previewAsset} />}
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={!!editingAsset}
@@ -1077,7 +1223,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                 })}
               </p>
             )}
-            <div className="rounded-lg border border-border bg-muted/30 p-3">
+            {editingAsset && getMediaKind(editingAsset) === 'image' && <div className="rounded-lg border border-border bg-muted/30 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium text-foreground">{tr('assets.aiMetaTitle')}</p>
@@ -1118,7 +1264,7 @@ export function AssetsWorkspace({ wideMode = false, active = true, agentTask }: 
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
             <div className="flex justify-end gap-2 border-t pt-3">
               <Button
                 variant="outline"

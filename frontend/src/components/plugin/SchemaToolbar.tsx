@@ -77,6 +77,9 @@ interface SchemaToolbarProps {
   /** 并发请求数 */
   parallelCount?: number;
   onParallelChange?: (n: number) => void;
+  compact?: boolean;
+  entries?: string[];
+  lockedField?: string;
 }
 
 /**
@@ -94,22 +97,25 @@ export function SchemaToolbar({
   className,
   parallelCount,
   onParallelChange,
+  compact,
+  entries,
+  lockedField,
 }: SchemaToolbarProps) {
   const { t } = useI18n();
   const [parallelOpen, setParallelOpen] = useState(false);
   const schema = plugin.uiSchema;
   if (!schema) return null;
-  const entries = toolbarEntries(schema);
   const showParallel = typeof parallelCount === 'number' && typeof onParallelChange === 'function';
 
   return (
     <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
-      {entries.map(entry => {
+      {(entries ?? toolbarEntries(schema)).map(entry => {
         if (entry === '$model') {
           return (
             <ModelTrigger
               key={entry}
               plugin={plugin}
+              compact={compact}
               facets={facets}
               size={size}
               onSelectFacet={onFacetChange}
@@ -137,6 +143,7 @@ export function SchemaToolbar({
           <FieldTrigger
             key={entry}
             field={field}
+            disabled={lockedField === field.key}
             facets={facets}
             fields={fields}
             size={size}
@@ -175,7 +182,7 @@ export function SchemaToolbar({
         </Popover>
       )}
 
-      {model && (
+      {!compact && model && (
         <span className="ml-auto inline-flex items-center gap-1 pl-1">
           <PluginPriceTag plugin={plugin} modelId={model} />
         </span>
@@ -190,6 +197,7 @@ function TriggerShell({
   label,
   size,
   children,
+  disabled,
   width = 'w-64 max-w-[calc(100vw-2rem)]',
 }: {
   title: string;
@@ -197,12 +205,13 @@ function TriggerShell({
   label: ReactNode;
   size: 'xs' | 'sm';
   children: ReactNode;
+  disabled?: boolean;
   width?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1')} title={title}>
+      <PopoverTrigger disabled={disabled} className={cn(buttonVariants({ variant: 'outline', size }), 'max-w-full min-w-0 gap-1')} title={title}>
         <Icon className="h-3 w-3 shrink-0" />
         <span className="min-w-0 truncate text-[11px]">{label}</span>
       </PopoverTrigger>
@@ -221,11 +230,13 @@ function TriggerShell({
 
 function ModelTrigger({
   plugin,
+  compact,
   facets,
   size,
   onSelectFacet,
 }: {
   plugin: InstalledPlugin;
+  compact?: boolean;
   facets: FacetValues;
   size: 'xs' | 'sm';
   onSelectFacet: (key: string, value: string | number) => void;
@@ -246,7 +257,7 @@ function ModelTrigger({
       icon={iconFor(primary?.icon)}
       size={size}
       width="w-80 max-w-[calc(100vw-2rem)]"
-      label={
+      label={compact ? option?.fullLabel || option?.label || family :
         <>
           {family}
           {option && (
@@ -306,12 +317,14 @@ function FacetTrigger({
 
 function FieldTrigger({
   field,
+  disabled,
   facets,
   fields,
   size,
   onFieldChange,
 }: {
   field: PluginField;
+  disabled: boolean;
   facets: FacetValues;
   fields: FieldValues;
   size: 'xs' | 'sm';
@@ -333,6 +346,7 @@ function FieldTrigger({
     return (
       <TriggerShell
         title={field.label || field.key}
+        disabled={disabled}
         icon={iconFor(field.icon)}
         size={size}
         width={columns >= 3 ? 'w-40' : 'w-52'}
@@ -370,6 +384,7 @@ function FieldTrigger({
   return (
     <TriggerShell
       title={field.label || field.key}
+      disabled={disabled}
       icon={iconFor(field.icon)}
       size={size}
       label={label}

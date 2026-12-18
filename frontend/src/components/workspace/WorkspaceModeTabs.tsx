@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Film, Frame, Images, LibraryBig, ScanSearch, Scissors, Sparkles, Video } from 'lucide-react';
+import { Bot, Film, Frame, Images, LibraryBig, ScanSearch, Scissors, Sparkles, UserRound, Video } from 'lucide-react';
 import { TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,7 @@ const tabs = [
   { value: 'image-generation', icon: Sparkles, labelKey: 'tabs.imageGeneration' },
   // 视频能力全部来自插件包；没装插件时这个 tab 仍在，里面给出安装引导
   { value: 'video-generation', icon: Video, labelKey: 'tabs.videoGeneration' },
+  { value: 'digital-human', icon: UserRound, labelKey: 'space.human' },
   { value: 'canvas', icon: Frame, labelKey: 'tabs.canvas' },
   { value: 'image-to-slice', icon: Scissors, labelKey: 'tabs.slice' },
   { value: 'assets', icon: Images, labelKey: 'tabs.assets' },
@@ -27,7 +28,7 @@ const galleryTab = { value: 'prompt-gallery', icon: LibraryBig, labelKey: 'tabs.
 
 export function WorkspaceModeTabs({ wideMode = false, showPromptGallery = false }: WorkspaceModeTabsProps) {
   const { locale, t } = useI18n();
-  const gridCols = showPromptGallery ? 'sm:grid-cols-9' : 'sm:grid-cols-8';
+  const gridCols = showPromptGallery ? 'sm:grid-cols-10' : 'sm:grid-cols-9';
   const allTabs = showPromptGallery
     ? [...tabs, galleryTab].map(item => ({ ...item, label: t(item.labelKey) }))
     : tabs.map(item => ({ ...item, label: t(item.labelKey) }));
@@ -65,7 +66,6 @@ export function WorkspaceModeTabs({ wideMode = false, showPromptGallery = false 
     const n = tabEls.length;
     const gap = 4; // gap-1 (4px)
     const containerPaddingAndBorder = 14; // p-1 (8px) + border (2px) + buffer (4px)
-    // 在均分网格 (sm:grid-cols-8/9) 模式下，每列宽度必须至少能够容纳最长 tab 的图标与文字
     const requiredGridWidth = Math.ceil(maxTabWidth * n + gap * (n - 1) + containerPaddingAndBorder);
 
     let shouldCompact = availableWidth < requiredGridWidth;
