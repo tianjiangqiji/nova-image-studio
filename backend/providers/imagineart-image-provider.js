@@ -24,7 +24,10 @@ class ImagineArtImageProvider extends BaseImageProvider {
   }
 
   static matches(model) {
-    return Object.prototype.hasOwnProperty.call(ASPECT_RATIOS, String(model || '').toLowerCase());
+    // Any imagineart-* id routes here: wired models generate, the rest
+    // (edit, enhance, frame) get a clear refusal instead of an
+    // OpenAI-shaped request against the ImagineArt base URL.
+    return String(model || '').toLowerCase().startsWith('imagineart-');
   }
 
   async readJson(response, label) {
@@ -39,6 +42,12 @@ class ImagineArtImageProvider extends BaseImageProvider {
 
   async generate(apiKey, request, { baseUrl }) {
     const model = String(request.model || '').toLowerCase();
+    if (model.endsWith('-edit')) {
+      throw new Error('ImagineArt edit models need public image URLs; reference-image editing is not wired up yet. Pick imagineart-2.0 for text-to-image.');
+    }
+    if (!Object.prototype.hasOwnProperty.call(ASPECT_RATIOS, model)) {
+      throw new Error(`ImagineArt model ${model} is not wired up here; imagineart-2.0, imagineart-1.5-pro and imagineart-1.5 work for text-to-image.`);
+    }
     if (request.mode !== 'text-to-image' || request.images?.length) {
       throw new Error('ImagineArt image models here support text prompts only; reference images are not wired up yet.');
     }

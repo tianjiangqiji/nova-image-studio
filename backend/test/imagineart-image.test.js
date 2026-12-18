@@ -89,6 +89,16 @@ test('ImagineArt rejects bad ratios, reference images, and long prompts before s
     router.generate('example', { ...request, prompt: 'x'.repeat(2001) }, { baseUrl }),
     /2000 characters/,
   );
+  // The edit model routes here too, so it gets a clear refusal instead of
+  // an OpenAI-shaped request against the ImagineArt base URL.
+  await assert.rejects(
+    router.generate('example', { ...request, model: 'imagineart-2.0-edit' }, { baseUrl }),
+    /edit models need public image URLs/,
+  );
+  await assert.rejects(
+    router.generate('example', { ...request, model: 'imagineart-image-enhance' }, { baseUrl }),
+    /is not wired up here/,
+  );
 });
 
 test('ImagineArt surfaces submit and generation failures without resubmitting', async () => {
