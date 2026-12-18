@@ -91,6 +91,25 @@ describe('provider registry', () => {
       'auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
     ]);
     expect(sanitizeLayoutForModel('imagineart-image', '2K', 'auto')).toEqual({ outputSize: '2K', aspectRatio: 'auto' });
+
+    // A configured 1.5 model must not be offered the 2.0-only ratios.
+    const registry = loadRegistry();
+    saveRegistry({
+      ...registry,
+      providers: [...(registry.providers || []), {
+        id: 'prov_imagineart',
+        name: 'ImagineArt',
+        kind: 'openai-compatible',
+        apiKey: 'test-key',
+        baseUrl: 'https://api.imagine.art',
+        models: [{ modelId: 'imagineart-1.5-pro', name: 'ImagineArt 1.5 Pro', uses: ['image'] }],
+      }],
+    });
+    const ratios15 = getAspectRatioOptions('prov_imagineart::img::imagineart-1.5-pro', '2K')
+      .map(option => option.value);
+    expect(ratios15).not.toContain('21:9');
+    expect(ratios15).not.toContain('4:5');
+    expect(ratios15).toContain('16:9');
   });
 
   it('parses OpenAI data arrays that contain bare strings', () => {

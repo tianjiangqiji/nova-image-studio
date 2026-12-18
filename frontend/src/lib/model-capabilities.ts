@@ -627,9 +627,15 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
 
   if (presetId === 'imagineart-image') {
     // imagineart-2.0 accepts exactly the BANANA ratio set; auto omits the field.
+    // The 1.5 models drop 21:9 / 4:5 / 5:4 (their 1:3 / 3:1 are not Nova ratios),
+    // so offering those here would only fail in the backend check.
+    const upstreamId = String(getModelConfig(model)?.modelId || model).toLowerCase();
+    const ratios = upstreamId.startsWith('imagineart-1.5')
+      ? BANANA_ASPECT_RATIOS.filter(({ value }) => !['21:9', '4:5', '5:4'].includes(value))
+      : BANANA_ASPECT_RATIOS;
     return [
       { value: 'auto', label: t('modelCapabilities.auto'), resolution: outputSize },
-      ...BANANA_ASPECT_RATIOS.map(({ value, label }) => ({ value, label, resolution: outputSize })),
+      ...ratios.map(({ value, label }) => ({ value, label, resolution: outputSize })),
     ];
   }
   if (presetId === 'minimax-h3-image') {
