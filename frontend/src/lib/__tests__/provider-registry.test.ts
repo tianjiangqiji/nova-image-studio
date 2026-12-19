@@ -72,6 +72,46 @@ describe('provider registry', () => {
     expect(sanitizeLayoutForModel('minimax-h3-image', '2K', 'auto')).toEqual({ outputSize: '2K', aspectRatio: 'auto' });
   });
 
+  it('classifies ImagineArt image models as text-to-image, frame as video', () => {
+    for (const model of ['imagineart-2.0', 'imagineart-1.5-pro', 'imagineart-1.5']) {
+      expect(guessModelUses(model)).toEqual(['image']);
+      const id = resolveDerivedImagePreset('openai-compatible', model, 'gpt-image-2');
+      expect(id).toBe('imagineart-image');
+      expect(resolveDerivedImageProtocol('openai-compatible', model, id)).toBe('openai');
+      const preset = BUILTIN_IMAGE_PRESETS[id];
+      expect(preset.baseUrl).toBe('https://api.imagine.art');
+      expect(preset.maxRefImages).toBe(0);
+      expect(isSliceCapableImageModel({ ...preset, builtinPreset: id, apiKey: '', modelId: model })).toBe(false);
+    }
+    // No text model on ImagineArt, and frame is video, not an image model.
+    expect(guessModelUses('imagineart-frame-1.0')).toEqual(['video']);
+    expect(getValidOutputSizes('imagineart-image')).toEqual(['auto', '2K']);
+    const ratios = getAspectRatioOptions('imagineart-image', '2K');
+    expect(ratios.map(option => option.value)).toEqual([
+      'auto', '1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9',
+    ]);
+    expect(sanitizeLayoutForModel('imagineart-image', '2K', 'auto')).toEqual({ outputSize: '2K', aspectRatio: 'auto' });
+
+    // A configured 1.5 model must not be offered the 2.0-only ratios.
+    const registry = loadRegistry();
+    saveRegistry({
+      ...registry,
+      providers: [...(registry.providers || []), {
+        id: 'prov_imagineart',
+        name: 'ImagineArt',
+        kind: 'openai-compatible',
+        apiKey: 'test-key',
+        baseUrl: 'https://api.imagine.art',
+        models: [{ modelId: 'imagineart-1.5-pro', name: 'ImagineArt 1.5 Pro', uses: ['image'] }],
+      }],
+    });
+    const ratios15 = getAspectRatioOptions('prov_imagineart::img::imagineart-1.5-pro', '2K')
+      .map(option => option.value);
+    expect(ratios15).not.toContain('21:9');
+    expect(ratios15).not.toContain('4:5');
+    expect(ratios15).toContain('16:9');
+  });
+
   it('parses OpenAI data arrays that contain bare strings', () => {
     expect(parseUpstreamModelList({ data: ['gpt-4o-mini', { id: 'grok-4.3' }] })).toEqual([
       'gpt-4o-mini',
