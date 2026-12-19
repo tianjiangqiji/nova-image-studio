@@ -19,8 +19,7 @@ import {
 } from "@/lib/plugin-task-client";
 import { getPluginCredential } from "@/lib/plugin-registry-client";
 import {
-  buildScope,
-  isFieldVisible,
+  resolvedMediaFields,
   resolveModel,
   type FacetValues,
   type FieldValues,
@@ -84,7 +83,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 /** 主提示词字段约定（与宿主 PluginWorkbench 相同）：第一个 textarea 绑定画布提示词。 */
 export function findCanvasPromptField(plugin: InstalledPlugin): PluginField | undefined {
-  return plugin.uiSchema?.fields.find(field => field.type === "textarea");
+  return plugin.uiSchema?.fields.find(field => field.type === "textarea" && !field.advanced);
 }
 
 /** 当前 facet/字段组合下要显示且有名次的素材槽。 */
@@ -95,23 +94,7 @@ export function visibleCanvasMediaFields(
 ): { field: PluginField; maxCount: number }[] {
   const schema = plugin.uiSchema;
   if (!schema) return [];
-  const scope = buildScope(facets, fields);
-  const result: { field: PluginField; maxCount: number }[] = [];
-  for (const field of schema.fields) {
-    if (field.type !== "media") continue;
-    if (!isFieldVisible(field, scope)) continue;
-    // maxCount 求解逻辑与 plugin-schema.resolveMaxCount 一致；这里不复用导出是为了
-    // 同时拿到 field 引用（该函数只回数字）。规则：数字直取；对象按 facet 取值。
-    const max = field.maxCount;
-    let count = 0;
-    if (typeof max === "number") count = Number.isInteger(max) ? max : 0;
-    else if (max && typeof max === "object") {
-      const value = max.values[String(facets[max.byFacet])];
-      count = Number.isInteger(value) ? value : Number.isInteger(max.default) ? (max.default as number) : 0;
-    }
-    if (count > 0) result.push({ field, maxCount: count });
-  }
-  return result;
+  return resolvedMediaFields(schema, facets, fields);
 }
 
 /**

@@ -1,5 +1,7 @@
 'use client';
 
+import { CopyVideoErrorButton } from './CopyVideoErrorButton';
+import { PluginResultActions } from './PluginResultActions';
 import { useState } from 'react';
 import { Copy, Download, ExternalLink, Film, Loader2, RotateCcw, RotateCw, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -16,9 +18,10 @@ interface PluginSpacePreviewProps {
   showToast?: (message: string, type: 'success' | 'error' | 'info') => void;
   onBack: () => void;
   onReuse?: () => void;
+  onCreated?: (id: string) => void;
 }
 
-export function PluginSpacePreview({ job, showToast, onBack, onReuse }: PluginSpacePreviewProps) {
+export function PluginSpacePreview({ job, showToast, onBack, onReuse, onCreated }: PluginSpacePreviewProps) {
   const { locale, t } = useI18n();
   const [selectedUrl, setSelectedUrl] = useState<string>();
   const [unavailable, setUnavailable] = useState<string>();
@@ -135,7 +138,10 @@ export function PluginSpacePreview({ job, showToast, onBack, onReuse }: PluginSp
               <p className="text-sm font-medium text-white/90">
                 {job.status === 'failed' ? t('plugins.history.statusFailed') : locale === 'zh-CN' ? '视频暂时无法播放' : 'Video unavailable'}
               </p>
-              {job.error && <p className="max-w-full break-words text-xs">{job.error}</p>}
+              {job.error && <>
+                <p className="max-h-36 max-w-full overflow-auto whitespace-pre-wrap text-xs [overflow-wrap:anywhere]">{job.error}</p>
+                <CopyVideoErrorButton error={job.error} showToast={showToast} />
+              </>}
               {job.status === 'failed' && canRetry(job.id) && (
                 <Button variant="outline" size="sm" onClick={() => setConfirmRetry(true)}>
                   <RotateCw /> {t('plugins.history.retryUpload')}
@@ -149,6 +155,7 @@ export function PluginSpacePreview({ job, showToast, onBack, onReuse }: PluginSp
 
       <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border border-border/70 bg-card/85 p-3">
         <p className="max-h-24 min-w-0 flex-auto basis-full overflow-y-auto whitespace-pre-wrap break-words text-sm sm:flex-1">{job.prompt}</p>
+        {asset && <PluginResultActions key={asset.url} job={job} asset={asset} onCreated={onCreated} showToast={showToast} />}
         {job.prompt && <Button type="button" variant="ghost" size="sm" onClick={() => void copy(job.prompt, t('plugins.history.promptLabel'))}>
           <Copy />{t('plugins.history.copyPromptTitle')}
         </Button>}

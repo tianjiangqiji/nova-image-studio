@@ -195,8 +195,12 @@ function synthesizeUiSchema(manifest) {
   if (Array.isArray(features.customControls)) {
     for (const ctrl of features.customControls) {
       if (isPlainObject(ctrl) && ctrl.key && ctrl.type) {
-        fields.push(ctrl);
+        const advanced = ctrl.advanced || ['integer', 'scenes', 'keyframes', 'task-id'].includes(ctrl.type);
+        fields.push(advanced ? { ...ctrl, advanced: true } : ctrl);
+        if (advanced) continue;
         if (ctrl.type === 'media') {
+          body.push(ctrl.key);
+        } else if (['text', 'switch', 'textarea'].includes(ctrl.type)) {
           body.push(ctrl.key);
         } else {
           toolbar.push(ctrl.key);
@@ -220,6 +224,7 @@ function synthesizeUiSchema(manifest) {
 
   return {
     apiVersion: 1,
+    ...(features.upgrade && { upgrade: features.upgrade }),
     priceQuantityField: 'seconds',
     layout: {
       toolbar,

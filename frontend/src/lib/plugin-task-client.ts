@@ -25,6 +25,10 @@ export interface PluginAsset {
   url: string;
   posterUrl?: string;
   durationSec?: number;
+  taskId?: string;
+  lastFrameUrl?: string;
+  draftTaskId?: string;
+  upgradeExpiresAt?: string | number;
   mime?: string;
 }
 

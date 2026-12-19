@@ -1,16 +1,20 @@
 'use client';
 
+import { PromptReferenceEditor } from '@/components/PromptReferenceEditor';
+import { readMediaDuration } from '@/components/canvas/lib/media-storage';
+import { nanoid } from 'nanoid';
+import { ComposerReferences } from '@/components/workspace/ComposerControls';
+import { buildVideoPromptReferences, resolvePromptReferences, limitPromptLength, type PromptReference } from '@/lib/prompt-references';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ArrowUp, ListPlus, Loader2, PackageOpen, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
+import { ArrowUp, KeyRound, ListPlus, Loader2, PackageOpen, RotateCcw, Settings2, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { HitokotoLine } from '@/components/HitokotoLine';
 import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { SchemaToolbar, SchemaIcon } from '@/components/plugin/SchemaToolbar';
-import { SchemaMediaField } from '@/components/plugin/SchemaMediaField';
+import { SchemaMediaField, SchemaMediaPreview } from '@/components/plugin/SchemaMediaField';
 import { PluginTotalPrice } from '@/components/plugin/PluginPriceTag';
 import { PluginEmptyState } from '@/components/plugin/PluginEmptyState';
 import { PluginPicker } from '@/components/plugin/PluginPicker';
@@ -43,8 +47,10 @@ import {
   findField,
   findModel,
   getVideoPlugins,
+  isAdvancedField,
   isFieldVisible,
   localizePlugin,
+  resolveField,
   resolveModel,
   resolvedMediaFields,
   summarizeSchemaParams,
@@ -92,7 +98,7 @@ function buildParamSummary(
 
 /** 主提示词字段：第一个 textarea。用于历史卡片的正文与搜索。 */
 function findPromptField(plugin: InstalledPlugin): PluginField | undefined {
-  return plugin.uiSchema?.fields.find(field => field.type === 'textarea');
+  return plugin.uiSchema?.fields.find(field => field.type === 'textarea' && !field.advanced);
 }
 
 export function PluginWorkbench({
@@ -187,6 +193,7 @@ export function PluginWorkbench({
           <PluginSpacePreview
             key={selectedSpaceJob.id}
             job={selectedSpaceJob}
+            onCreated={onSpaceJobChange}
             showToast={showToast}
             onBack={() => onSpaceJobChange?.(null)}
             onReuse={!selectedSpaceJob.digitalHuman && plugins.some(item => item.id === selectedSpaceJob.pluginId) ? () => {
@@ -337,9 +344,45 @@ function PluginForm({
     return counts;
   }, [media]);
 
-  const cost = model ? estimateCost(plugin, model, fields) : null;
-  const check = checkSubmittable(schema, facets, fields, mediaCounts, locale);
-  const promptField = findPromptField(plugin);
+  const cost = model ? estimateCost(plugin, model, fields, facets) : null;
+  const scope = buildScope(facets, fields, mediaCounts);
+  const promptDefinition = findPromptField(plugin);
+  const promptField = promptDefinition && resolveField(promptDefinition, scope);
+  const promptReferences = buildVideoPromptReferences(mediaFields.flatMap(entry => media[entry.field.key] ?? []));
+  const promptDraft = promptField ? String(fields[promptField.key] ?? '') : '';
+  const resolvedPrompt = resolvePromptReferences(promptDraft, promptReferences);
+  const resolvedFields = { ...fields };
+  if (promptField) resolvedFields[promptField.key] = resolvedPrompt.text;
+  let missingReference = resolvedPrompt.missingIds.length > 0;
+  for (const field of schema.fields) {
+    const shots = fields[field.key];
+    if (!Array.isArray(shots) || !isFieldVisible(field, scope)) continue;
+    resolvedFields[field.key] = shots.map(shot => {
+      const resolved = resolvePromptReferences(shot.prompt, promptReferences);
+      if (resolved.missingIds.length) missingReference = true;
+      return { ...shot, prompt: resolved.text };
+    });
+  }
+  const mediaError = mediaFields.map(({ field }) => {
+    const items = media[field.key] ?? [];
+    const label = field.label || field.key;
+    const { durationLimit: limit, extensions, maxBytes } = field;
+    if (extensions && items.some(item => !extensions.includes(item.file.name.slice(item.file.name.lastIndexOf('.') + 1).toLowerCase()))) {
+      return `${label} · ${extensions.join(' / ')}`;
+    }
+    if (maxBytes && items.some(item => item.file.size > maxBytes)) return `${label} ≤ ${maxBytes / 1048576} MB`;
+    if (!limit) return null;
+    const durations = items.flatMap(item => item.duration === undefined ? [] : [item.duration]);
+    if (durations.some(value => value < limit.minSeconds || value > limit.maxSeconds)) return `${label} · ${limit.minSeconds}–${limit.maxSeconds}s`;
+    if (limit.maxTotalSeconds && durations.reduce((total, value) => total + value, 0) > limit.maxTotalSeconds) {
+      return `${label} · ${locale === 'en' ? 'Total' : '合计'} ≤ ${limit.maxTotalSeconds}s`;
+    }
+    return null;
+  }).find(Boolean);
+  const check = missingReference
+    ? { ok: false, reason: locale === 'en' ? 'Remove or replace the missing references.' : '请删除或重新选择已移除的素材引用' }
+    : mediaError ? { ok: false, reason: mediaError }
+    : checkSubmittable(schema, facets, resolvedFields, mediaCounts, locale);
 
   // 「重用参数」把历史任务同步进表单。用 React 官方推荐的「渲染期按 prop 变化调整 state」
   // 写法，而不是 effect —— 避免多渲染一帧再级联更新。
@@ -362,7 +405,7 @@ function PluginForm({
       setFields(current => coerceFieldValues(schema, next, current));
       // 切到能力更弱的档位会失去某些素材槽并收紧名额，提前裁剪避免提交超限载荷
       setMedia(currentMedia => {
-        const allowed = resolvedMediaFields(schema, next, fields);
+        const allowed = resolvedMediaFields(schema, next, coerceFieldValues(schema, next, fields));
         const nextMedia: Record<string, PendingMedia[]> = {};
         for (const [slot, items] of Object.entries(currentMedia)) {
           const target = allowed.find(entry => entry.field.key === slot);
@@ -378,9 +421,9 @@ function PluginForm({
     });
   }, [fields, schema]);
 
-  const handleFieldChange = useCallback((key: string, value: string | number | boolean) => {
+  const handleFieldChange = useCallback((key: string, value: FieldValues[string]) => {
     setFields(prev => {
-      const next = { ...prev, [key]: value };
+      const next = coerceFieldValues(schema, facets, { ...prev, [key]: value });
       // 字段也能出现在 showIf 里（如 mode 决定素材槽），所以同样要裁剪素材
       setMedia(currentMedia => {
         const allowed = resolvedMediaFields(schema, facets, next);
@@ -420,7 +463,7 @@ function PluginForm({
     if (selection.accepted.length === 0) return 0;
 
     const config = getMediaConfig(kind);
-    setCompressingSlot(config.compress ? slot : null);
+    setCompressingSlot(slot);
     try {
       const picked: PendingMedia[] = [];
       for (const original of selection.accepted) {
@@ -429,12 +472,14 @@ function PluginForm({
           const { file: compressed } = await compressImageToWebp(original, { maxBytes: config.maxBytes });
           file = compressed;
         }
+        const previewUrl = URL.createObjectURL(file);
         picked.push({
           id: `media_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           slot,
           kind,
           file,
-          previewUrl: URL.createObjectURL(file),
+          previewUrl,
+          duration: kind === 'images' ? undefined : await readMediaDuration(previewUrl, kind),
         });
       }
       setMedia(prev => ({
@@ -517,7 +562,7 @@ function PluginForm({
     for (const item of allPendingRef.current) URL.revokeObjectURL(item.previewUrl);
   }, []);
 
-  const handleSubmit = useCallback(() => {
+  const handleSubmit = () => {
     if (pendingRef.current || submitLock.current || !draftReady || compressingSlot || agentTask?.task.status === 'running') return;
     if (!model) return;
     if (!credential.apiKey) {
@@ -537,11 +582,10 @@ function PluginForm({
       .flatMap(([, list]) => list);
 
     const submitFields: FieldValues = {};
-    const scope = buildScope(facets, fields);
     for (const field of schema.fields) {
-      if (field.type === 'media') continue;
+      if (field.type === 'media' || field.key === schema.upgrade?.idField) continue;
       if (!isFieldVisible(field, scope)) continue;
-      const value = fields[field.key];
+      const value = resolvedFields[field.key];
       if (typeof value === 'string') {
         const trimmed = value.trim();
         if (trimmed !== '') submitFields[field.key] = trimmed;
@@ -551,15 +595,17 @@ function PluginForm({
     }
 
     const modelInfo = findModel(plugin, model);
+    const scenes = schema.fields.find(field => field.type === 'scenes' && submitFields[field.key]);
+    const shots = scenes && submitFields[scenes.key];
     const job: PluginJob = {
-      id: `plugin_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `plugin_${nanoid()}`,
       status: 'uploading',
       pluginId: plugin.id,
       pluginName: plugin.name,
       pluginVersion: plugin.version,
       model,
       modelLabel: modelInfo?.shortName || modelInfo?.name || model,
-      prompt: promptField ? String(submitFields[promptField.key] ?? '') : '',
+      prompt: String((promptField && submitFields[promptField.key]) || (Array.isArray(shots) && shots[0]?.prompt) || ''),
       facets,
       fields: submitFields,
       paramSummary: buildParamSummary(plugin, facets, fields),
@@ -574,7 +620,11 @@ function PluginForm({
       model: job.modelLabel === model ? model : `${job.modelLabel} (${model})`,
       count: parallelCount,
       parameters: job.paramSummary,
-      prompt: job.prompt,
+      prompt: [promptField && submitFields[promptField.key], ...schema.fields.flatMap(field => {
+        const value = submitFields[field.key];
+        if (!Array.isArray(value)) return [];
+        return value.map((shot, index) => `${field.label} ${index + 1} · ${shot.time}s · ${shot.prompt}`);
+      })].filter(Boolean).join('\n'),
       referenceCount: items.length,
       estimatedCost: cost === null ? null : `${job.currency} ${(cost * parallelCount).toFixed(2)}`,
       warning: agentTask?.task.resourceId ? t('generationConfirm.retryWarning') : undefined,
@@ -612,10 +662,29 @@ function PluginForm({
     };
     pendingRef.current = true;
     setPending({ summary, submit });
-  }, [agentTask, check, compressingSlot, cost, credential, draftReady, facets, fields, media, mediaFields, model, onConfigureCredential, onSpaceJobChange, parallelCount, plugin, promptField, schema, showToast, space, t]);
+  };
 
   const body = bodyEntries(schema);
   const attachments = mediaFields.filter(entry => body.includes(entry.field.key));
+  const mediaInputs = attachments.map(entry => (
+                <SchemaMediaField
+                  key={entry.field.key}
+                  field={entry.field}
+                  maxCount={entry.maxCount}
+                  required={entry.required}
+                  items={media[entry.field.key] || []}
+                  busy={compressingSlot === entry.field.key}
+                  compact={space}
+                  onImport={space && (entry.field.kind || 'images') === 'images' ? () => setAssetPickerSlot(entry.field.key) : undefined}
+                  onPick={files => void handleFilesPick(
+                    entry.field.key,
+                    (entry.field.kind || 'images') as MediaKind,
+                    entry.maxCount,
+                    files,
+                  )}
+                  onRemove={index => handleRemoveMedia(entry.field.key, index)}
+                />
+              ));
   const guide = attachments.some(entry => entry.field.style === 'frame')
     ? (locale === 'zh-CN' ? '参考帧 · 用图片控制画面，描述镜头如何运动。' : 'Use reference frames and describe the camera movement.')
     : attachments.length === 3 && attachments.every(entry => !entry.required) && new Set(attachments.map(entry => entry.field.kind)).size === 3
@@ -630,9 +699,11 @@ function PluginForm({
       model={model}
       onFacetChange={handleFacetChange}
       onFieldChange={handleFieldChange}
+      references={promptReferences}
       parallelCount={parallelCount}
       onParallelChange={setParallelCount}
       compact={space}
+      adaptive={space}
       className={space ? 'contents' : undefined}
     />
   );
@@ -689,32 +760,24 @@ function PluginForm({
         {/* 素材区：显示哪些槽、每槽几个名额，全部由 schema + 当前 facet 求出 */}
         {attachments.length > 0 && (
           <div className={space ? 'nova-composer-attachments w-full max-w-none' : 'space-y-3 rounded-2xl border border-border/50 bg-muted/30 p-3.5'}>
-            {attachments.map(entry => (
-                <SchemaMediaField
-                  key={entry.field.key}
-                  field={entry.field}
-                  maxCount={entry.maxCount}
-                  required={entry.required}
-                  items={media[entry.field.key] || []}
-                  busy={compressingSlot === entry.field.key}
-                  compact={space}
-                  onImport={space && (entry.field.kind || 'images') === 'images' ? () => setAssetPickerSlot(entry.field.key) : undefined}
-                  onPick={files => void handleFilesPick(
-                    entry.field.key,
-                    (entry.field.kind || 'images') as MediaKind,
-                    entry.maxCount,
-                    files,
-                  )}
-                  onRemove={index => handleRemoveMedia(entry.field.key, index)}
-                />
-              ))}
+            {space ? (
+              <ComposerReferences count={promptReferences.length} previews={
+                <div className="flex flex-wrap gap-2">
+                  {attachments.map(entry => media[entry.field.key]?.length ? (
+                    <SchemaMediaPreview key={entry.field.key} field={entry.field} items={media[entry.field.key]}
+                      onRemove={index => handleRemoveMedia(entry.field.key, index)} />
+                  ) : null)}
+                </div>
+              }>{mediaInputs}</ComposerReferences>
+            ) : mediaInputs}
           </div>
         )}
 
         {/* 文本与开关字段。宽屏下主提示词吃掉剩余高度 */}
         {body.map(key => {
-          const field = findField(schema, key);
-          if (!field || field.type === 'media') return null;
+          const definition = findField(schema, key);
+          if (!definition || definition.type === 'media' || isAdvancedField(definition) || key === schema.upgrade?.idField) return null;
+          const field = resolveField(definition, scope);
           if (field.type !== 'text' && field.type !== 'textarea' && field.type !== 'switch') return null;
           if (!isFieldVisible(field, buildScope(facets, fields))) return null;
           if (field.type === 'switch') {
@@ -737,20 +800,25 @@ function PluginForm({
               stretch={isPrompt && wideMode && !space}
               space={space}
               isPrompt={isPrompt}
+              references={isPrompt ? promptReferences : []}
+              onSubmit={isPrompt && !submitDisabled ? handleSubmit : undefined}
               onChange={value => handleFieldChange(field.key, value)}
             />
           );
         })}
 
         {/* 提交栏 */}
+        {!check.ok && (missingReference || mediaError || schema.fields.some(field => isAdvancedField(field) && check.reason?.includes(field.label || field.key))) &&
+          <p role="alert" className="px-4 pb-1 text-xs text-destructive">{check.reason}</p>}
         <div className={space ? 'nova-composer-toolbar studio-pill-controls min-w-0' : 'flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3'}>
-          {space && <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-            <PluginPicker compact plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin} />
+          {space && <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <PluginPicker compact plugins={plugins} activeId={plugin.id} onSelect={onSelectPlugin}
+              className="max-sm:shrink-0 max-sm:px-2 max-sm:[&_.truncate_.truncate]:sr-only" />
             {toolbar}
             {!credential.apiKey && <button type="button" onClick={onConfigureCredential}
-              className="inline-flex items-center gap-1 px-2.5 text-[11px] font-medium text-primary"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap px-2.5 text-[11px] font-medium text-primary"
               title={t('plugins.missingCredentialBanner', { label: plugin.credential.label })}>
-              <Settings2 className="size-3" />{locale === 'zh-CN' ? '配置密钥' : 'Set API key'}
+              <KeyRound className="size-3.5" /><span className="max-sm:sr-only">{locale === 'zh-CN' ? '配置密钥' : 'Set API key'}</span>
             </button>}
           </div>}
           {/* 插件没申报价格时整行不出现，留一个「预估计费：」空标签更像故障 */}
@@ -861,6 +929,8 @@ function TextFieldControl({
   onChange,
   space,
   isPrompt,
+  references,
+  onSubmit,
 }: {
   field: PluginField;
   value: string;
@@ -868,18 +938,21 @@ function TextFieldControl({
   onChange: (value: string) => void;
   space: boolean;
   isPrompt: boolean;
+  references: PromptReference[];
+  onSubmit?: () => void;
 }) {
   const { locale, t } = useI18n();
   const maxLength = field.maxLength || 0;
   const separator = locale === 'zh-CN' ? '，' : ', ';
   const compactPrompt = space && isPrompt;
+  const length = resolvePromptReferences(value, references).text.length;
   const presets = field.presets?.map(preset => (
     <button
       key={preset}
       type="button"
       onClick={() => {
         const next = value ? `${value}${separator}${preset}` : preset;
-        onChange(maxLength > 0 ? next.slice(0, maxLength) : next);
+        onChange(maxLength > 0 ? limitPromptLength(next, references, maxLength) : next);
       }}
       className={compactPrompt
         ? 'w-full rounded-lg px-3 py-2 text-left text-xs leading-relaxed hover:bg-muted'
@@ -900,7 +973,7 @@ function TextFieldControl({
         <div className="flex items-center gap-2">
           {maxLength > 0 && (
             <span className="font-mono text-[11px] text-muted-foreground">
-              {value.length}/{maxLength}
+              {length}/{maxLength}
             </span>
           )}
           {value.length > 0 && (
@@ -917,24 +990,26 @@ function TextFieldControl({
       </div>}
 
       <div className={compactPrompt ? 'nova-composer-text' : 'contents'}>
-      <Textarea
+      <PromptReferenceEditor
         value={value}
-        onChange={event => onChange(maxLength > 0 ? event.target.value.slice(0, maxLength) : event.target.value)}
-        aria-label={field.label || field.key}
+        references={references}
+        onChange={onChange}
+        onSubmit={onSubmit}
+        submitShortcut="shift-enter"
+        ariaLabel={field.label || field.key}
         maxLength={maxLength || undefined}
         placeholder={field.placeholder || (compactPrompt ? field.label : undefined)}
-        rows={compactPrompt ? 3 : field.rows || (field.type === 'textarea' ? 9 : 2)}
         className={cn(
           compactPrompt
-            ? 'min-h-[68px] max-h-44 flex-1 resize-none border-0 bg-transparent px-0 py-1 text-[15px] leading-[26px] placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0'
-            : 'resize-y rounded-2xl border-border bg-muted/20 p-3.5 text-xs leading-relaxed focus-visible:ring-primary sm:text-sm',
+            ? 'min-h-[68px] max-h-44 overflow-y-auto border-0 bg-transparent px-0 py-1 text-[15px] leading-[26px] placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0'
+            : 'min-h-16 max-h-96 overflow-y-auto rounded-2xl border border-border bg-muted/20 p-3.5 text-xs leading-relaxed focus-visible:ring-primary sm:text-sm',
           !space && field.type === 'textarea' && 'min-h-[180px] sm:min-h-[220px]',
           stretch && 'xl:min-h-[140px] xl:flex-1 xl:resize-none',
         )}
       />
       {compactPrompt && <div className="flex shrink-0 items-center gap-1 text-muted-foreground">
         {value.length > 0 && <>
-          {maxLength > 0 && <span className="hidden text-[11px] tabular-nums sm:inline">{value.length}/{maxLength}</span>}
+          {maxLength > 0 && <span className="hidden text-[11px] tabular-nums sm:inline">{length}/{maxLength}</span>}
           <button type="button" className="nova-icon-btn" aria-label={t('plugins.clearField')} onClick={() => onChange('')}><X className="size-4" /></button>
         </>}
         {!!presets?.length && <Popover>

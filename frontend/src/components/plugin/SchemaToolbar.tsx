@@ -1,5 +1,6 @@
 'use client';
 
+import { ComposerModelPicker, ComposerSettings } from '@/components/workspace/ComposerControls';
 import { useState, type ReactNode } from 'react';
 import {
   Check,
@@ -18,11 +19,16 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { PluginPriceTag } from '@/components/plugin/PluginPriceTag';
 import { SchemaFacetList, SchemaModelPicker } from '@/components/plugin/SchemaModelPicker';
+import { SchemaAdvancedFields } from './SchemaAdvancedFields';
+import type { PromptReference } from '@/lib/prompt-references';
 import {
   availableFacetValues,
   buildScope,
   findFacetOption,
   findField,
+  isAdvancedField,
+  isFieldVisible,
+  resolveField,
   toolbarEntries,
   visibleOptions,
   type FacetValues,
@@ -66,12 +72,14 @@ export function SchemaIcon({ name, className }: { name?: string; className?: str
 }
 
 interface SchemaToolbarProps {
+  adaptive?: boolean;
   plugin: InstalledPlugin;
   facets: FacetValues;
   fields: FieldValues;
   model: string | null;
   onFacetChange: (key: string, value: string | number) => void;
-  onFieldChange: (key: string, value: string | number | boolean) => void;
+  onFieldChange: (key: string, value: FieldValues[string]) => void;
+  references?: PromptReference[];
   size?: 'xs' | 'sm';
   className?: string;
   /** 并发请求数 */
@@ -87,12 +95,14 @@ interface SchemaToolbarProps {
  * GenerationParamsBar 结构一致。按钮顺序由 ui.schema 的 layout.toolbar 决定。
  */
 export function SchemaToolbar({
+  adaptive = false,
   plugin,
   facets,
   fields,
   model,
   onFacetChange,
   onFieldChange,
+  references,
   size = 'xs',
   className,
   parallelCount,
@@ -102,15 +112,20 @@ export function SchemaToolbar({
   lockedField,
 }: SchemaToolbarProps) {
   const { t } = useI18n();
+  const [modelOpen, setModelOpen] = useState(false);
   const [parallelOpen, setParallelOpen] = useState(false);
   const schema = plugin.uiSchema;
   if (!schema) return null;
   const showParallel = typeof parallelCount === 'number' && typeof onParallelChange === 'function';
 
-  return (
-    <div className={cn('flex flex-wrap items-center gap-1.5', className)}>
+  const scope = buildScope(facets, fields);
+  const advanced = schema.fields.filter(field => isAdvancedField(field) && isFieldVisible(field, scope)).map(field => resolveField(field, scope));
+  const advancedProps = { definitions: advanced, scope, pluginId: plugin.id, model, fields, references, onFieldChange };
+  const controls = (inline: boolean) => (
+    <div className={adaptive ? 'studio-settings-grid' : cn('flex flex-wrap items-center gap-1.5', className)}>
       {(entries ?? toolbarEntries(schema)).map(entry => {
         if (entry === '$model') {
+          if (adaptive) return null;
           return (
             <ModelTrigger
               key={entry}
@@ -135,7 +150,7 @@ export function SchemaToolbar({
           );
         }
         const field = findField(schema, entry);
-        if (!field) return null;
+        if (!field || isAdvancedField(field) || !isFieldVisible(field, scope)) return null;
         // 工具栏只放选项类控件。switch / 文本 / 素材即使被写进 layout.toolbar 也跳过，
         // 否则会渲染出一个空 Popover——它们在正文区有各自的控件。
         if (field.type !== 'select' && field.type !== 'select-grid') return null;
@@ -152,6 +167,7 @@ export function SchemaToolbar({
         );
       })}
 
+      {inline && <SchemaAdvancedFields {...advancedProps} inline={false} />}
       {/* 并发请求数 */}
       {showParallel && (
         <Popover open={parallelOpen} onOpenChange={setParallelOpen}>
@@ -188,6 +204,26 @@ export function SchemaToolbar({
         </span>
       )}
     </div>
+  );
+  if (!adaptive) return controls(true);
+  const primary = schema.modelSelector.facets[0];
+  const option = primary && findFacetOption(schema, primary.key, facets[primary.key]);
+  return (
+    <>
+      <ComposerModelPicker title={schema.modelSelector.label || t('plugins.modelFallback')}
+        label={option?.fullLabel || option?.label || plugin.name} open={modelOpen} onOpenChange={setModelOpen}>
+        <div className="max-h-[55dvh] overflow-y-auto p-1.5">
+          <SchemaModelPicker plugin={plugin} facets={facets} onSelectFacet={(key, value) => {
+            onFacetChange(key, value);
+            setModelOpen(false);
+          }} />
+        </div>
+      </ComposerModelPicker>
+      <ComposerSettings inline={controls(true)}>
+        {controls(false)}
+        <SchemaAdvancedFields {...advancedProps} inline />
+      </ComposerSettings>
+    </>
   );
 }
 

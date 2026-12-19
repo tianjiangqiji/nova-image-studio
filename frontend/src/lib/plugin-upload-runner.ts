@@ -19,6 +19,7 @@ import type { MediaKind } from '@/lib/plugin-schema';
 /** 已选中但尚未上传的素材。file 只在内存里——localStorage 存不了 File。 */
 export interface PendingMedia {
   id: string;
+  duration?: number;
   /** 所属素材字段的 key（ui.schema 里的 field.key） */
   slot: string;
   kind: MediaKind;

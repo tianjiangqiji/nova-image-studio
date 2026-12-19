@@ -53,7 +53,7 @@ describe('原生 SVG 工作台', () => {
     await act(async () => {});
     expect(screen.getByRole('alert')).toHaveTextContent('原生 SVG 仅支持文生图');
     expect(screen.getByTitle('按图生图提交')).toBeDisabled();
-    fireEvent.keyDown(screen.getByPlaceholderText('描述如何调整参考图...'), { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '描述如何调整参考图...' }), { key: 'Enter', shiftKey: true });
     expect(onSubmitImage).not.toHaveBeenCalled();
     expect(onSubmitText).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('switch', { name: /SVG 矢量图/ }));
@@ -89,9 +89,9 @@ describe('原生 SVG 工作台', () => {
     fireEvent.click(upscaleSwitch);
 
     const textboxes = screen.getAllByRole('textbox');
-    const disabledBox = textboxes.find(el => (el as HTMLTextAreaElement).disabled) as HTMLTextAreaElement;
-    expect(disabledBox).toBeDefined();
-    expect(disabledBox.value).toBe('保留这段提示词');
+    const disabledBox = textboxes.find(el => el.getAttribute('aria-disabled') === 'true')!;
+    expect(disabledBox).toHaveAttribute('contenteditable', 'false');
+    expect(disabledBox).toHaveTextContent('保留这段提示词');
 
     const submitBtn = screen.getAllByTitle('按图生图提交').at(-1)!;
     expect(submitBtn).not.toBeDisabled();
@@ -103,10 +103,10 @@ describe('原生 SVG 工作台', () => {
       outputSize: '2K',
       gptImageOutputFormat: 'png',
     }));
-    expect(disabledBox.value).toBe('保留这段提示词');
+    expect(disabledBox).toHaveTextContent('保留这段提示词');
 
     fireEvent.click(upscaleSwitch);
-    expect(disabledBox).not.toBeDisabled();
-    expect(disabledBox.value).toBe('保留这段提示词');
+    expect(disabledBox).toHaveAttribute('contenteditable', 'true');
+    expect(disabledBox).toHaveTextContent('保留这段提示词');
   });
 });

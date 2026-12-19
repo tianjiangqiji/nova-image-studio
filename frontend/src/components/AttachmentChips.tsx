@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { X, ImageIcon, BadgeCheck, Upload } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { HistoryImagePreview } from '@/components/workspace/results/HistoryImagePreview';
 import { ImageHoverActions } from '@/components/workspace/results/ImageHoverActions';
@@ -37,41 +38,25 @@ export function ReferenceImagePicker({ children, disabled, onUpload, onOpenLibra
   onUpload: () => void;
   onOpenLibrary: () => void;
 }) {
-  const { locale, t } = useI18n();
+  const { locale } = useI18n();
   const [expanded, setExpanded] = useState(false);
-  const picker = useRef<HTMLSpanElement>(null);
-  const uploadLabel = locale === 'en' ? 'Local' : '本地';
-
-  useEffect(() => {
-    if (!expanded) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!picker.current?.contains(event.target as Node)) setExpanded(false);
-    };
-    document.addEventListener('pointerdown', dismiss);
-    return () => document.removeEventListener('pointerdown', dismiss);
-  }, [expanded]);
 
   return (
-    <span
-      ref={picker}
-      className="studio-split-attach"
-      role="group"
-      aria-label={t('imageGen.refImagesOptional')}
-      onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Escape') setExpanded(false);
-      }}
-    >
-      <button type="button" className="studio-split-attach-base" disabled={disabled} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {children}
-      </button>
-      <span className="studio-split-attach-actions" onClick={() => setExpanded(false)}>
-        <button type="button" disabled={disabled} onClick={onUpload} aria-label={locale === 'en' ? 'Upload reference images' : '从本地上传参考图'}><Upload className="size-3.5" />{uploadLabel}</button>
-        <button type="button" disabled={disabled} onClick={onOpenLibrary} aria-label={t('imageGen.importFromAssetsTitle')}><ImageIcon className="size-3.5" />{t('imageGen.assetsTitle')}</button>
-      </span>
-    </span>
+    <Popover open={expanded} onOpenChange={setExpanded}>
+      <div className="studio-image-picker">
+        <PopoverTrigger className="studio-attach-pill" disabled={disabled}>{children}</PopoverTrigger>
+        {!disabled && !expanded && (
+          <div className="studio-image-actions">
+            <button type="button" onClick={onUpload} aria-label={locale === 'en' ? 'Upload reference image' : '从本地上传参考图'}><Upload className="size-3.5" />{locale === 'en' ? 'Upload' : '本地上传'}</button>
+            <button type="button" onClick={onOpenLibrary} aria-label={locale === 'en' ? 'Import reference image' : '从素材库导入参考图'}><ImageIcon className="size-3.5" />{locale === 'en' ? 'Library' : '素材库'}</button>
+          </div>
+        )}
+      </div>
+      <PopoverContent align="start" className="w-40 rounded-2xl p-1.5" onCloseAutoFocus={event => event.preventDefault()}>
+        <button type="button" className="nova-menu-row" onClick={() => { setExpanded(false); onUpload(); }} aria-label={locale === 'en' ? 'Upload reference image' : '从本地上传参考图'}><Upload className="size-4" />{locale === 'en' ? 'Upload' : '本地上传'}</button>
+        <button type="button" className="nova-menu-row" onClick={() => { setExpanded(false); onOpenLibrary(); }} aria-label={locale === 'en' ? 'Import reference image' : '从素材库导入参考图'}><ImageIcon className="size-4" />{locale === 'en' ? 'Library' : '素材库'}</button>
+      </PopoverContent>
+    </Popover>
   );
 }
 

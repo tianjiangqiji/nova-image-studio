@@ -157,6 +157,33 @@ describe('素材槽', () => {
 });
 
 describe('提交校验', () => {
+  it('根据续写来源切换素材必填和上游任务 ID，时间线不能超出时长', () => {
+    const facets = { tier: 'muse-video', resolution: '720P' };
+    const base = { ...defaultFieldValues(schema, facets), prompt: '原片' };
+    const upload = coerceFieldValues(schema, facets, { ...base, mode: 'extend' });
+    const source = coerceFieldValues(schema, facets, { ...upload, extendSource: 'task' });
+    expect(checkSubmittable(schema, facets, upload, {}).ok).toBe(false);
+    expect(checkSubmittable(schema, facets, upload, { multiVideo: 1 }).ok).toBe(true);
+    expect(checkSubmittable(schema, facets, upload, { multiVideo: 2 }).ok).toBe(false);
+    expect(resolvedMediaFields(schema, facets, source).some(slot => slot.field.kind === 'videos')).toBe(false);
+    expect(checkSubmittable(schema, facets, source, {}).ok).toBe(false);
+    expect(checkSubmittable(schema, facets, { ...source, previousTaskId: 'task-1' }, {}).ok).toBe(true);
+    const timeline = { ...base, arrangement: 'keyframes', keyframes: [{ time: 4.5, prompt: '下一幕' }] };
+    expect(checkSubmittable(schema, facets, timeline, {}).ok).toBe(true);
+    expect(checkSubmittable(schema, facets, { ...timeline, seconds: 4 }, {}).ok).toBe(false);
+  });
+
+  it('只在单首帧和有效分镜时允许空主提示词', () => {
+    const grok = { tier: 'grok-imagine-video-1.5', resolution: '720P' };
+    const frames = { ...defaultFieldValues(schema, grok), mode: 'first-last-frame' };
+    expect(checkSubmittable(schema, grok, frames, { firstFrame: 1 }).ok).toBe(true);
+    expect(checkSubmittable(schema, grok, frames, { firstFrame: 1, lastFrame: 1 }).ok).toBe(false);
+    const muse = { tier: 'muse-video', resolution: '1080P' };
+    const scenes = { ...defaultFieldValues(schema, muse), arrangement: 'scenes', scenes: [{ time: 4, prompt: '片头' }] };
+    expect(checkSubmittable(schema, muse, scenes, {}).ok).toBe(true);
+    expect(checkSubmittable(schema, muse, { ...scenes, scenes: [] }, {}).ok).toBe(false);
+  });
+
   const facets: FacetValues = { tier: 'wan-4', resolution: '1080P' };
   const fields: FieldValues = { mode: 'multi-reference', aspectRatio: '9:16', seconds: 8, prompt: '一只猫' };
 
@@ -167,7 +194,8 @@ describe('提交校验', () => {
 
   it('分辨率、模式和成片时长遵循模型能力', () => {
     expect(checkSubmittable(schema, { ...facets, resolution: '4K' }, fields, {}).ok).toBe(false);
-    expect(checkSubmittable(schema, facets, { ...fields, seconds: 2 }, {}).ok).toBe(true);
+    expect(checkSubmittable(schema, facets, { ...fields, seconds: 3 }, {}).ok).toBe(false);
+    expect(checkSubmittable(schema, facets, { ...fields, seconds: 4 }, {}).ok).toBe(true);
     expect(checkSubmittable(schema, facets, { ...fields, seconds: 46 }, {}).ok).toBe(false);
     const wan3 = { ...facets, tier: 'wan-3' };
     expect(checkSubmittable(schema, wan3, { ...fields, seconds: 2 }, {}).ok).toBe(false);

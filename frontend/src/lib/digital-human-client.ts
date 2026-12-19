@@ -6,7 +6,7 @@ import { buildSimpleProxyTextRequestBody, extractTextOutput } from '@/lib/nova-p
 import {
   buildScope, coerceFieldValues, defaultFieldValues, findFacetOption, isFieldVisible, matchCondition,
   resolvedMediaFields, visibleOptions, type FacetValues, type FieldValues, type PluginField,
-  type ResolvedMediaField, type VideoInstalledPlugin,
+  type MediaDurationLimit, type ResolvedMediaField, type VideoInstalledPlugin,
 } from '@/lib/plugin-schema';
 
 export type DigitalHumanMode = 'video' | 'voice' | 'audio';
@@ -124,7 +124,7 @@ export function digitalHumanVariants(plugin: VideoInstalledPlugin): DigitalHuman
     }).map(fields => {
       const scope = buildScope(facets, fields);
       const prompt = schema.fields.find(field => (field.key === 'prompt' || field.type === 'textarea') &&
-        (field.type === 'text' || field.type === 'textarea') && isFieldVisible(field, scope));
+        !field.advanced && (field.type === 'text' || field.type === 'textarea') && isFieldVisible(field, scope));
       const slots = digitalHumanSlots(plugin, facets, fields);
       const mappedFields = new Set(Object.values(slots).map(slot => slot.field.key));
       const otherRequired = resolvedMediaFields(schema, facets, fields).some(slot => slot.required && !mappedFields.has(slot.field.key));
@@ -160,13 +160,6 @@ export function fitDigitalHumanDuration(audioSeconds: number, allowedSeconds: nu
   return allowedSeconds.find(value => value >= audioSeconds + 0.35) ?? allowedSeconds[allowedSeconds.length - 1] ?? Math.ceil(audioSeconds);
 }
 
-interface MediaDurationLimit {
-  when?: Record<string, (string | number)[]>;
-  minSeconds?: number;
-  maxSeconds?: number;
-  maxTotalSeconds?: number;
-}
-
 export function digitalHumanDurationError(field: PluginField, scope: Record<string, unknown>, durations: (number | undefined)[]): string | null {
   const limit = digitalHumanMediaDurationLimit(field, scope);
   if (!limit || !durations.length) return null;
@@ -185,7 +178,7 @@ export function digitalHumanDurationError(field: PluginField, scope: Record<stri
 }
 
 export function digitalHumanMediaDurationLimit(field: PluginField, scope: Record<string, unknown>): MediaDurationLimit | undefined {
-  const limit = (field as PluginField & { durationLimit?: MediaDurationLimit }).durationLimit;
+  const limit = field.durationLimit;
   return limit && matchCondition(limit.when, scope) ? limit : undefined;
 }
 

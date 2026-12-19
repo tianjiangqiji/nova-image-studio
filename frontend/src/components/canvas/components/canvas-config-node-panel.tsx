@@ -56,7 +56,7 @@ export interface CanvasVideoPanelConfig {
   imageCount: number;
   onPluginChange: (pluginId: string) => void;
   onFacetsChange: (facets: FacetValues) => void;
-  onFieldsChange: (patch: Record<string, string | number | boolean>) => void;
+  onFieldsChange: (patch: FieldValues) => void;
   onFrameRefChange: (patch: Partial<Record<string, string | undefined>>) => void;
   onMediaRefsChange: (slot: string, nodeIds: string[]) => void;
 }

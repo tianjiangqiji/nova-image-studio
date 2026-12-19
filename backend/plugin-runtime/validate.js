@@ -22,7 +22,7 @@ const IMAGE_PROTOCOLS = ['google', 'openai', 'grok', 'doubao', 'alibaba-dashscop
 const MODEL_USES = ['text', 'image', 'video', 'audio'];
 const IMAGE_OUTPUT_SIZES = ['512', '1K', '2K', '4K', '8K'];
 const MEDIA_KINDS = ['images', 'videos', 'audios'];
-const FIELD_TYPES = ['textarea', 'text', 'select', 'select-grid', 'media', 'switch'];
+const FIELD_TYPES = ['textarea', 'text', 'select', 'select-grid', 'media', 'switch', 'integer', 'scenes', 'keyframes', 'task-id'];
 const PRICE_UNITS = ['per-second', 'per-call'];
 
 class ValidationErrors {
@@ -412,7 +412,33 @@ function validateUiSchema(schema, manifest, errors) {
       errors.add(`${at}.type 必须是 ${FIELD_TYPES.join(' / ')} 之一`);
     }
     if (field.showIf !== undefined) validateCondition(field.showIf, `${at}.showIf`, errors);
+    if (field.hideIf !== undefined) validateCondition(field.hideIf, `${at}.hideIf`, errors);
     if (field.requiredIf !== undefined) validateCondition(field.requiredIf, `${at}.requiredIf`, errors);
+    if (field.advanced !== undefined && typeof field.advanced !== 'boolean') errors.add(`${at}.advanced 必须是布尔值`);
+    if (field.advanced && field.type === 'media') errors.add(`${at} 素材槽必须放在正文区`);
+    if (field.type === 'integer' || field.type === 'scenes') {
+      if (!Number.isSafeInteger(field.min) || !Number.isSafeInteger(field.max) || field.min > field.max
+        || (field.type === 'scenes' && field.min < 1)) errors.add(`${at} 需要有效的整数范围 min / max`);
+    }
+    if (field.type === 'keyframes' && !fields.some(item => item?.key === field.durationField && ['integer', 'select', 'select-grid'].includes(item.type))) {
+      errors.add(`${at}.durationField 必须指向时长字段`);
+    }
+    if (field.type === 'scenes' || field.type === 'keyframes') {
+      if (field.maxCount !== undefined && (!Number.isInteger(field.maxCount) || field.maxCount < 1)) errors.add(`${at}.maxCount 必须是正整数`);
+    }
+    if (field.rules !== undefined && !Array.isArray(field.rules)) errors.add(`${at}.rules 必须是数组`);
+    const rules = Array.isArray(field.rules) ? field.rules : [];
+    rules.forEach((rule, position) => {
+      const path = `${at}.rules[${position}]`;
+      if (!isPlainObject(rule)) return void errors.add(`${path} 必须是对象`);
+      validateCondition(rule.when, `${path}.when`, errors);
+      for (const key of Object.keys(rule)) {
+        if (!['when', 'maxCount', 'required', 'maxLength', 'durationLimit', 'maxBytes', 'extensions'].includes(key)) errors.add(`${path}.${key} 不支持覆盖`);
+      }
+      if (rule.maxCount !== undefined && (field.type !== 'media' || !Number.isInteger(rule.maxCount) || rule.maxCount < 0)) errors.add(`${path}.maxCount 需要非负素材数`);
+      if (rule.required !== undefined && typeof rule.required !== 'boolean') errors.add(`${path}.required 必须是布尔值`);
+      if (rule.maxLength !== undefined && (!Number.isInteger(rule.maxLength) || rule.maxLength <= 0)) errors.add(`${path}.maxLength 必须是正整数`);
+    });
 
     if (field.type === 'select' || field.type === 'select-grid') {
       if (!Array.isArray(field.options) || field.options.length === 0) {
@@ -432,15 +458,19 @@ function validateUiSchema(schema, manifest, errors) {
     }
 
     if (field.type === 'media') {
+      for (const limits of [field, ...rules.filter(isPlainObject)]) {
+        if (limits.maxBytes !== undefined && (!Number.isSafeInteger(limits.maxBytes) || limits.maxBytes <= 0)) errors.add(`${at}.maxBytes 必须是正整数`);
+        if (limits.extensions !== undefined && (!Array.isArray(limits.extensions) || !limits.extensions.length || !limits.extensions.every(isNonEmptyString))) errors.add(`${at}.extensions 必须是非空扩展名数组`);
+      }
       if (!MEDIA_KINDS.includes(field.kind)) {
         errors.add(`${at}.kind 必须是 ${MEDIA_KINDS.join(' / ')} 之一`);
       }
-      if (field.durationLimit !== undefined) {
-        const limit = field.durationLimit;
+      for (const limit of [field.durationLimit, ...rules.map(rule => rule?.durationLimit)]) {
+        if (limit === undefined) continue;
         if (!isPlainObject(limit) || !['videos', 'audios'].includes(field.kind)
           || !Number.isFinite(limit.minSeconds) || limit.minSeconds <= 0
           || !Number.isFinite(limit.maxSeconds) || limit.maxSeconds < limit.minSeconds
-          || !Number.isFinite(limit.maxTotalSeconds) || limit.maxTotalSeconds < limit.maxSeconds) {
+          || (limit.maxTotalSeconds !== undefined && (!Number.isFinite(limit.maxTotalSeconds) || limit.maxTotalSeconds < limit.maxSeconds))) {
           errors.add(`${at}.durationLimit 必须为视频或音频指定有效的单段和总时长`);
         } else if (limit.when !== undefined) {
           validateCondition(limit.when, `${at}.durationLimit.when`, errors);
@@ -462,6 +492,17 @@ function validateUiSchema(schema, manifest, errors) {
     }
   });
 
+  const upgrade = schema.upgrade;
+  if (upgrade !== undefined) {
+    validateCondition(upgrade?.when, 'ui.schema.upgrade.when', errors);
+    if (upgrade?.carryFields !== undefined && (!Array.isArray(upgrade.carryFields) || !upgrade.carryFields.every(key => fieldKeys.has(key)))) {
+      errors.add('ui.schema.upgrade.carryFields 必须引用已声明的字段');
+    }
+    if (!isPlainObject(upgrade?.target) || !Object.keys(upgrade.target).length
+      || !Object.entries(upgrade.target).every(([key, value]) => facetKeys.has(key) && Array.isArray(selector.facetOptions?.[key]) && selector.facetOptions[key].some(option => option?.value === value))
+      || !fields.some(field => field?.key === upgrade.idField && field.type === 'text')
+      || !Number.isFinite(upgrade.validHours) || upgrade.validHours <= 0) errors.add('ui.schema.upgrade 需要有效的 target、idField 和 validHours');
+  }
   return errors;
 }
 

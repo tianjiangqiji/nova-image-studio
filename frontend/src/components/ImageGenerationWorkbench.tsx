@@ -6,7 +6,9 @@ import { createPortal } from 'react-dom';
 import { ArrowUp, CloudUpload, FileText, ImagePlus, Info, LayoutTemplate, Loader2, Save, Sparkles, X, Zap } from 'lucide-react';
 import { AttachmentChips, ReferenceImagePicker } from './AttachmentChips';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { PromptReferenceEditor } from '@/components/PromptReferenceEditor';
+import { ComposerAction, ComposerReferences } from '@/components/workspace/ComposerControls';
+import { buildImagePromptReferences, promptReferenceTokens, resolvePromptReferences, restorePromptReferences, type PromptReference } from '@/lib/prompt-references';
 import { MissingApiKeyDialog } from '@/components/MissingApiKeyDialog';
 import { QuickPromptDialog } from '@/components/QuickPromptDialog';
 import { PromptOptimizeDialog } from '@/components/PromptOptimizeDialog';
@@ -98,6 +100,7 @@ interface ImageGenerationWorkbenchProps {
   onDraftConsumed?: () => void;
   onConfigureApiKey?: () => void;
   initialData?: {
+    referencePrompt?: string;
     prompt?: string;
     outputSize?: OutputSize;
     customSize?: string;
@@ -157,11 +160,12 @@ export function ImageGenerationWorkbench({
 }: ImageGenerationWorkbenchProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t, locale } = useI18n();
-  const [prompt, setPrompt] = useState('');
+  const [promptDraft, setPrompt] = useState('');
   const [pendingFiles, setPendingFiles] = useState<UploadedFile[]>([]);
   const [gptImageMarkup, setGptImageMarkup] = useState<GptImageMarkup | undefined>();
   const [markupEditorOpen, setMarkupEditorOpen] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const optimizeReferencesRef = useRef<PromptReference[]>([]);
+  const textareaRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLDivElement>(null);
 
@@ -201,6 +205,9 @@ export function ImageGenerationWorkbench({
   const modelLimit = MODEL_IMAGE_LIMITS[model] || { max: getModelMaxRefImages(model), description: t('imageGen.defaultRefLimitDesc') };
   const maxImages = modelLimit.max;
   const refsSupported = maxImages > 0;
+  const promptReferences = useMemo(() => buildImagePromptReferences(pendingFiles), [pendingFiles]);
+  const resolvedPrompt = resolvePromptReferences(promptDraft, promptReferences);
+  const prompt = resolvedPrompt.text;
   const aspectRatioOptions = useMemo(() => getAspectRatioOptions(model, outputSize), [model, outputSize]);
   const currentMode: WorkbenchMode = pendingFiles.length > 0 ? 'image-to-image' : 'text-to-image';
   const autoLayoutLocked = outputSize === 'auto';
@@ -256,12 +263,6 @@ export function ImageGenerationWorkbench({
   }, [activeOutputFormat, banana3Feature, model]);
 
   useEffect(() => {
-    if (!textareaRef.current) return;
-    textareaRef.current.style.height = 'auto';
-    textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 200) + 'px';
-  }, [prompt]);
-
-  useEffect(() => {
     let cancelled = false;
 
     queueMicrotask(() => {
@@ -311,7 +312,7 @@ export function ImageGenerationWorkbench({
       if (useInitial) {
         // 任务里存的提示词已含构图段落，恢复时剥掉，避免再次提交时重复拼接
         const restoredPrompt = initialData?.layoutSpec ? stripLayoutSection(initialData.prompt || '') : (initialData?.prompt || '');
-        setPrompt(restoredPrompt);
+        setPrompt(initialData?.referencePrompt ?? restorePromptReferences(restoredPrompt, buildImagePromptReferences(initialData?.refImages || [])));
         setLayoutSpec(initialData?.layoutSpec || null);
         setGptImageMarkup(initialData?.gptImageMarkup);
         setPendingFiles((initialData?.refImages || []).map(img => ({
@@ -351,7 +352,8 @@ export function ImageGenerationWorkbench({
 
   const handleOptimize = useCallback(() => {
     const textModel = requireDefaultConfiguredTextModel('promptOptimize');
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || resolvedPrompt.missingIds.length) return;
+    optimizeReferencesRef.current = promptReferences;
 
     optimizeHandleRef.current?.abort();
     setOptimizedText('');
@@ -370,7 +372,7 @@ export function ImageGenerationWorkbench({
       textModel.baseUrl,
     );
     optimizeHandleRef.current = handle;
-  }, [currentMode, pendingFiles, prompt]);
+  }, [currentMode, pendingFiles, prompt, promptReferences, resolvedPrompt.missingIds.length]);
 
   const handleOptimizeCancel = useCallback(() => {
     optimizeHandleRef.current?.abort();
@@ -381,7 +383,7 @@ export function ImageGenerationWorkbench({
   }, []);
 
   const handleOptimizeAccept = useCallback(() => {
-    if (optimizedText) setPrompt(optimizedText);
+    if (optimizedText) setPrompt(restorePromptReferences(optimizedText, optimizeReferencesRef.current));
     optimizeHandleRef.current = null;
     setOptimizedText('');
     setOptimizeError(null);
@@ -667,9 +669,9 @@ export function ImageGenerationWorkbench({
   }, []);
 
   const applyTextAsset = useCallback((asset: TextAsset) => {
-    setPrompt(asset.content);
+    setPrompt(restorePromptReferences(asset.content, promptReferences));
     setPendingTextAsset(null);
-  }, []);
+  }, [promptReferences]);
 
   const handleTextAssetConfirm = useCallback((asset: TextAsset) => {
     if (prompt.trim() && prompt.trim() !== asset.content.trim()) {
@@ -680,6 +682,7 @@ export function ImageGenerationWorkbench({
   }, [applyTextAsset, prompt]);
 
   const handleSavePromptAsset = useCallback(async () => {
+    if (resolvedPrompt.missingIds.length) return;
     const content = composePromptWithLayout(prompt, layoutSpec);
     if (!content.trim()) return;
     try {
@@ -692,11 +695,11 @@ export function ImageGenerationWorkbench({
     } catch (error) {
       dispatchImageActionToast(error instanceof Error ? error.message : translate('imageGen.promptAssetSaveFailed'), 'error');
     }
-  }, [currentMode, layoutSpec, prompt]);
+  }, [currentMode, layoutSpec, prompt, resolvedPrompt.missingIds.length]);
 
   const handleSubmit = () => {
     const finalPrompt = isBanana3Upscale ? '' : composePromptWithLayout(prompt, layoutSpec);
-    if (disabled || loading || svgReferencesUnsupported) return;
+    if (disabled || loading || svgReferencesUnsupported || (!isBanana3Upscale && resolvedPrompt.missingIds.length)) return;
     if (isBanana3Upscale) {
       if (pendingFiles.length === 0) return;
     } else if (!finalPrompt.trim()) {
@@ -708,6 +711,7 @@ export function ImageGenerationWorkbench({
     if (pendingFiles.length > 0) {
       onSubmitImage({
         prompt: finalPrompt,
+        referencePrompt: !isBanana3Upscale && promptReferenceTokens(promptDraft).length ? promptDraft : undefined,
         files: pendingFiles,
         gptImageMarkup: activeMarkup,
         outputSize: effectiveOutputSize,
@@ -833,15 +837,54 @@ export function ImageGenerationWorkbench({
     dispatchImageActionToast(translate('imageGen.exitedLayoutMode'), 'info');
   }, []);
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
   const hasLayout = !isLayoutSpecEmpty(layoutSpec);
-  const canSubmit = (isBanana3Upscale ? pendingFiles.length > 0 : (prompt.trim().length > 0 || hasLayout)) && !disabled && !loading && !svgReferencesUnsupported;
+  const canSubmit = (isBanana3Upscale ? pendingFiles.length > 0 : !resolvedPrompt.missingIds.length && (prompt.trim().length > 0 || hasLayout)) && !disabled && !loading && !svgReferencesUnsupported;
+  const previews = (
+    pendingFiles.length > 0 && (
+              <div className={space ? undefined : 'px-4 pb-2'}>
+                <AttachmentChips
+                  files={pendingFiles}
+                  onRemove={handleRemovePending}
+                  sourceKind="upload"
+                  sourceLabel={t('imageGen.refImageSourceLabel')}
+                  prompt={prompt}
+                  showDownload={false}
+                  showCopy
+                  showUseAsReference={false}
+                />
+                {markupSupported && (
+                  <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" variant="outline" size="xs" disabled={loading} onClick={() => setMarkupEditorOpen(true)}>
+                        {activeMarkup ? t('imageGen.reAnnotateRef1') : t('imageGen.annotateRef1')}
+                      </Button>
+                      {activeMarkup && <Button type="button" variant="ghost" size="xs" onClick={() => setGptImageMarkup(undefined)}>{t('imageGen.clearAnnotation')}</Button>}
+                      <span className="text-xs text-muted-foreground">{t('imageGen.markupHint')}</span>
+                    </div>
+                    {activeMarkup && (
+                      <div className="relative inline-block overflow-hidden rounded-md border border-border">
+                        <img src={pendingFiles[0].dataUrl} alt={t('imageGen.markupRefAlt')} className="max-h-32 max-w-full object-contain" />
+                        <img src={activeMarkup.dataUrl} alt={t('imageGen.markupLayerAlt')} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+  );
+  const outputControls = (
+    <Banana3Controls
+      model={model}
+      outputFormat={activeOutputFormat}
+      banana3Feature={activeBanana3Feature}
+      gptImageBackground={gptImageAdvancedParams.background}
+      hasReferenceImages={pendingFiles.length > 0}
+      onOutputFormatChange={setOutputFormat}
+      onBanana3FeatureChange={setBanana3Feature}
+      onBackgroundChange={(bg) => setGptImageAdvancedParams((prev) => ({ ...prev, background: bg }))}
+      onResetOutputSizeForUpscale={() => setOutputSize((prev) => normalizeBanana3UpscaleSize(prev))}
+    />
+  );
   const canClear = prompt.trim().length > 0 || pendingFiles.length > 0 || hasLayout;
 
   return (
@@ -870,6 +913,7 @@ export function ImageGenerationWorkbench({
             {space ? (refsSupported && (
               <div className="nova-composer-attachments">
                 <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={handleFileSelect} />
+                <ComposerReferences count={pendingFiles.length} previews={previews}>
                 <ReferenceImagePicker
                   disabled={loading || pendingFiles.length >= maxImages}
                   onUpload={() => fileInputRef.current?.click()}
@@ -878,6 +922,7 @@ export function ImageGenerationWorkbench({
                   {loading ? <Loader2 className="size-3.5 animate-spin" /> : <ImagePlus className="size-3.5" />}
                   {locale === 'en' ? 'Reference' : '参考图片'} {pendingFiles.length}/{maxImages}
                 </ReferenceImagePicker>
+                </ComposerReferences>
               </div>
             )) : <div className="p-4 pb-2">
               <div className="flex gap-3">
@@ -934,90 +979,62 @@ export function ImageGenerationWorkbench({
               </div>
             </div>}
 
-            {pendingFiles.length > 0 && (
-              <div className={space ? 'px-4 pt-2' : 'px-4 pb-2'}>
-                <AttachmentChips
-                  files={pendingFiles}
-                  onRemove={handleRemovePending}
-                  sourceKind="upload"
-                  sourceLabel={t('imageGen.refImageSourceLabel')}
-                  prompt={prompt}
-                  showDownload={false}
-                  showCopy
-                  showUseAsReference={false}
-                />
-                {markupSupported && (
-                  <div className="mt-2 space-y-2 rounded-lg border border-border p-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button type="button" variant="outline" size="xs" disabled={loading} onClick={() => setMarkupEditorOpen(true)}>
-                        {activeMarkup ? t('imageGen.reAnnotateRef1') : t('imageGen.annotateRef1')}
-                      </Button>
-                      {activeMarkup && <Button type="button" variant="ghost" size="xs" onClick={() => setGptImageMarkup(undefined)}>{t('imageGen.clearAnnotation')}</Button>}
-                      <span className="text-xs text-muted-foreground">{t('imageGen.markupHint')}</span>
-                    </div>
-                    {activeMarkup && (
-                      <div className="relative inline-block overflow-hidden rounded-md border border-border">
-                        <img src={pendingFiles[0].dataUrl} alt={t('imageGen.markupRefAlt')} className="max-h-32 max-w-full object-contain" />
-                        <img src={activeMarkup.dataUrl} alt={t('imageGen.markupLayerAlt')} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+            {!space && previews}
 
             <div className={space ? 'nova-composer-text' : 'contents'}>
-              <Textarea
+              <PromptReferenceEditor
                 ref={textareaRef}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={handleKeyDown}
+                value={promptDraft}
+                references={promptReferences}
+                onChange={setPrompt}
+                onSubmit={handleSubmit}
+                submitShortcut="shift-enter"
                 disabled={isBanana3Upscale}
                 placeholder={isBanana3Upscale
                   ? t('imageGen.banana3UpscalePlaceholder')
                   : (pendingFiles.length > 0 ? t('imageGen.placeholderI2i') : t('imageGen.placeholderT2i'))}
-                rows={3}
                 className={cn(
                   'resize-none rounded-none border-0 bg-transparent placeholder:text-placeholder focus-visible:border-0 focus-visible:ring-0',
-                  space ? 'min-h-[68px] max-h-44 flex-1 px-0 py-1 text-[15px] leading-[26px]' : 'px-3 pt-3 sm:px-4 sm:pt-4',
+                  space ? 'min-h-[68px] max-h-44 overflow-y-auto px-0 py-1 text-[15px] leading-[26px]' : 'min-h-24 max-h-[200px] overflow-y-auto px-3 pt-3 sm:px-4 sm:pt-4',
                   isBanana3Upscale && 'cursor-not-allowed opacity-60',
                 )}
               />
-              {space && <div className="flex shrink-0 items-center gap-0.5 pt-0.5 text-muted-foreground">
-                <Button variant="ghost" size="icon-sm" onClick={handleOptimize} disabled={!prompt.trim() || isBanana3Upscale} title={t('imageGen.optimizePromptTitle')} aria-label={t('imageGen.optimizePromptTitle')}><Sparkles /></Button>
-                {canClear && <Button variant="ghost" size="icon-sm" onClick={handleClearDraft} title={t('imageGen.clearDraftTitle')} aria-label={t('imageGen.clearDraftTitle')}><X /></Button>}
-              </div>}
             </div>
+            {!isBanana3Upscale && resolvedPrompt.missingIds.length > 0 && <p role="alert" className="px-4 pb-1 text-xs text-destructive">
+              {locale === 'en' ? 'Remove or replace the missing references.' : '请删除或重新选择已移除的素材引用'}
+            </p>}
 
             <div className={space ? 'nova-composer-toolbar studio-pill-controls' : 'contents'}>
               <div className={space ? 'contents' : 'space-y-1.5 px-3 pt-2 pb-2 sm:px-4'}>
                 <GenerationParamsBar
                   value={{ model, outputSize: effectiveOutputSize, customSize, aspectRatio, temperature, parallelCount, gptImageAdvancedParams, banana3Feature: activeBanana3Feature }}
                   onChange={handleParamsChange}
-                  space={space}
-                />
-                <Banana3Controls
-                  model={model}
-                  outputFormat={activeOutputFormat}
-                  banana3Feature={activeBanana3Feature}
-                  gptImageBackground={gptImageAdvancedParams.background}
-                  hasReferenceImages={pendingFiles.length > 0}
-                  onOutputFormatChange={setOutputFormat}
-                  onBanana3FeatureChange={setBanana3Feature}
-                  onBackgroundChange={(bg) => setGptImageAdvancedParams((prev) => ({ ...prev, background: bg }))}
-                  onResetOutputSizeForUpscale={() => setOutputSize((prev) => normalizeBanana3UpscaleSize(prev))}
-                />
+              >
+                {space && <>
+                {outputControls}
+                <div className="studio-settings-grid border-t border-border pt-4">
+                  <ComposerAction onClick={() => setQuickPromptOpen(true)} disabled={isBanana3Upscale} title={t('imageGen.quickPromptTitle')}><Zap /></ComposerAction>
+                  <ComposerAction onClick={() => setTextAssetPickerOpen(true)} disabled={isBanana3Upscale} title={t('imageGen.importTextAssetTitle')}><FileText /></ComposerAction>
+                  <ComposerAction onClick={() => void handleSavePromptAsset()} disabled={!!resolvedPrompt.missingIds.length || (!prompt.trim() && !hasLayout)} title={t('imageGen.savePromptAssetTitle')}><Save /></ComposerAction>
+                  <ComposerAction onClick={handleOptimize} disabled={!prompt.trim() || isBanana3Upscale || !!resolvedPrompt.missingIds.length} title={t('imageGen.optimizePromptTitle')}><Sparkles /></ComposerAction>
+                  <ComposerAction onClick={() => setLayoutDialogOpen(true)} aria-pressed={hasLayout} title={t('imageGen.layoutModeTitle')}><LayoutTemplate /></ComposerAction>
+                  {hasLayout && <ComposerAction onClick={handleExitLayoutMode} title={t('imageGen.exitLayoutModeTitle')}><X /></ComposerAction>}
+                  <ComposerAction onClick={handleClearDraft} disabled={!canClear} title={t('imageGen.clearDraftTitle')}><X /></ComposerAction>
+                </div>
+                </>}
+              </GenerationParamsBar>
+              {!space && outputControls}
               </div>
-
               <div role="group" aria-label={t('imageGen.toolbarAriaLabel')} className={space ? 'contents' : 'flex w-full flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:px-4'}>
-                <Button variant="ghost" size={space ? 'sm' : 'icon'} disabled={isBanana3Upscale} onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
-                  <Zap className="w-4 h-4" />{space && <span className="hidden text-xs md:inline">{locale === 'en' ? 'Templates' : '模板'}</span>}
+                {!space && <>
+                <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setQuickPromptOpen(true)} title={t('imageGen.quickPromptTitle')}>
+                  <Zap className="w-4 h-4" />
                 </Button>
-                <Button variant="ghost" size={space ? 'sm' : 'icon'} disabled={isBanana3Upscale} onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
-                  <FileText className="w-4 h-4" />{space && <span className="hidden text-xs md:inline">{locale === 'en' ? 'Prompts' : '词库'}</span>}
+                <Button variant="ghost" size="icon" disabled={isBanana3Upscale} onClick={() => setTextAssetPickerOpen(true)} title={t('imageGen.importTextAssetTitle')}>
+                  <FileText className="w-4 h-4" />
                 </Button>
-                <Button variant="ghost" size={space ? 'sm' : 'icon'} onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
-                  <Save className="w-4 h-4" />{space && <span className="hidden text-xs md:inline">{locale === 'en' ? 'Save' : '保存'}</span>}
+                <Button variant="ghost" size="icon" onClick={() => void handleSavePromptAsset()} disabled={!prompt.trim() && !hasLayout} title={t('imageGen.savePromptAssetTitle')}>
+                  <Save className="w-4 h-4" />
                 </Button>
                 <div
                   className={cn(
@@ -1047,7 +1064,6 @@ export function ImageGenerationWorkbench({
                     </Button>
                   )}
                 </div>
-                {!space && <>
                   <Button variant="ghost" size="icon" onClick={handleOptimize} disabled={!prompt.trim() || isBanana3Upscale} title={t('imageGen.optimizePromptTitle')}>
                     <Sparkles className="w-4 h-4" />
                   </Button>
@@ -1127,7 +1143,7 @@ export function ImageGenerationWorkbench({
               ? { ...file, dataUrl: originalPng, preview: originalPng, mimeType: 'image/png', name: file.name.replace(/\.[^.]+$/, '') + '.png' }
               : file));
             setGptImageMarkup({ referenceId: first.id, dataUrl });
-            setPrompt(editPrompt);
+            setPrompt(restorePromptReferences(editPrompt, promptReferences));
             setMarkupEditorOpen(false);
           }}
         />,

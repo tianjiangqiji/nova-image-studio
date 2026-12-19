@@ -117,10 +117,18 @@ function normalizeResult(payload, resultSpec, context, resolveTemplate) {
 
     const poster = pickFirstString(payload, entry.posterUrl);
     const duration = pickFirst(payload, entry.durationSec);
+    const lastFrameUrl = pickFirstString(payload, entry.lastFrameUrl);
+    const taskId = pickFirstString(payload, entry.taskId);
+    const draftTaskId = pickFirstString(payload, entry.draftTaskId);
+    const upgradeExpiresAt = pickFirst(payload, entry.upgradeExpiresAt);
     assets.push({
       kind: entry.kind || 'video',
       url: rewriteHost(url, rewriteMap),
       ...(poster ? { posterUrl: rewriteHost(poster, rewriteMap) } : {}),
+      ...(lastFrameUrl && /^https?:\/\//i.test(lastFrameUrl) && { lastFrameUrl: rewriteHost(lastFrameUrl, rewriteMap) }),
+      ...(taskId && { taskId }),
+      ...(draftTaskId && { draftTaskId }),
+      ...(draftTaskId && upgradeExpiresAt !== undefined && { upgradeExpiresAt }),
       ...(Number.isFinite(Number(duration)) ? { durationSec: Number(duration) } : {}),
       ...(entry.mime ? { mime: entry.mime } : {}),
     });

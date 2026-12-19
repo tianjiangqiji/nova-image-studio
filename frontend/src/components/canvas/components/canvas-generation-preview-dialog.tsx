@@ -71,7 +71,7 @@ export function CanvasGenerationPreviewDialog({
   const videoModel = plugin?.uiSchema ? resolveModel(plugin.uiSchema, video?.facets ?? {}) : null;
   const videoModelInfo = plugin && videoModel ? findModel(plugin, videoModel) : undefined;
   const videoChips = plugin ? summarizeSchemaParams(plugin, video?.facets ?? {}, video?.fields ?? {}) : [];
-  const videoCost = plugin && videoModel ? estimateCost(plugin, videoModel, video?.fields ?? {}) : null;
+  const videoCost = plugin && videoModel ? estimateCost(plugin, videoModel, video?.fields ?? {}, video?.facets) : null;
   const currency = videoModelInfo?.price?.currency || "CNY";
   const imageModel = config ? normalizeModel(config.model) : null;
   const imageOutputFormat = imageModel && supportsNativeSvgOutput(imageModel) && config?.gptImageOutputFormat === "svg" ? "svg" : "png";

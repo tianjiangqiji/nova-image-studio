@@ -12,9 +12,10 @@ interface AgentVideoAttachmentsProps {
   onRemove: (id: string) => void;
   disabled?: boolean;
   space?: boolean;
+  previewsOnly?: boolean;
 }
 
-export function AgentVideoAttachments({ uploads, onAddFiles, onRemove, disabled = false, space = false }: AgentVideoAttachmentsProps) {
+export function AgentVideoAttachments({ previewsOnly, uploads, onAddFiles, onRemove, disabled = false, space = false }: AgentVideoAttachmentsProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { locale } = useI18n();
   const english = locale === 'en';
@@ -23,6 +24,7 @@ export function AgentVideoAttachments({ uploads, onAddFiles, onRemove, disabled 
 
   return (
     <div className={space ? 'contents' : 'flex min-w-0 flex-wrap items-center gap-2'}>
+      {!previewsOnly && <>
       <input
         ref={inputRef}
         type="file"
@@ -43,7 +45,8 @@ export function AgentVideoAttachments({ uploads, onAddFiles, onRemove, disabled 
       >
         <Video className="size-3.5" />{label}
       </button>
-      {videos.length > 0 && <div className={space ? 'order-last flex w-full min-w-0 flex-wrap items-center gap-2 pt-1' : 'contents'}>
+      </>}
+      {(!space || previewsOnly) && videos.length > 0 && <div className={space ? 'order-last flex w-full min-w-0 flex-wrap items-center gap-2 pt-1' : 'contents'}>
       {videos.map(video => (
         <span key={video.id} className="inline-flex max-w-full items-center gap-2 rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs">
           <FileVideo2 className="size-4 shrink-0 text-muted-foreground" />

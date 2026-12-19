@@ -53,6 +53,7 @@ export interface DigitalHumanDraft {
 
 export interface PluginJob {
   id: string;
+  upgradedFrom?: string;
   digitalHuman?: { title: string; script: string; localAssetId?: string; draft?: DigitalHumanDraft };
   serverTaskId?: string;
   status: PluginJobStatus;

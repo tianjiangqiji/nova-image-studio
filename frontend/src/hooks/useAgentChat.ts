@@ -560,7 +560,7 @@ export function useAgentChat(sessionId = 'default') {
     dims?: { width: number; height: number },
     contentHash?: string,
     describeSignal?: AbortSignal,
-    options?: { deferDescribe?: boolean },
+    options?: { deferDescribe?: boolean; name?: string },
     sessionGeneration = sessionGenerationRef.current,
   ): Promise<AgentImageRecord> => {
     if (!isSessionCurrent(sessionGeneration)) throw new Error('已停止');
@@ -596,6 +596,7 @@ export function useAgentChat(sessionId = 'default') {
     const record: AgentImageRecord = {
       imgId,
       source,
+      name: options?.name,
       thumbnail: previewDataUrl,
       description: options?.deferDescribe ? t('agent.describing') : '',
       mimeType,
@@ -1092,6 +1093,7 @@ export function useAgentChat(sessionId = 'default') {
       uploadedRecords.map(record => deleteAgentImageIfUnreferenced(record, sessionIdRef.current, sessionGeneration)),
     );
     const linkedIds: string[] = [];
+    const uploadImageIds = new Map<string, string>();
     const videoUploads = uploads.filter(upload => upload.kind === 'video');
     const imageUploads = uploads.filter(upload => upload.kind !== 'video');
     if (imageUploads.length > 0) {
@@ -1100,7 +1102,6 @@ export function useAgentChat(sessionId = 'default') {
 
       phaseRef.current = 'describing';
       setPhase('describing');
-      const seenHashes = new Set<string>();
       try {
         for (const upload of imageUploads) {
           if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
@@ -1109,12 +1110,12 @@ export function useAgentChat(sessionId = 'default') {
           }
           const hash = upload.id;
           // 同批内重复 + 历史已登记重复，统一按内容哈希复用，不重复登记
-          if (hash && seenHashes.has(hash)) continue;
+          if (hash && uploadImageIds.has(hash)) continue;
           const existing = hash
             ? imagesRef.current.find(img => img.contentHash === hash)
             : undefined;
           if (existing) {
-            if (hash) seenHashes.add(hash);
+            uploadImageIds.set(upload.id, existing.imgId);
             if (!linkedIds.includes(existing.imgId)) linkedIds.push(existing.imgId);
             continue;
           }
@@ -1138,11 +1139,11 @@ export function useAgentChat(sessionId = 'default') {
               { width: preview.width, height: preview.height },
               hash || undefined,
               descController.signal,
-              undefined,
+              { name: upload.name },
               sessionGeneration,
             );
             uploadedRecords.push(record);
-            if (hash) seenHashes.add(hash);
+            uploadImageIds.set(upload.id, record.imgId);
             linkedIds.push(record.imgId);
           } catch (err) {
             if (controller.signal.aborted || !isSessionCurrent(sessionGeneration)) {
@@ -1163,6 +1164,11 @@ export function useAgentChat(sessionId = 'default') {
       await cleanupUploads();
       return null;
     }
+    const messageText = trimmed.replace(/@图(\d+)/g, (label, index: string) => {
+      const upload = imageUploads[Number(index) - 1];
+      const imageId = upload && uploadImageIds.get(upload.id);
+      return imageId ? `@${imageId}` : label;
+    });
     const uploadedIds = linkedIds;
     const referencedIds = (imageReferences || []).filter(id => imagesRef.current.some(image => image.imgId === id));
     const allIds = [...new Set([...uploadedIds, ...referencedIds])];
@@ -1175,7 +1181,7 @@ export function useAgentChat(sessionId = 'default') {
       ? `\n${t('agent.chatLog.batchLinksHint', { count: links.length })}`
       : '';
     const english = getLocale() === 'en';
-    const question = trimmed || (videoUploads.length ? (english ? 'Describe the attached video.' : '请描述所附视频。') : '');
+    const question = messageText || (videoUploads.length ? (english ? 'Describe the attached video.' : '请描述所附视频。') : '');
     const videoNames = videoUploads.length
       ? `\n${english ? 'Video attachments' : '视频附件'}: ${videoUploads.map(upload => upload.name).join(', ')}`
       : '';

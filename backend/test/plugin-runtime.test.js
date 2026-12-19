@@ -759,11 +759,12 @@ test('文本/图像插件缺少 defaultBaseUrl、主机未申报或 modelRules �
   assert.match(badRule.message, /正则表达式/);
 });
 
-test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 7 个视频模型', () => {
+test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 14 个视频模型', () => {
   const plugin = registry.getPlugin('ccode');
   assert.ok(plugin, `ccode 应加载成功: ${JSON.stringify(registry.listFailures())}`);
   assert.deepEqual(plugin.capabilities, ['text', 'image', 'video']);
   assert.deepEqual(plugin.manifest.models.map(model => model.id).sort(), [
+    'gemini-omni-1.2-flash', 'grok-imagine-video-1.5', 'kling-4.5', 'magi2', 'minimax-h3', 'muse-video', 'pixverse-v7',
     'seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'wan-3', 'wan-4',
   ]);
   assert.ok(plugin.manifest.models.every(model => model.price == null));
@@ -779,6 +780,67 @@ test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 
   assert.ok(desc.provider?.presetModels?.length > 0);
   assert.equal(registry.isHostAllowedForCapability('https://api.ccode.vip/v1/chat/completions', 'text'), true);
   assert.equal(registry.isHostAllowedForCapability('https://api.unknown.test/v1/chat/completions', 'text'), false);
+});
+
+test('双文件插件可自行命名分镜和时间线字段，校验范围并排除隐藏值', () => {
+  const sample = registry.getPlugin('sora');
+  const manifest = {
+    ...sample.manifest,
+    features: { durations: [5], aspectRatios: ['16:9'], customControls: [
+      { key: 'timeline', type: 'switch', advanced: true, default: false },
+      { key: 'segments', type: 'scenes', min: 4, max: 10, maxCount: 2, required: true, showIf: { timeline: [false] } },
+      { key: 'cues', type: 'keyframes', durationField: 'seconds', required: true, showIf: { timeline: [true] } },
+    ] },
+  };
+  const result = validatePluginPackage({ manifest, dirName: manifest.id, driver: sample.driver });
+  assert.ok(result.ok, result.message);
+  const input = fields => validateAndNormalizeInput({ manifest, uiSchema: result.uiSchema }, {
+    model: manifest.models[0].id, fields: { prompt: 'test', ...fields },
+  });
+  const shot = time => ({ time, prompt: 'cut' });
+  assert.deepEqual(input({ segments: [shot(4)], cues: [shot(6)] }).fields.segments, [shot(4)]);
+  assert.throws(() => input({ segments: [shot(3)] }), InputError);
+  assert.throws(() => input({ segments: [shot(4), shot(4), shot(4)] }), InputError);
+  assert.equal(input({ timeline: true, segments: [shot(4)], cues: [shot(0), shot(4.5)] }).fields.segments, undefined);
+  assert.throws(() => input({ timeline: true, cues: [shot(2), shot(2)] }), InputError);
+  assert.throws(() => input({ timeline: true, cues: [shot(5)] }), InputError);
+});
+
+test('Ccode 高级选项只传递本次可见参数，续写和转正沿用上游任务 ID', () => {
+  const plugin = registry.getPlugin('ccode');
+  const request = (tier, resolution, fields, media = {}) => {
+    const normalized = validateAndNormalizeInput(plugin, {
+      facets: { tier, resolution }, fields: { prompt: 'test', mode: 'multi-reference', seconds: 5, aspectRatio: '16:9', ...fields }, media,
+    });
+    return plugin.driver.buildSubmit(buildContext({ plugin, ...normalized })).body;
+  };
+  const refs = { multiImage: ['/api/nova/plugin-media/one.png'] };
+  const scenes = request('muse-video', '720P', {
+    prompt: '', arrangement: 'scenes', scenes: [{ prompt: '@图1 走近', time: 7 }], generateAudio: false, audioPrompt: 'hidden',
+  }, refs);
+  assert.deepEqual(scenes.scenes, [{ prompt: '@Image1 走近', duration: 7 }]);
+  assert.equal(scenes.prompt, '@Image1 走近');
+  assert.equal(scenes.seconds, undefined);
+  assert.equal(scenes.audio_prompt, undefined);
+  const extend = request('muse-video', '1080P', { mode: 'extend', extendSource: 'task', previousTaskId: 'upstream-id' });
+  assert.deepEqual(extend.previous_video, { task_id: 'upstream-id' });
+  assert.throws(() => request('muse-video', '720P', { mode: 'extend' }), InputError);
+  assert.throws(() => request('muse-video', '720P', { mode: 'edit' }), InputError);
+  assert.equal(request('minimax-h3', '768P', { seed: 0 }).seed, 0);
+  assert.throws(() => request('minimax-h3', '768P', { seed: 2147483648 }), InputError);
+  assert.throws(() => request('grok-imagine-video-1.5', '1080P', {}, refs), InputError);
+  assert.throws(() => request('kling-4.5', '480P', { draftTaskId: 'kd_sample' }), InputError);
+  assert.deepEqual(request('kling-4.5', '1080P', { draftTaskId: 'kd_sample', watermark: true, returnLastFrame: true }), {
+    model: 'kling-4.5', resolution: '1080p', draft_task_id: 'kd_sample', watermark: true, return_last_frame: true,
+  });
+  const response = { status: 'completed', video_url: 'https://example.org/clip', last_frame_url: 'https://example.org/frame',
+    draft: { draft_task_id: 'kd_sample', upgrade_expires_at: 1800000000 } };
+  const asset = plugin.driver.parseTaskResult(response, { model: 'kling-4.5' }).assets[0];
+  assert.equal(asset.draftTaskId, 'kd_sample');
+  assert.equal(asset.lastFrameUrl, response.last_frame_url);
+  assert.equal(asset.upgradeExpiresAt, response.draft.upgrade_expires_at);
+  response.draft.upgradable = false;
+  assert.equal(plugin.driver.parseTaskResult(response, { model: 'kling-4.5' }).assets[0].draftTaskId, undefined);
 });
 
 test('内置供应商默认禁止修改 Base URL，仅在 manifest 显式开启时允许', () => {

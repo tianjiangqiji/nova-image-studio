@@ -1,5 +1,7 @@
 'use client';
 
+import { CopyVideoErrorButton } from './CopyVideoErrorButton';
+import { PluginResultActions } from './PluginResultActions';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Check,
@@ -414,6 +416,7 @@ export function PluginHistoryList({
                   downloadingId={downloadingId}
                   probingId={probingId}
                   onCopyLink={url => void handleCopy(url, setCopiedId, job.id, t('plugins.history.linkLabel'))}
+                  showToast={showToast}
                   onCopyPrompt={() => void handleCopy(job.prompt, setCopiedPromptId, job.id, t('plugins.history.promptLabel'))}
                   onPreview={() => void handlePreview(job)}
                   onDownload={() => void handleDownload(job)}
@@ -696,6 +699,7 @@ interface JobCardProps {
   downloadingId: string | null;
   probingId: string | null;
   onCopyLink: (url: string) => void;
+  showToast?: PluginHistoryListProps['showToast'];
   onCopyPrompt: () => void;
   onPreview: () => void;
   onDownload: () => void;
@@ -716,6 +720,7 @@ function JobCard({
   downloadingId,
   probingId,
   onCopyLink,
+  showToast,
   onCopyPrompt,
   onPreview,
   onDownload,
@@ -828,7 +833,8 @@ function JobCard({
         <div className="flex items-start gap-2 rounded-xl border border-destructive/20 bg-destructive/10 p-3 text-xs text-destructive">
           <XCircle className="mt-0.5 size-4 shrink-0" />
           <div className="flex-1">
-            <strong>{t('plugins.history.errorPrefix')}</strong> {job.error || t('plugins.history.errorFallback')}
+            <div className="max-h-40 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><strong>{t('plugins.history.errorPrefix')}</strong> {job.error || t('plugins.history.errorFallback')}</div>
+            {job.error && <CopyVideoErrorButton error={job.error} showToast={showToast} />}
           </div>
           {/* 文件还在内存里才给重试；刷新过页面就没得重试了 */}
           {canRetry(job.id) && (
@@ -845,6 +851,9 @@ function JobCard({
         </div>
       )}
 
+      {isCompleted && job.assets?.map((output, index) => (
+        <PluginResultActions key={output.url} job={job} asset={output} index={job.assets!.length > 1 ? index : undefined} showToast={showToast} />
+      ))}
       {/* 已完成：改为点击预览，避免列表一渲染就把每条视频都拉一遍 */}
       {isCompleted && asset?.url ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-2">

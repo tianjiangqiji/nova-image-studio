@@ -33,6 +33,7 @@ export interface StoredJob {
   status: 'queued' | '排队中' | 'processing' | 'completed' | 'failed';
   mode: Mode;
   prompt: string;
+  referencePrompt?: string;
   output_size: OutputSize;
   custom_size?: string;
   temperature: number;

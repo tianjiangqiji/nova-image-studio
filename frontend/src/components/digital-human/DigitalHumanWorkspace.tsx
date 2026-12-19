@@ -22,7 +22,7 @@ import {
 } from '@/lib/digital-human-client';
 import { getPluginCredential, getCredentialVersion, getPluginRegistrySnapshot, getPluginRegistryServerSnapshot, loadPluginRegistry, subscribePluginCredentials, subscribePluginRegistry } from '@/lib/plugin-registry-client';
 import {
-  buildScope, checkSubmittable, coerceFacets, coerceFieldValues, estimateCost, findModel, getVideoPlugins, isFieldVisible, localizePlugin,
+  buildScope, checkSubmittable, coerceFacets, coerceFieldValues, estimateCost, findModel, getVideoPlugins, isAdvancedField, isFieldVisible, localizePlugin,
   summarizeSchemaParams, type FieldValues, type MediaKind, type VideoInstalledPlugin,
 } from '@/lib/plugin-schema';
 import { describeRejections, getAcceptAttribute, getMediaConfig, selectFiles } from '@/lib/plugin-media-config';
@@ -163,7 +163,7 @@ export function DigitalHumanWorkspace({ active, initialJob = null, initialProfil
   const scope = buildScope(variant?.facets ?? {}, fields);
   const audioLimits = slots.audios && digitalHumanMediaDurationLimit(slots.audios.field, scope);
   const maxAudioDuration = Math.min(MAX_SPEECH_SECONDS, maxDuration, audioLimits?.maxSeconds ?? Infinity, audioLimits?.maxTotalSeconds ?? Infinity);
-  const cost = plugin && variant ? estimateCost(plugin, variant.model, fields) : null;
+  const cost = plugin && variant ? estimateCost(plugin, variant.model, fields, variant.facets) : null;
   const currency = plugin && variant ? findModel(plugin, variant.model)?.price?.currency ?? 'CNY' : 'CNY';
   const histories = jobs.filter(job => job.digitalHuman || job.modelLabel?.startsWith('数字人 ·'));
   const currentJob = histories.find(job => job.id === jobId) ?? histories[0];
@@ -664,7 +664,8 @@ export function DigitalHumanWorkspace({ active, initialJob = null, initialProfil
   const audioSupported = !plugin || Boolean(slots.audios);
   const imageLimit = slots.images?.maxCount ?? (plugin ? 0 : 4);
   const parameters = plugin && variant ? plugin.uiSchema.fields.filter(field =>
-    field.type !== 'media' && field.key !== variant.promptKey && field.key !== variant.modeKey && isFieldVisible(field, scope)) : [];
+    field.type !== 'media' && !isAdvancedField(field) && field.key !== plugin.uiSchema.upgrade?.idField &&
+    field.key !== variant.promptKey && field.key !== variant.modeKey && isFieldVisible(field, scope)) : [];
   const choices = parameters.filter(field => field.type === 'select' || field.type === 'select-grid');
   const extraFields = parameters.filter(field => field.type !== 'select' && field.type !== 'select-grid');
   const aspect = choices.find(field => /^(aspectRatio|aspect_ratio|ratio)$/i.test(field.key));

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import { Check, ImagePlus, Layers, Maximize, Pencil, RectangleHorizontal, Sparkles, Thermometer, Wand2, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { PromptReferenceEditor } from '@/components/PromptReferenceEditor';
+import { promptReferenceToken, resolvePromptReferences, restorePromptReferences, type PromptReference } from '@/lib/prompt-references';
 import { Slider } from '@/components/ui/slider';
 import { CustomSizeDialog } from '@/components/CustomSizeDialog';
 import { GptImageAdvancedParamsControl } from '@/components/GptImageAdvancedParamsControl';
@@ -137,7 +138,7 @@ export function AgentProposalCard({
   onCancel,
 }: AgentProposalCardProps) {
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const scopedProposal = useMemo(() => scopeAgentProposal(proposal, images), [proposal, images]);
   const scopedImages = useMemo(() => {
     if (scopedProposal.productKey) {
@@ -151,11 +152,21 @@ export function AgentProposalCard({
     scopedProposal.productKey
       // 商品提案默认使用该商品抓到的全部图片；模型上限只负责截断，不再依赖 LLM 逐张列 ID
       ? [...scopedImages].sort((a, b) => a.createdAt - b.createdAt).map(img => img.imgId)
-      : scopedProposal.referencedImageIds.filter(id => scopedImages.some(img => img.imgId === id))
+      : [...new Set([
+        ...scopedProposal.referencedImageIds,
+        ...Array.from(scopedProposal.prompt.matchAll(/@(img_\d+)/g), match => match[1]),
+      ])].filter(id => scopedImages.some(img => img.imgId === id))
   ).slice(0, Math.max(0, maxRefs));
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [layout, setLayout] = useState<AgentApproveParams>(() => resolveCardLayout(imageModel, scopedProposal));
-  const [prompt, setPrompt] = useState(() => stripAgentPromptBatchLanguage(scopedProposal.prompt));
+  const [promptDraft, setPromptDraft] = useState(() => {
+    const originals = proposal.referencedImageIds.map((id, index): PromptReference => ({
+      id, kind: 'image', name: id, label: `图${index + 1}`,
+    }));
+    const originalPrompt = stripAgentPromptBatchLanguage(scopedProposal.prompt).replace(/@\[ref:[^\]]+\]|@(img_\d+)/g,
+      (match, id: string | undefined) => id ? promptReferenceToken(id) : match);
+    return restorePromptReferences(originalPrompt, originals);
+  });
   const [modelPopoverOpen, setModelPopoverOpen] = useState(false);
   const [sizePopoverOpen, setSizePopoverOpen] = useState(false);
   const [aspectPopoverOpen, setAspectPopoverOpen] = useState(false);
@@ -172,6 +183,11 @@ export function AgentProposalCard({
   }, []);
 
   const imageMap = useMemo(() => new Map(scopedImages.map(img => [img.imgId, img])), [scopedImages]);
+  const promptReferences = selectedIds.flatMap((id, index): PromptReference[] => {
+    const image = imageMap.get(id);
+    return image ? [{ id, kind: 'image', name: image.name || id, previewUrl: image.thumbnail, label: `图${index + 1}` }] : [];
+  });
+  const { text: prompt, missingIds } = resolvePromptReferences(promptDraft, promptReferences);
 
   // 首张选中参考图的真实像素，用于优先级 2（上传图分辨率）
   const firstRefDims = useMemo(() => {
@@ -348,10 +364,10 @@ export function AgentProposalCard({
     setTimeout(() => setParallelPopoverOpen(false), 0);
   };
 
+  const approveDisabled = busy || overLimit || svgRefsBlocked || (isBanana3Upscale
+    ? selectedIds.length === 0 : missingIds.length > 0 || !prompt.trim());
   const handleApprove = () => {
-    if (busy || overLimit || svgRefsBlocked) return;
-    if (isBanana3Upscale && selectedIds.length === 0) return;
-    if (maxRefs <= 0 && selectedIds.length > 0) return;
+    if (approveDisabled) return;
     onApprove(isBanana3Upscale ? '' : prompt, selectedIds.slice(0, Math.max(0, maxRefs)), imageModel, {
       ...layout,
       outputSize: effectiveOutputSize,
@@ -383,13 +399,20 @@ export function AgentProposalCard({
       )}
 
       <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{t('agent.proposalPromptLabel')}</label>
-      <Textarea
-        value={prompt}
-        onChange={e => setPrompt(e.target.value)}
+      <PromptReferenceEditor
+        value={promptDraft}
+        references={promptReferences}
+        onChange={setPromptDraft}
+        ariaLabel={t('agent.proposalPromptLabel')}
         disabled={busy || isBanana3Upscale}
-        className={cn('mb-3 min-h-24 text-sm', isBanana3Upscale && 'cursor-not-allowed opacity-60')}
+        containerClassName="mb-3"
+        className="min-h-24 max-h-56 overflow-y-auto rounded-md border border-input bg-background px-3 py-2 text-sm"
         placeholder={isBanana3Upscale ? t('imageGen.banana3UpscalePlaceholder') : t('agent.proposalPromptPlaceholder')}
       />
+
+      {!isBanana3Upscale && missingIds.length > 0 && <p role="alert" className="mb-3 text-xs text-destructive">
+        {locale === 'en' ? 'Remove or replace the missing references.' : '请删除或重新选择已移除的素材引用'}
+      </p>}
 
       {orderedImages.length > 0 && (
         <div className="mb-3">
@@ -695,7 +718,7 @@ export function AgentProposalCard({
             size="sm"
             data-agent-approve=""
             onClick={handleApprove}
-            disabled={busy || overLimit || svgRefsBlocked || (isBanana3Upscale ? selectedIds.length === 0 : prompt.trim().length === 0)}
+            disabled={approveDisabled}
             className="gap-1"
           >
             <Check className="h-3.5 w-3.5" />

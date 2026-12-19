@@ -21,8 +21,8 @@ class InputError extends Error {
 }
 
 /** 条件对象的求值作用域：facet 与字段值合在一起，条件里两者都能引用。 */
-function buildScope(facets, fields) {
-  return { ...facets, ...fields };
+function resolveField(field, scope) {
+  return field.rules?.reduce((current, rule) => matchCondition(rule.when, scope) ? { ...current, ...rule } : current, field) ?? field;
 }
 
 /**
@@ -41,7 +41,7 @@ function matchCondition(condition, scope) {
 
 /** 该字段在当前 facet / 字段组合下是否可见。不可见的字段不校验、不提交。 */
 function isFieldVisible(field, scope) {
-  return matchCondition(field.showIf, scope);
+  return matchCondition(field.showIf, scope) && !(field.hideIf && matchCondition(field.hideIf, scope));
 }
 
 function isFieldRequired(field, scope) {
@@ -137,9 +137,18 @@ function validateAndNormalizeInput(plugin, input) {
   const mediaUrls = [];
   const mediaCountByKind = {};
 
-  const scopeForVisibility = buildScope(facets, rawFields);
+  const scopeForVisibility = { ...facets };
+  for (const field of uiSchema.fields) {
+    if (field.type === 'media') {
+      const items = rawMedia[field.key];
+      scopeForVisibility[`$media.${field.key}`] = Array.isArray(items) ? items.length : 0;
+    } else {
+      scopeForVisibility[field.key] = rawFields[field.key] ?? field.default;
+    }
+  }
 
-  for (const field of Array.isArray(uiSchema.fields) ? uiSchema.fields : []) {
+  for (const definition of uiSchema.fields) {
+    const field = resolveField(definition, scopeForVisibility);
     if (!isFieldVisible(field, scopeForVisibility)) continue;
     const required = isFieldRequired(field, scopeForVisibility);
     const label = field.label || field.key;
@@ -166,9 +175,37 @@ function validateAndNormalizeInput(plugin, input) {
       continue;
     }
 
-    const raw = rawFields[field.key];
+    const raw = scopeForVisibility[field.key];
+
+    if (field.type === 'integer') {
+      if ((raw === undefined || raw === '') && !required) continue;
+      if (!Number.isSafeInteger(raw) || raw < field.min || raw > field.max) {
+        throw new InputError(`「${label}」必须是 ${field.min}–${field.max} 的整数`);
+      }
+      fields[field.key] = raw;
+      continue;
+    }
+
+    if (field.type === 'scenes' || field.type === 'keyframes') {
+      if (raw === undefined && !required) continue;
+      if (!Array.isArray(raw) || !raw.length || raw.length > field.maxCount) throw new InputError(`「${label}」数量不合法`);
+      const duration = Number(scopeForVisibility[field.durationField]);
+      fields[field.key] = raw.map((shot, index) => {
+        const prompt = typeof shot?.prompt === 'string' ? shot.prompt.trim() : '';
+        if (!prompt || prompt.length > field.maxLength) throw new InputError(`「${label}」第 ${index + 1} 项提示词为空或过长`);
+        const time = shot.time;
+        if (field.type === 'scenes') {
+          if (!Number.isInteger(time) || time < field.min || time > field.max) throw new InputError(`「${label}」每场需 ${field.min}–${field.max} 秒`);
+        } else if (!Number.isFinite(time) || time < 0 || !(time < duration) || (index && time <= raw[index - 1].time)) {
+          throw new InputError(`「${label}」时间点须递增且位于视频时长内`);
+        }
+        return { prompt, time };
+      });
+      continue;
+    }
 
     if (field.type === 'switch') {
+      if (raw !== undefined && typeof raw !== 'boolean') throw new InputError(`「${label}」必须为布尔值`);
       fields[field.key] = raw === true;
       continue;
     }
@@ -198,6 +235,14 @@ function validateAndNormalizeInput(plugin, input) {
     fields[field.key] = text;
   }
 
+  const upgrade = uiSchema.upgrade;
+  if (upgrade && rawFields[upgrade.idField] !== undefined) {
+    if (!fields[upgrade.idField] || !Object.entries(upgrade.target).every(([key, value]) => facets[key] === value)) {
+      throw new InputError('转正任务 ID 或目标档位无效');
+    }
+    if (mediaUrls.length) throw new InputError('转正任务不能重新上传素材');
+  }
+
   // 4. 素材总量不得超过 manifest 申报的配额（schema 与 manifest 各写一处，两边都拦）
   for (const kind of MEDIA_KINDS) {
     const declared = manifest.media && manifest.media[kind];
@@ -217,6 +262,7 @@ module.exports = {
   resolveModelFromFacets,
   resolveMaxCount,
   matchCondition,
+  resolveField,
   isFieldVisible,
   isFieldRequired,
   isOptionAvailable,

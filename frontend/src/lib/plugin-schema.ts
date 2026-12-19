@@ -12,10 +12,10 @@ import { getLocale, translate, type Locale } from '@/lib/i18n';
 
 export type MediaKind = 'images' | 'videos' | 'audios';
 
-export type PluginFieldType = 'textarea' | 'text' | 'select' | 'select-grid' | 'media' | 'switch';
+export type PluginFieldType = 'textarea' | 'text' | 'select' | 'select-grid' | 'media' | 'switch' | 'integer' | 'scenes' | 'keyframes' | 'task-id';
 
 /** `{ "mode": ["first-last-frame"] }`：所有键都要命中，键内任一命中即可 */
-export type FacetCondition = Record<string, (string | number)[]>;
+export type FacetCondition = Record<string, (string | number | boolean)[]>;
 
 export interface PluginFacet {
   key: string;
@@ -62,6 +62,13 @@ export interface PluginMediaMaxCount {
   default?: number;
 }
 
+export interface MediaDurationLimit {
+  when?: FacetCondition;
+  minSeconds: number;
+  maxSeconds: number;
+  maxTotalSeconds?: number;
+}
+
 export interface PluginField {
   key: string;
   type: PluginFieldType;
@@ -74,6 +81,15 @@ export interface PluginField {
   required?: boolean;
   requiredIf?: FacetCondition;
   showIf?: FacetCondition;
+  hideIf?: FacetCondition;
+  advanced?: boolean;
+  min?: number;
+  max?: number;
+  durationField?: string;
+  durationLimit?: MediaDurationLimit;
+  extensions?: string[];
+  maxBytes?: number;
+  rules?: ({ when: FacetCondition } & Pick<PluginField, 'maxCount' | 'maxLength' | 'required' | 'durationLimit' | 'extensions' | 'maxBytes'>)[];
   hideWhenSingle?: boolean;
   default?: string | number | boolean;
   maxLength?: number;
@@ -91,6 +107,7 @@ export interface PluginField {
 
 export interface PluginUiSchema {
   apiVersion: number;
+  upgrade?: { when: FacetCondition; target: FacetValues; idField: string; validHours: number; carryFields?: string[] };
   /** 按量计费时，数量取哪个字段的值（如 seconds） */
   priceQuantityField?: string;
   layout?: { toolbar?: string[]; body?: string[] };
@@ -511,27 +528,38 @@ export function findMatchingPluginForUrl(
 
 /** 表单值：facet 取值 + 字段取值 */
 export type FacetValues = Record<string, string | number>;
-export type FieldValues = Record<string, string | number | boolean>;
+export interface PluginShot { prompt: string; time: number }
+export type FieldValues = Record<string, string | number | boolean | PluginShot[]>;
 /** 素材字段的已上传 URL（提交时用）或待上传项（编辑时用），按字段 key 分组 */
 export type MediaValues<T> = Record<string, T[]>;
 
 /** 条件求值的作用域：facet 与字段值合在一起，条件里两者都能引用。 */
-export function buildScope(facets: FacetValues, fields: FieldValues): Record<string, unknown> {
-  return { ...facets, ...fields };
+export function buildScope(facets: FacetValues, fields: FieldValues, counts?: Record<string, number>): Record<string, unknown> {
+  const scope: Record<string, unknown> = { ...fields, ...facets };
+  if (counts) for (const [key, count] of Object.entries(counts)) scope[`$media.${key}`] = count;
+  return scope;
 }
 
 export function matchCondition(condition: FacetCondition | undefined, scope: Record<string, unknown>): boolean {
   if (!condition) return true;
   for (const [key, values] of Object.entries(condition)) {
     if (!Array.isArray(values)) continue;
-    const actual = scope[key];
+    const actual = key.startsWith('$media.') ? scope[key] ?? 0 : scope[key];
     if (!values.some(value => String(value) === String(actual))) return false;
   }
   return true;
 }
 
 export function isFieldVisible(field: PluginField, scope: Record<string, unknown>): boolean {
-  return matchCondition(field.showIf, scope);
+  return matchCondition(field.showIf, scope) && !(field.hideIf && matchCondition(field.hideIf, scope));
+}
+
+export function resolveField(field: PluginField, scope: Record<string, unknown>): PluginField {
+  return field.rules?.reduce<PluginField>((current, rule) => matchCondition(rule.when, scope) ? { ...current, ...rule } : current, field) ?? field;
+}
+
+export function isAdvancedField(field: PluginField): boolean {
+  return field.advanced === true || ['scenes', 'keyframes', 'integer', 'task-id'].includes(field.type);
 }
 
 export function isFieldRequired(field: PluginField, scope: Record<string, unknown>): boolean {
@@ -655,7 +683,7 @@ export function facetsFromModel(schema: PluginUiSchema, model: string): FacetVal
 export function defaultFieldValues(schema: PluginUiSchema, facets: FacetValues): FieldValues {
   const fields: FieldValues = {};
   for (const field of schema.fields) {
-    if (field.type === 'media') continue;
+    if (field.type === 'media' || isAdvancedField(field) || field.key === schema.upgrade?.idField) continue;
     if (field.default !== undefined) {
       fields[field.key] = field.default;
       continue;
@@ -686,9 +714,16 @@ export function coerceFieldValues(
 ): FieldValues {
   const next: FieldValues = { ...fields };
   for (const field of schema.fields) {
+    const scope = buildScope(facets, next);
+    if (isAdvancedField(field)) {
+      if (!isFieldVisible(field, scope)) continue;
+      if (next[field.key] === undefined && field.default !== undefined) next[field.key] = field.default;
+      if (field.required && (field.type === 'scenes' || field.type === 'keyframes') && !Array.isArray(next[field.key])) {
+        next[field.key] = [{ prompt: '', time: field.min ?? 0 }];
+      }
+    }
     if (field.type !== 'select' && field.type !== 'select-grid') continue;
     const options = field.options || [];
-    const scope = buildScope(facets, next);
     const current = options.find(option => String(option.value) === String(next[field.key]));
     if (current && isOptionAvailable(current, scope)) continue;
     const fallback = options.find(option => isOptionAvailable(option, scope));
@@ -716,12 +751,14 @@ export function resolvedMediaFields(
 ): ResolvedMediaField[] {
   const scope = buildScope(facets, fields);
   const result: ResolvedMediaField[] = [];
-  for (const field of schema.fields) {
-    if (field.type !== 'media') continue;
+  for (const definition of schema.fields) {
+    if (definition.type !== 'media') continue;
+    const field = resolveField(definition, scope);
     if (!isFieldVisible(field, scope)) continue;
     const maxCount = resolveMaxCount(field, facets);
     if (maxCount <= 0) continue;
-    result.push({ field, maxCount, required: isFieldRequired(field, scope) });
+    const active = field.durationLimit && !matchCondition(field.durationLimit.when, scope) ? { ...field, durationLimit: undefined } : field;
+    result.push({ field: active, maxCount, required: isFieldRequired(field, scope) });
   }
   return result;
 }
@@ -731,7 +768,7 @@ export function toolbarEntries(schema: PluginUiSchema): string[] {
   if (schema.layout?.toolbar?.length) return schema.layout.toolbar;
   const facetKeys = schema.modelSelector.facets.slice(1).map(facet => `$${facet.key}`);
   const fieldKeys = schema.fields
-    .filter(field => field.type === 'select' || field.type === 'select-grid')
+    .filter(field => !isAdvancedField(field) && (field.type === 'select' || field.type === 'select-grid'))
     .map(field => field.key);
   return ['$model', ...facetKeys, ...fieldKeys];
 }
@@ -740,7 +777,7 @@ export function toolbarEntries(schema: PluginUiSchema): string[] {
 export function bodyEntries(schema: PluginUiSchema): string[] {
   if (schema.layout?.body?.length) return schema.layout.body;
   return schema.fields
-    .filter(field => field.type === 'media' || field.type === 'text' || field.type === 'textarea' || field.type === 'switch')
+    .filter(field => !isAdvancedField(field) && field.key !== schema.upgrade?.idField && ['media', 'text', 'textarea', 'switch'].includes(field.type))
     .map(field => field.key);
 }
 
@@ -760,12 +797,15 @@ export function estimateCost(
   plugin: InstalledPlugin,
   modelId: string,
   fields: FieldValues,
+  facets?: FacetValues,
 ): number | null {
   const price = findModel(plugin, modelId)?.price;
   if (!price || !Number.isFinite(price.amount)) return null;
   if (price.unit === 'per-call') return Number(price.amount.toFixed(2));
   const key = plugin.uiSchema?.priceQuantityField;
-  const quantity = key ? Number(fields[key]) : NaN;
+  const shots = plugin.uiSchema?.fields.find(field => field.type === 'scenes' && isFieldVisible(field, buildScope(facets ?? {}, fields)));
+  const scenes = shots && fields[shots.key];
+  const quantity = Array.isArray(scenes) ? scenes.reduce((total, shot) => total + shot.time, 0) : key ? Number(fields[key]) : NaN;
   if (!Number.isFinite(quantity) || quantity <= 0) return null;
   return Number((price.amount * quantity).toFixed(2));
 }
@@ -797,8 +837,14 @@ export function summarizeSchemaParams(
   }
   const scope = buildScope(facets, fields);
   for (const field of schema.fields) {
-    if (field.type !== 'select' && field.type !== 'select-grid') continue;
     if (!isFieldVisible(field, scope)) continue;
+    const value = fields[field.key];
+    if (Array.isArray(value)) {
+      const duration = field.type === 'scenes' ? ` · ${value.reduce((total, shot) => total + shot.time, 0)}s` : '';
+      chips.push({ label: field.label || field.key, value: `${value.length} × ${field.label || field.key}${duration}` });
+    }
+    if (field.type === 'integer' && typeof value === 'number') chips.push({ label: field.label || field.key, value: String(value) });
+    if (field.type !== 'select' && field.type !== 'select-grid') continue;
     const option = (field.options || []).find(item => String(item.value) === String(fields[field.key]));
     if (!option) continue;
     chips.push({
@@ -829,11 +875,36 @@ export function checkSubmittable(
   if (!resolveModel(schema, facets)) {
     return { ok: false, reason: translate(locale, 'plugins.validation.noMatchingModel') };
   }
-  const scope = buildScope(facets, fields);
-  for (const field of schema.fields) {
+  const scope = buildScope(facets, fields, mediaCounts);
+  for (const definition of schema.fields) {
+    const field = resolveField(definition, scope);
     if (!isFieldVisible(field, scope)) continue;
     const label = field.label || field.key;
     const required = isFieldRequired(field, scope);
+    const value = fields[field.key];
+    if (field.type === 'integer') {
+      if ((value === undefined || value === '') && !required) continue;
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < field.min! || value > field.max!) {
+        return { ok: false, reason: `${label} · ${field.min}–${field.max}` };
+      }
+    }
+    if (field.type === 'scenes' || field.type === 'keyframes') {
+      if (value === undefined && !required) continue;
+      if (!Array.isArray(value) || !value.length || (typeof field.maxCount === 'number' && value.length > field.maxCount)) {
+        return { ok: false, reason: translate(locale, 'plugins.validation.fieldRequired', { label }) };
+      }
+      const seconds = Number(fields[field.durationField!]);
+      for (const [index, shot] of value.entries()) {
+        const title = `${label} ${index + 1}`;
+        if (!shot.prompt.trim()) return { ok: false, reason: translate(locale, 'plugins.validation.fieldRequired', { label: title }) };
+        if (field.maxLength && shot.prompt.length > field.maxLength) return { ok: false, reason: translate(locale, 'plugins.validation.fieldMaxLength', { label: title, max: field.maxLength }) };
+        if (field.type === 'scenes') {
+          if (!Number.isInteger(shot.time) || shot.time < field.min! || shot.time > field.max!) return { ok: false, reason: `${title} · ${field.min}–${field.max}s` };
+        } else if (!Number.isFinite(shot.time) || shot.time < 0 || !(shot.time < seconds) || (index > 0 && shot.time <= value[index - 1].time)) {
+          return { ok: false, reason: locale === 'en' ? `${title} · Times must increase and stay below ${seconds}s` : `${title} · 时间点须递增且小于 ${seconds} 秒` };
+        }
+      }
+    }
 
     if (field.type === 'select' || field.type === 'select-grid') {
       const option = (field.options ?? []).find(item => String(item.value) === String(fields[field.key]));
@@ -855,7 +926,7 @@ export function checkSubmittable(
       }
       continue;
     }
-    if (field.type === 'text' || field.type === 'textarea') {
+    if (field.type === 'text' || field.type === 'textarea' || field.type === 'task-id') {
       const text = typeof fields[field.key] === 'string' ? String(fields[field.key]).trim() : '';
       if (required && text === '') {
         return { ok: false, reason: translate(locale, 'plugins.validation.fieldRequired', { label }) };

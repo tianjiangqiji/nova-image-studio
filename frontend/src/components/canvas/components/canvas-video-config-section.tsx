@@ -23,6 +23,7 @@ import {
   defaultFieldValues,
   estimateCost,
   isFieldVisible,
+  isAdvancedField,
   localizePlugin,
   resolveModel,
   toolbarEntries,
@@ -160,7 +161,7 @@ interface CanvasVideoConfigSectionProps {
   /** 整体替换（已收敛的）facet 取值 */
   onFacetsChange: (facets: FacetValues) => void;
   /** 浅合并字段取值 */
-  onFieldsChange: (patch: Record<string, string | number | boolean>) => void;
+  onFieldsChange: (patch: FieldValues) => void;
   /** 帧槽 key → 画布图片节点 ID（传 undefined 表示清除） */
   onFrameRefChange: (patch: Partial<Record<string, string | undefined>>) => void;
   frameRefs: Partial<Record<string, string>>;
@@ -251,8 +252,8 @@ export function CanvasVideoConfigSection({
     onFieldsChange(coerceFieldValues(schema, next, fields));
   };
 
-  const handleFieldChange = (key: string, value: string | number | boolean) => {
-    onFieldsChange({ [key]: value });
+  const handleFieldChange = (key: string, value: FieldValues[string]) => {
+    if (schema) onFieldsChange(coerceFieldValues(schema, facets, { ...fields, [key]: value }));
   };
 
   const pickFiles = (slot: string, kind: MediaKind, files: File[]) => {
@@ -311,7 +312,7 @@ export function CanvasVideoConfigSection({
 
   const model = schema ? resolveModel(schema, facets) : null;
   const effectiveFields = promptField ? { ...fields, [promptField.key]: prompt } : fields;
-  const cost = model ? estimateCost(localizedPlugin, model, effectiveFields) : null;
+  const cost = model ? estimateCost(localizedPlugin, model, effectiveFields, facets) : null;
 
   const firstImageSlot = slots.find(({ field }) => field.kind === "images" && field.style !== "frame");
   const blockedReason = computeCanvasVideoBlockReason({
@@ -447,7 +448,7 @@ function BodyFields({
   const rendered = fieldKeys
     .map(key => schema.fields.find(field => field.key === key))
     .filter((field): field is PluginField => Boolean(field))
-    .filter(field => field.type !== "media" && field.key !== promptFieldKey && isFieldVisible(field, scope));
+    .filter(field => field.type !== "media" && !isAdvancedField(field) && field.key !== schema.upgrade?.idField && field.key !== promptFieldKey && isFieldVisible(field, scope));
   if (rendered.length === 0) return null;
 
   return (

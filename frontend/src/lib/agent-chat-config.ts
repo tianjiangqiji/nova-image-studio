@@ -56,6 +56,7 @@ export type AgentImageSource = 'uploaded' | 'asset' | 'generated';
 export interface AgentImageRecord {
   imgId: string;
   source: AgentImageSource;
+  name?: string;
   /** 用于聊天流内展示的小缩略图 dataURL */
   thumbnail: string;
   /** 视觉模型生成的中文描述，仅此进入文本模型上下文 */

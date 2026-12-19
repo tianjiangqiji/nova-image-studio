@@ -12,7 +12,7 @@ import { PromptDetailModal } from '@/components/prompt-gallery/PromptGallerySubc
 import type { PromptWithKey } from '@/lib/prompt-gallery-data';
 import { PromptGallery } from '@/components/PromptGallery';
 import { AssetsWorkspace } from '@/components/assets/AssetsWorkspace';
-import { getAgentImageBase64 } from '@/lib/agent-context-store';
+import { getAgentImageBase64, getAgentImageRecord } from '@/lib/agent-context-store';
 import { getCompleteImageModels, getCompleteTextModels, loadRegistry, MODEL_REGISTRY_UPDATED_EVENT } from '@/lib/nova-models';
 import type { AgentWorkbenchBinding, AgentWorkbenchIntent, AgentWorkbenchTask as WorkbenchTask, AgentWorkbenchUpdate } from '@/lib/agent-workbench';
 import type { RefImageData } from '@/lib/job-store';
@@ -109,9 +109,9 @@ export function AgentWorkbenchDialog({ open, task, sessionId, onClose, onUpdate,
     let cancelled = false;
     const ids = imageKey ? imageKey.split(',') : [];
     void Promise.allSettled(ids.map(async id => {
-      const image = await getAgentImageBase64(id, sessionId);
+      const [image, record] = await Promise.all([getAgentImageBase64(id, sessionId), getAgentImageRecord(id, sessionId)]);
       if (!image) throw new Error(id);
-      return { id, name: id, dataUrl: `data:${image.mimeType};base64,${image.data}`, mimeType: image.mimeType };
+      return { id, name: record?.name || id, dataUrl: `data:${image.mimeType};base64,${image.data}`, mimeType: image.mimeType };
     })).then(results => {
       if (cancelled) return;
       const loaded = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);

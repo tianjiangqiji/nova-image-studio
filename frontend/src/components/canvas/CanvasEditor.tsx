@@ -117,7 +117,7 @@ const RESULT_CACHE_RETRY_DELAYS = [15_000, 30_000, 60_000] as const;
 function describeVideoCharge(plugin: VideoInstalledPlugin, facets: FacetValues, fields: FieldValues) {
   const model = resolveModel(plugin.uiSchema, facets);
   if (!model) return null;
-  const cost = estimateCost(plugin, model, fields);
+  const cost = estimateCost(plugin, model, fields, facets);
   return {
     provider: plugin.name,
     model,

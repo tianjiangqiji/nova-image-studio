@@ -64,15 +64,19 @@ export function SchemaMediaField({
   onPick,
   onRemove,
 }: SchemaMediaFieldProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const kind = (field.kind || 'images') as MediaKind;
   const drop = useMediaDropZone(onPick, busy);
   const accent = ACCENT_TEXT[field.accent || 'primary'] || 'text-primary';
   const Icon = KIND_ICON[kind];
-  const ChipIcon = CHIP_ICON[kind];
   const label = field.label || field.key;
-  const hint = required && field.requiredHint ? field.requiredHint : field.hint;
+  const limit = field.durationLimit;
+  const hint = [
+    required && field.requiredHint ? field.requiredHint : field.hint,
+    limit && `${locale === 'en' ? 'Per clip' : '单段'} ${limit.minSeconds}–${limit.maxSeconds}s`,
+    limit?.maxTotalSeconds && `${locale === 'en' ? 'Total' : '合计'} ≤ ${limit.maxTotalSeconds}s`,
+  ].filter(Boolean).join(' · ');
   const style = field.style || 'thumbnail';
   const disabled = busy || items.length >= maxCount;
   const attachment = (
@@ -87,7 +91,7 @@ export function SchemaMediaField({
     <input
       ref={inputRef}
       type="file"
-      accept={getAcceptAttribute(kind)}
+      accept={field.extensions?.map(extension => `.${extension}`).join(',') ?? getAcceptAttribute(kind)}
       multiple={maxCount > 1}
       className="hidden"
       onChange={event => {
@@ -107,7 +111,7 @@ export function SchemaMediaField({
         {field.hint && style === 'frame' && (
           <span className="text-[11px] font-normal text-muted-foreground">{field.hint}</span>
         )}
-        <MediaLimitsPopover kind={kind} />
+        <MediaLimitsPopover kind={kind} field={field} />
       </span>
       {items.length < maxCount && style !== 'frame' && (
         <Button
@@ -144,64 +148,23 @@ export function SchemaMediaField({
               {attachment}
             </button>
           )}
-          <MediaLimitsPopover kind={kind} hint={hint} />
+          <MediaLimitsPopover kind={kind} field={field} hint={hint} />
         </div>
       ) : header}
       {fileInput}
 
-      {compact && !items.length ? null : style === 'chip' ? (
-        <div className={cn('flex max-w-full flex-wrap gap-2', compact && 'order-last')}>
+      {!compact && (style === 'chip' ? (
+        <div className="flex max-w-full flex-wrap gap-2">
           {/* 显示真实文件名与体积，提交前用户能核对选的是不是那一份 */}
-          {items.map((item, index) => (
-            <div
-              key={item.id}
-              className="group relative flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-muted px-2.5 py-1 text-xs"
-              title={item.file.name}
-            >
-              <ChipIcon className={cn('size-3', accent)} />
-              <span className="max-w-[9rem] truncate font-mono text-[11px]">{item.file.name}</span>
-              <span className="shrink-0 text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</span>
-              <button
-                type="button"
-                onClick={() => onRemove(index)}
-                className="ml-1 flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-destructive"
-                aria-label={t('plugins.mediaField.removeFileAria', { name: item.file.name })}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-          {!compact && items.length === 0 && (
+          <SchemaMediaPreview field={field} items={items} onRemove={onRemove} />
+          {items.length === 0 && (
             <div className="text-[11px] text-muted-foreground">{t('plugins.mediaField.emptyChip', { label })}</div>
           )}
         </div>
       ) : (
-        <div className={cn('flex flex-wrap gap-2', compact && 'order-last')}>
-          {items.map((item, index) => (
-            <div
-              key={item.id}
-              className={cn(
-                'group relative overflow-hidden rounded-xl border border-border bg-black',
-                style === 'frame' ? 'aspect-video w-24' : 'size-16',
-              )}
-            >
-              {/* 本地 objectURL 预览，不走图片优化 */}
-              <img
-                src={item.previewUrl}
-                alt={`${label}${index + 1}`}
-                className={cn('h-full w-full', style === 'frame' ? 'object-contain' : 'object-cover')}
-              />
-              <button
-                type="button"
-                onClick={() => onRemove(index)}
-                className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-md bg-black/70 text-white opacity-80 hover:opacity-100"
-                aria-label={t('plugins.mediaField.removeAria', { label, index: index + 1 })}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-          {!compact && items.length < maxCount && (
+        <div className="flex flex-wrap gap-2">
+          <SchemaMediaPreview field={field} items={items} onRemove={onRemove} />
+          {items.length < maxCount && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -223,8 +186,7 @@ export function SchemaMediaField({
             </button>
           )}
         </div>
-      )}
-
+      ))}
       {hint && !compact && style !== 'frame' && (
         <p className={cn('text-[11px] leading-relaxed', required ? 'text-destructive/90' : 'text-muted-foreground')}>
           {hint}
@@ -232,4 +194,54 @@ export function SchemaMediaField({
       )}
     </div>
   );
+}
+
+export function SchemaMediaPreview({ field, items, onRemove }: Pick<SchemaMediaFieldProps, 'field' | 'items' | 'onRemove'>) {
+  const { t } = useI18n();
+  const style = field.style;
+  const label = field.label || field.key;
+  const ChipIcon = CHIP_ICON[field.kind || 'images'];
+  const accent = ACCENT_TEXT[field.accent || 'primary'] || 'text-primary';
+  return items.map((item, index) => style === 'chip' ? (
+    <div
+      key={item.id}
+      className="group relative flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-muted px-2.5 py-1 text-xs"
+      title={item.file.name}
+    >
+      <ChipIcon className={cn('size-3', accent)} />
+      <span className="max-w-[9rem] truncate font-mono text-[11px]">{item.file.name}</span>
+      <span className="shrink-0 text-[10px] text-muted-foreground">{formatBytes(item.file.size)}</span>
+      <button
+        type="button"
+        onClick={() => onRemove(index)}
+        className="ml-1 flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-destructive"
+        aria-label={t('plugins.mediaField.removeFileAria', { name: item.file.name })}
+      >
+        <X className="size-3" />
+      </button>
+    </div>
+  ) : (
+    <div
+      key={item.id}
+      className={cn(
+        'group relative overflow-hidden rounded-xl border border-border bg-black',
+        style === 'frame' ? 'aspect-video w-24' : 'size-16',
+      )}
+    >
+      {/* 本地 objectURL 预览，不走图片优化 */}
+      <img
+        src={item.previewUrl}
+        alt={`${label}${index + 1}`}
+        className={cn('h-full w-full', style === 'frame' ? 'object-contain' : 'object-cover')}
+      />
+      <button
+        type="button"
+        onClick={() => onRemove(index)}
+        className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-md bg-black/70 text-white opacity-80 hover:opacity-100"
+        aria-label={t('plugins.mediaField.removeAria', { label, index: index + 1 })}
+      >
+        <X className="size-3" />
+      </button>
+    </div>
+  ));
 }

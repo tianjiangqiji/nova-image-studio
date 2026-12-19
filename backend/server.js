@@ -18,7 +18,7 @@ const { TAOBAO_EXTRACT_EXPRESSION } = require('./taobao-extract');
 // JSON 里，这里只负责调度与生命周期，与内置图片任务共用同一套队列。见 docs/plugins/。
 const pluginRegistry = require('./plugin-runtime/registry');
 const pluginExecutor = require('./plugin-runtime/executor');
-const { validateAndNormalizeInput, matchCondition, InputError } = require('./plugin-runtime/input');
+const { validateAndNormalizeInput, matchCondition, resolveField, InputError } = require('./plugin-runtime/input');
 const { createMediaStore } = require('./plugin-runtime/media');
 
 const ENV_FILE_PATH = path.join(process.cwd(), '.env');
@@ -657,8 +657,8 @@ function getQueueStats() {
     pendingCount: totalActiveTasks,
     maxQueueSize: config.maxQueueSize,
     remainingQueueSlots: Math.max(0, config.maxQueueSize - totalActiveTasks),
-    displayConcurrency: Math.min(GLOBAL_TASK_CONCURRENCY, totalActiveTasks),
-    displayQueued: Math.max(0, totalActiveTasks - GLOBAL_TASK_CONCURRENCY),
+    displayConcurrency: activeCount,
+    displayQueued: queuedCount,
     acceptingNewTasks,
     rateLimitWindowMs: config.rateLimitWindowMs,
     rateLimitMaxRequestsPerIp: config.maxRequestsPerIp,
@@ -1609,11 +1609,12 @@ async function createPluginTask(body, req) {
   enforceQueueCapacity(source, limitConfig);
 
   const scope = { ...normalized.facets, ...normalized.fields };
-  const limitedMedia = plugin.uiSchema.fields.filter(field =>
-    field.durationLimit && normalized.media[field.key]?.length && matchCondition(field.durationLimit.when, scope));
+  const limitedMedia = plugin.uiSchema.fields.filter(field => normalized.media[field.key]?.length)
+    .map(field => resolveField(field, scope)).filter(field => field.durationLimit || field.extensions || field.maxBytes);
   if (limitedMedia.length) {
     for (const field of limitedMedia) {
-      await pluginMedia.validateDuration(normalized.media[field.key], field.kind, field.label || field.key, field.durationLimit);
+      const limit = field.durationLimit;
+      await pluginMedia.validateMedia(normalized.media[field.key], field, limit && matchCondition(limit.when, scope) ? limit : undefined);
     }
     enforceQueueCapacity(source, limitConfig);
   }

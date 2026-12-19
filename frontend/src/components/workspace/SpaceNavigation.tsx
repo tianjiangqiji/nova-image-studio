@@ -101,8 +101,8 @@ export function SpaceNavigation({ active, queue, gallery, onNavigate, onGallery,
         <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-1.5">
           {queue ? (
             <div className="space-queue">
-              <span>{t('header.concurrency', { count: queue.processingCount })} / {queue.configuredConcurrency}</span>
-              <span>{t('header.queued', { count: queue.queuedCount })}{queue.maxQueueSize !== undefined && ` / ${queue.maxQueueSize}`}</span>
+              <span>{t('header.concurrency', { count: queue.displayConcurrency })} / {queue.configuredConcurrency}</span>
+              <span className={queue.remainingQueueSlots === 0 ? 'text-destructive' : undefined}>{t('header.queued', { count: queue.queuedCount })}{queue.maxQueueSize !== undefined && ` / ${queue.maxQueueSize}`}</span>
               <span className="hidden lg:inline">{t('header.queueStatus', { status: queue.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}</span>
               {queue.serverMessage && <span className="truncate text-destructive" title={queue.serverMessage}>{queue.serverMessage}</span>}
             </div>

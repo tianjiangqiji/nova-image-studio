@@ -8,7 +8,8 @@ import {
 } from '@/lib/gemini-config';
 import { getImageModelById, loadRegistry } from '@/lib/nova-models';
 import type { AspectRatio, OutputSize, RefImageData, StoredJob, GptImageMarkup } from '@/lib/job-store';
-import type { LayoutSpec } from '@/lib/layout-spec';
+import { stripLayoutSection, type LayoutSpec } from '@/lib/layout-spec';
+import { buildImagePromptReferences, restorePromptReferences } from '@/lib/prompt-references';
 import { t } from '@/lib/i18n';
 
 export type ParallelCount = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
@@ -318,6 +319,7 @@ export interface AspectRatioOption {
 export interface RetryData {
   mode: StoredJob['mode'];
   prompt: string;
+  referencePrompt?: string;
   outputSize: OutputSize;
   temperature: number;
   aspectRatio: AspectRatio;
@@ -928,10 +930,14 @@ export function getCompatibleRetryData(job: StoredJob): RetryData {
     style: job.gptImageStyle,
     background: job.gptImageBackground,
   });
+  const prompt = job.originalPrompt || job.prompt;
 
   return {
     mode: job.mode,
-    prompt: job.originalPrompt || job.prompt,
+    prompt,
+    referencePrompt: job.referencePrompt ?? (job.refImages?.length
+      ? restorePromptReferences(job.layoutSpec ? stripLayoutSection(prompt) : prompt, buildImagePromptReferences(job.refImages))
+      : undefined),
     model,
     outputSize,
     aspectRatio,

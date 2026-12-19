@@ -31,7 +31,8 @@ vi.mock('@/components/plugin/SchemaToolbar', () => ({
     <button onClick={() => onParallelChange(3)}>parallel three</button>
   </>,
 }));
-vi.mock('@/components/plugin/SchemaMediaField', () => ({
+vi.mock('@/components/plugin/SchemaMediaField', async importOriginal => ({
+  ...await importOriginal<typeof import('@/components/plugin/SchemaMediaField')>(),
   SchemaMediaField: ({ items, field, onPick }: { items: { file: File }[]; field: { key: string }; onPick: (files: File[]) => void }) => <>
     <div data-testid={`media-${field.key}`}>{items.map(item => item.file.name).join(',')}</div>
     <button type="button" onClick={() => onPick([new File(['reference'], 'reference.png', { type: 'image/png' })])}>pick {field.key}</button>
@@ -83,15 +84,15 @@ it('restores the task prompt, selected model and media without affecting another
   const first = render(<PluginWorkbench agentTask={binding('one')} />);
   await waitFor(() => expect(screen.getByTestId('media-images').textContent).toContain('source.png'));
   const prompt = screen.getByRole('textbox');
-  fireEvent.change(prompt, { target: { value: 'edited' } });
+  fireEvent.input(prompt, { target: { textContent: 'edited' } });
   fireEvent.click(screen.getByText('switch model'));
   await waitFor(() => expect(screen.getByText(/model-b/)).toBeTruthy());
   first.unmount();
   const other = render(<PluginWorkbench agentTask={binding('two')} />);
-  await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('prompt two'));
+  await waitFor(() => expect(screen.getByRole('textbox').textContent).toBe('prompt two'));
   other.unmount();
   render(<PluginWorkbench agentTask={binding('one')} />);
-  await waitFor(() => expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('edited'));
+  await waitFor(() => expect(screen.getByRole('textbox').textContent).toBe('edited'));
   expect(screen.getByText(/model-b/)).toBeTruthy();
   expect(screen.getByTestId('media-images').textContent).toContain('source.png');
 });
@@ -125,7 +126,7 @@ it('opens the selected job after confirmation and restores its plugin parameters
   const view = render(<PluginWorkbench space spaceModeSwitch={modeSwitch} onSpaceJobChange={onSpaceJobChange} />);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Video mode' })).toBeTruthy());
   await chooseSecondPlugin();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'new video prompt' } });
+  fireEvent.input(screen.getByRole('textbox', { name: 'Prompt' }), { target: { textContent: 'new video prompt' } });
   fireEvent.click(screen.getByText('switch model'));
   const submit = screen.getByRole('button', { name: /生成|generate/i });
   fireEvent.click(submit);
@@ -154,12 +155,12 @@ it('opens the selected job after confirmation and restores its plugin parameters
   expect(onSpaceJobChange).toHaveBeenLastCalledWith(null);
   view.rerender(<PluginWorkbench space spaceModeSwitch={modeSwitch} onSpaceJobChange={onSpaceJobChange} />);
   expect(screen.getByRole('combobox')).toHaveTextContent('Second');
-  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('new video prompt');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'edited reused prompt' } });
+  expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('new video prompt');
+  fireEvent.input(screen.getByRole('textbox', { name: 'Prompt' }), { target: { textContent: 'edited reused prompt' } });
   view.rerender(<PluginWorkbench space={false} onSpaceJobChange={onSpaceJobChange} />);
-  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('edited reused prompt');
+  expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('edited reused prompt');
   view.rerender(<PluginWorkbench space onSpaceJobChange={onSpaceJobChange} />);
-  expect((screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement).value).toBe('edited reused prompt');
+  expect(screen.getByRole('textbox', { name: 'Prompt' }).textContent).toBe('edited reused prompt');
 });
 
 it('applies a video skill and preserves the complete plugin draft across both UI switches', async () => {
@@ -170,17 +171,17 @@ it('applies a video skill and preserves the complete plugin draft across both UI
   fireEvent.click(screen.getByText('parallel three'));
   fireEvent.click(screen.getByText('pick images'));
   await waitFor(() => expect(screen.getByTestId('media-images').textContent).toBe('reference.png'));
-  const prompt = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
-  fireEvent.change(prompt, { target: { value: 'original draft' } });
+  const prompt = screen.getByRole('textbox', { name: 'Prompt' });
+  fireEvent.input(prompt, { target: { textContent: 'original draft' } });
 
   const skill = getBuiltinSkills('zh-CN').find(item => item.mediaType === 'video')!;
   const card = screen.getByRole('heading', { name: skill.title }).closest('article')!;
   fireEvent.click(within(card).getByRole('button', { name: '使用' }));
-  expect(prompt.value).toBe(skill.promptTemplate);
+  expect(prompt.textContent).toBe(skill.promptTemplate);
   expect(screen.getByTestId('media-images').textContent).toBe('reference.png');
   view.rerender(<PluginWorkbench space={false} spaceModeSwitch={modeSwitch} />);
   expect(screen.getByRole('textbox', { name: 'Prompt' })).toBe(prompt);
-  expect(prompt.value).toBe(skill.promptTemplate);
+  expect(prompt.textContent).toBe(skill.promptTemplate);
   expect(screen.getByTestId('media-images').textContent).toBe('reference.png');
   view.rerender(<PluginWorkbench space spaceModeSwitch={modeSwitch} />);
   expect(screen.getByRole('textbox', { name: 'Prompt' })).toBe(prompt);

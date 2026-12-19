@@ -439,15 +439,15 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
                     {queueStatus ? (
                       <div className="flex flex-col gap-1">
                         <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
-                          {t('header.concurrency', { count: queueStatus.processingCount })}
+                          {t('header.concurrency', { count: queueStatus.displayConcurrency })} / {queueStatus.configuredConcurrency}
                         </span>
                         <span className={cn(
                           'rounded-full px-3 py-1 text-center text-xs',
-                          typeof queueStatus.queuedCount === 'number' && typeof queueStatus.maxQueueSize === 'number' && queueStatus.queuedCount >= queueStatus.maxQueueSize
+                          typeof queueStatus.queuedCount === 'number' && queueStatus.remainingQueueSlots === 0
                             ? 'bg-destructive/10 text-destructive'
                             : 'bg-muted text-muted-foreground'
                         )}>
-                          {t('header.queued', { count: queueStatus.queuedCount })}{typeof queueStatus.maxQueueSize === 'number' ? t('header.queuedMax', { max: queueStatus.maxQueueSize }) : ''}
+                          {t('header.queued', { count: queueStatus.queuedCount })}{typeof queueStatus.maxQueueSize === 'number' ? ` / ${queueStatus.maxQueueSize}` : ''}
                         </span>
                         <span className="rounded-full bg-muted px-3 py-1 text-center text-xs text-muted-foreground">
                           {t('header.queueStatus', { status: queueStatus.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}

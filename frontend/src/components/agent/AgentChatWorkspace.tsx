@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { buildAgentPromptReferences, resolvePromptReferences } from '@/lib/prompt-references';
+import { ComposerReferences, ComposerSettings } from '@/components/workspace/ComposerControls';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModelRegistrySync } from '@/hooks/use-model-registry-sync';
 import {
   ArrowUp,
@@ -94,7 +96,7 @@ import { AgentGenerationProgress } from '@/components/agent/AgentGenerationResul
 import { CustomSizeDialog } from '@/components/CustomSizeDialog';
 import { DrawPreviewPanel } from '@/components/draw-agent/DrawPreviewPanel';
 import { AgentWorkbenchCard, AgentWorkbenchDialog } from '@/components/agent/AgentWorkbenchTask';
-import { AgentTextModelControls } from '@/components/agent/AgentTextModelControls';
+import { AgentReasoningControl, AgentTextModelControls } from '@/components/agent/AgentTextModelControls';
 import type { AgentWorkbenchBinding, AgentWorkbenchUpdate } from '@/lib/agent-workbench';
 import { updateAgentWorkbenchMessage } from '@/lib/agent-context-store';
 
@@ -165,13 +167,15 @@ export function AgentChatWorkspace({
   const [textAssetPickerOpen, setTextAssetPickerOpen] = useState(false);
   const [pendingTextAsset, setPendingTextAsset] = useState<TextAsset | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [hasEditorContent, setHasEditorContent] = useState(false);
+  const [promptDraft, setPromptDraft] = useState('');
+  const hasEditorContent = !!promptDraft.trim();
+  const missingReferences = resolvePromptReferences(promptDraft, buildAgentPromptReferences(agent.images, uploads)).missingIds.length > 0;
   const editorRef = useRef<AgentInputEditorHandle>(null);
   const [selectedSkillId, setSelectedSkillId] = useState<string>();
   const [engineeringOpen, setEngineeringOpen] = useState(false);
   const insertPrompt = (prompt: string) => {
     editorRef.current?.setText(prompt);
-    setHasEditorContent(true);
+
     editorRef.current?.focus();
   };
   const handleUseSkill = (skill: NovaSkill) => {
@@ -327,7 +331,7 @@ export function AgentChatWorkspace({
 
   const busy = agent.phase !== 'idle';
   const interactionDisabled = disabled || !agent.ready;
-  const canSend = agent.ready && !busy && !uploading && (hasEditorContent || uploads.length > 0);
+  const canSend = !missingReferences && agent.ready && !busy && !uploading && (hasEditorContent || uploads.length > 0);
 
   const addPreparedUpload = useCallback((prepared: Awaited<ReturnType<typeof prepareUploadImage>> & Pick<PendingUpload, 'source'>) => {
     const uploadId = prepared.id || generateUUID();
@@ -391,7 +395,7 @@ export function AgentChatWorkspace({
     if (!editor) return;
     editor.setText(asset.content);
     editor.focus();
-    setHasEditorContent(asset.content.trim().length > 0);
+
     setPendingTextAsset(null);
   }, []);
 
@@ -493,24 +497,11 @@ export function AgentChatWorkspace({
     const imageRefs = editor.getImageReferences();
     const currentUploads = uploads;
     editor.clear();
-    setHasEditorContent(false);
+
     setSelectedSkillId(undefined);
     setUploads([]);
     dispatchSend(text, currentUploads, imageRefs);
   }, [canSend, dispatchSend, interactionDisabled, uploads]);
-
-  // 编辑器通过内部 onSubmit 回调触发发送
-  const handleEditorSubmit = useCallback((text: string, imageRefs: string[]) => {
-    if (interactionDisabled || busy || uploading) return;
-    if (uploads.length === 0 && text.trim().length === 0) return;
-    const currentUploads = uploads;
-    const editor = editorRef.current;
-    if (editor) editor.clear();
-    setHasEditorContent(false);
-    setSelectedSkillId(undefined);
-    setUploads([]);
-    dispatchSend(text, currentUploads, imageRefs);
-  }, [interactionDisabled, busy, dispatchSend, uploading, uploads]);
 
   // 提示词优化
   const [optimizeOpen, setOptimizeOpen] = useState(false);
@@ -520,10 +511,10 @@ export function AgentChatWorkspace({
   const [optimizeError, setOptimizeError] = useState<string | null>(null);
   const optimizeHandleRef = useRef<StreamPromptOptimizeHandle | null>(null);
 
-  const handleOptimize = useCallback(() => {
+  const handleOptimize = () => {
     const textModel = requireDefaultConfiguredTextModel('promptOptimize');
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor || missingReferences) return;
 
     const text = editor.getText();
     if (!text.trim()) return;
@@ -574,13 +565,13 @@ export function AgentChatWorkspace({
       textModel.baseUrl,
     );
     optimizeHandleRef.current = handle;
-  }, [agent.messages, agent.images, locale, tr]);
+  };
 
   const handleClearDraft = useCallback(() => {
     const editor = editorRef.current;
     if (editor) {
       editor.clear();
-      setHasEditorContent(false);
+
     }
     setUploads([]);
     setSelectedSkillId(undefined);
@@ -598,7 +589,7 @@ export function AgentChatWorkspace({
     const editor = editorRef.current;
     if (editor && optimizedText) {
       editor.setText(optimizedText);
-      setHasEditorContent(true);
+
     }
     optimizeHandleRef.current = null;
     setOptimizedText('');
@@ -653,14 +644,21 @@ export function AgentChatWorkspace({
     return { instructions, tokens: fitted.estimatedTokens + estimateAgentTokens(instructions), messages: fitted.history, images: catalog.length };
   })() : null;
 
+  const Actions = space ? ComposerSettings : Fragment;
+  const reasoningControl = (
+    <AgentReasoningControl
+      effectiveModel={agent.effectiveTextModel}
+      effort={agent.reasoningEffort}
+      onEffortChange={agent.setReasoningEffort}
+      disabled={busy || interactionDisabled}
+    />
+  );
   const textModelControls = (
     <AgentTextModelControls
       models={agent.textModels}
       modelId={agent.textModelId}
       effectiveModel={agent.effectiveTextModel}
       onModelChange={agent.setTextModelId}
-      effort={agent.reasoningEffort}
-      onEffortChange={agent.setReasoningEffort}
       disabled={busy || interactionDisabled}
       onConfigure={onConfigureApiKey}
     />
@@ -698,7 +696,9 @@ export function AgentChatWorkspace({
           )}
           {!space && <><Bot className="h-4 w-4 text-primary" />Agent</>}
         </div>
-        {space ? <div className="mx-auto flex min-w-0 justify-center">{spaceModeSwitch}</div> : textModelControls}
+        {space ? <div className="mx-auto flex min-w-0 justify-center">{spaceModeSwitch}</div> : (
+          <div className="flex min-w-0 items-center gap-1.5">{textModelControls}{reasoningControl}</div>
+        )}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Popover open={contextOpen} onOpenChange={setContextOpen}>
             <PopoverTrigger asChild>
@@ -796,7 +796,7 @@ export function AgentChatWorkspace({
             </div>
             <div className="grid w-full grid-cols-1 gap-2 text-left sm:grid-cols-2">
               {(['draw', 'gif', 'reverse', 'search'] as const).map(example => (
-                <button key={example} type="button" disabled={busy || interactionDisabled} onClick={() => { editorRef.current?.setText(tr(`agent.examples.${example}`)); setHasEditorContent(true); editorRef.current?.focus(); }} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 hover:text-foreground disabled:opacity-50">
+                <button key={example} type="button" disabled={busy || interactionDisabled} onClick={() => { editorRef.current?.setText(tr(`agent.examples.${example}`)); editorRef.current?.focus(); }} className="rounded-xl border border-border bg-card px-3 py-3 text-sm text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 hover:text-foreground disabled:opacity-50">
                   {tr(`agent.examples.${example}`)}
                 </button>
               ))}
@@ -1003,6 +1003,16 @@ export function AgentChatWorkspace({
       <div className={cn(space ? (isEmpty ? 'flex w-full max-w-[960px] shrink-0 justify-center' : 'agent-nova-dock shrink-0') : 'border-t border-border p-3 pt-2')}>
         <div className={cn(space ? 'nova-composer studio-composer nova-blur-in agent-nova-composer w-full max-w-[960px]' : 'contents', space && isDragOver && 'ring-2 ring-primary/30')}>
         {space && <div className="nova-composer-attachments">
+          <ComposerReferences count={uploads.length} previews={<div className="flex flex-wrap gap-2">
+            <AttachmentChips
+              files={imageUploads}
+              onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
+              sourceKind="agent"
+              sourceLabel={tr('agent.agentUploadSource')}
+            />
+            <AgentVideoAttachments space previewsOnly uploads={uploads} onAddFiles={files => void handleFiles(files)}
+              onRemove={id => setUploads(prev => prev.filter(upload => upload.id !== id))} disabled={busy || uploading || interactionDisabled} />
+          </div>}>
           <ReferenceImagePicker
             disabled={busy || uploading || interactionDisabled}
             onUpload={() => fileInputRef.current?.click()}
@@ -1013,18 +1023,17 @@ export function AgentChatWorkspace({
             {imageUploads.length > 0 && <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">{imageUploads.length}</span>}
           </ReferenceImagePicker>
           {videoAttachments}
+          </ComposerReferences>
           {!agent.hasApiKey && onConfigureApiKey && <Button variant="outline" size="sm" onClick={onConfigureApiKey}>{tr('agent.workbench.configureModels')}</Button>}
         </div>}
-        {imageUploads.length > 0 && (
-          <div className={space ? 'min-w-0 px-4 pt-2' : 'mb-2'}>
+        {!space && imageUploads.length > 0 && <div className="mb-2">
             <AttachmentChips
               files={imageUploads}
               onRemove={id => setUploads(prev => prev.filter(u => u.id !== id))}
               sourceKind="agent"
               sourceLabel={tr('agent.agentUploadSource')}
             />
-          </div>
-        )}
+        </div>}
         <div className={cn(
           space ? 'nova-composer-text' : 'flex items-center gap-2 rounded-xl border bg-background px-2 py-1.5 transition-colors',
           !space && (isDragOver ? 'border-primary ring-2 ring-primary/20' : 'border-input')
@@ -1042,8 +1051,10 @@ export function AgentChatWorkspace({
             images={agent.images}
             disabled={interactionDisabled}
             placeholder={disabled ? tr('missingApiKey.title') : space ? (locale === 'en' ? 'Describe an idea or attach media…' : '描述创作需求，或添加参考素材…') : tr('agent.inputPlaceholder')}
-            onSubmit={handleEditorSubmit}
-            onInputChange={(hasContent) => setHasEditorContent(hasContent)}
+            value={promptDraft}
+            onChange={setPromptDraft}
+            onSubmit={handleSend}
+            uploads={uploads}
           />
           {agent.phase === 'routing' || agent.phase === 'streaming' || agent.phase === 'generating' || agent.phase === 'describing-video' ? (!space && (
             <Button
@@ -1062,7 +1073,7 @@ export function AgentChatWorkspace({
                 size="icon-sm"
                 className="shrink-0"
                 onClick={handleOptimize}
-                disabled={!hasEditorContent || interactionDisabled || busy}
+                disabled={!hasEditorContent || missingReferences || interactionDisabled || busy}
                 title={tr('imageGen.optimizePromptTitle')}
               >
                 <Sparkles className="h-4 w-4" />
@@ -1091,12 +1102,11 @@ export function AgentChatWorkspace({
         </div>
 
         {/* 第二行：上传、联网、意图识别 + 参数控件 */}
+        {missingReferences && <p role="alert" className="px-4 pb-1 text-xs text-destructive">
+          {locale === 'en' ? 'Remove or replace the missing references.' : '请删除或重新选择已移除的素材引用'}
+        </p>}
         <div className={space ? 'nova-composer-toolbar studio-pill-controls' : 'mt-2 flex flex-wrap items-center gap-1.5'}>
-          {space && (
-            <div className="contents max-sm:flex max-sm:w-full max-sm:min-w-0 max-sm:[&>div]:w-full max-sm:[&>div]:flex-nowrap max-sm:[&>div]:gap-1 max-sm:[&>div>button:first-child]:flex-1 max-sm:[&>div>button:first-child]:max-w-none max-sm:[&>div>button:last-child]:max-w-[48%] max-sm:[&>div>button:last-child>span]:truncate">
-              {textModelControls}
-            </div>
-          )}
+          {space && textModelControls}
           {/* 上传图片 */}
           {!space && <><Button
             variant="ghost"
@@ -1121,6 +1131,9 @@ export function AgentChatWorkspace({
             <ImagePlus className="h-4 w-4" />
             <span className="text-xs">{tr('agent.imageAssetsBtn')}</span>
           </Button></>}
+          <Actions>
+          <div className={space ? 'studio-settings-grid' : 'contents'}>
+            {space && reasoningControl}
           <Button
             variant="ghost"
             size="sm"
@@ -1138,7 +1151,7 @@ export function AgentChatWorkspace({
             size="sm"
             className="shrink-0 gap-1.5 text-muted-foreground"
             onClick={() => void handleSavePromptAsset()}
-            disabled={!hasEditorContent || busy || interactionDisabled}
+            disabled={!hasEditorContent || missingReferences || busy || interactionDisabled}
             title={tr('agent.savePromptAsset')}
             aria-label={tr('agent.savePromptAsset')}
           >
@@ -1422,6 +1435,8 @@ export function AgentChatWorkspace({
               />
             </>
           )}
+          </div>
+          </Actions>
           {space && <>
             <Button type="button" variant="ghost" size="sm" className="shrink-0 gap-1.5 text-muted-foreground" aria-pressed={engineeringOpen} onClick={() => setEngineeringOpen(open => !open)} aria-label={locale === 'en' ? 'Engineering' : '工程'} title={locale === 'en' ? 'Prompt and context engineering' : '提示词工程与上下文工程'}>
               <SlidersHorizontal className="size-4" /><span className="hidden md:inline">{locale === 'en' ? 'Engineering' : '工程'}</span>

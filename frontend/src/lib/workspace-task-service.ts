@@ -48,6 +48,7 @@ export interface ImageToImageSubmitInput {
   gptImageOutputFormat?: GptImageOutputFormat;
   banana3Feature?: Banana3Feature;
   prompt: string;
+  referencePrompt?: string;
   files: { id: string; name: string; dataUrl: string; mimeType: string }[];
   gptImageMarkup?: GptImageMarkup;
   outputSize: OutputSize;
@@ -471,6 +472,7 @@ export async function submitImageToImage(
   }
 
   job.gptImageMarkup = markup;
+  job.referencePrompt = input.referencePrompt;
   job.gptImageOutputFormat = input.gptImageOutputFormat;
   job.banana3Feature = banana3Feature;
   actions.addJob(job);

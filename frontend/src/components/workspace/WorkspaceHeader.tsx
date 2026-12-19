@@ -40,11 +40,11 @@ export function WorkspaceHeader({ queueStatus, wideMode, onToggleWideMode, onOpe
         <div className="order-1 flex min-w-0 flex-1 flex-wrap items-center justify-start gap-1 sm:order-2 sm:flex-none sm:justify-end sm:gap-2">
           {queueStatus ? (
             <>
-              <span className={badge}>{t('header.concurrency', { count: queueStatus.processingCount })}</span>
+              <span className={badge}>{t('header.concurrency', { count: queueStatus.displayConcurrency })} / {queueStatus.configuredConcurrency}</span>
               {typeof queueStatus.queuedCount === 'number' && (
-                <span className={cn(badge, typeof queueStatus.maxQueueSize === 'number' && queueStatus.queuedCount >= queueStatus.maxQueueSize && 'bg-destructive/10 text-destructive')}>
+                <span className={cn(badge, queueStatus.remainingQueueSlots === 0 && 'bg-destructive/10 text-destructive')}>
                   {t('header.queued', { count: queueStatus.queuedCount })}
-                  {typeof queueStatus.maxQueueSize === 'number' && <span className="hidden sm:inline">{t('header.queuedMax', { max: queueStatus.maxQueueSize })}</span>}
+                  {typeof queueStatus.maxQueueSize === 'number' && ` / ${queueStatus.maxQueueSize}`}
                 </span>
               )}
               <span className={badge}>{t('header.queueStatus', { status: queueStatus.acceptingNewTasks ? t('common.enabled') : t('common.disabled') })}</span>

@@ -167,18 +167,24 @@ function createMediaStore({ db, getRuntimeEnv, parseIntegerEnv, createHttpError,
     return match[1].includes('..') ? null : match[1];
   }
 
-  async function validateDuration(urls, kind, label, limit) {
+  async function validateMedia(urls, field, limit) {
+    const label = field.label || field.key;
     let total = 0;
-    const find = db.prepare('SELECT file_name FROM plugin_media WHERE file_name = ? AND kind = ?');
+    const find = db.prepare('SELECT file_name, bytes FROM plugin_media WHERE file_name = ? AND kind = ?');
     for (const url of urls) {
-      const file = find.get(extractFileName(url), kind);
+      const file = find.get(extractFileName(url), field.kind);
       if (!file) throw createHttpError(400, 'MEDIA_NOT_FOUND', `请先上传有效的${label}素材`);
+      if (field.extensions && !field.extensions.includes(path.extname(file.file_name).slice(1))) {
+        throw createHttpError(400, 'INVALID_MEDIA_TYPE', `${label}仅支持 ${field.extensions.join(' / ')}`);
+      }
+      if (field.maxBytes && file.bytes > field.maxBytes) throw createHttpError(400, 'INVALID_MEDIA_SIZE', `${label}不能超过 ${field.maxBytes / 1048576} MB`);
+      if (!limit) continue;
       const seconds = await readMediaDuration(path.join(MEDIA_DIR, file.file_name)).catch(() => NaN);
       if (!Number.isFinite(seconds) || seconds < limit.minSeconds || seconds > limit.maxSeconds) {
         throw createHttpError(400, 'INVALID_MEDIA_DURATION', `${label}单段时长必须为 ${limit.minSeconds}–${limit.maxSeconds} 秒`);
       }
       total += seconds;
-      if (total > limit.maxTotalSeconds) {
+      if (limit.maxTotalSeconds !== undefined && total > limit.maxTotalSeconds) {
         throw createHttpError(400, 'INVALID_MEDIA_DURATION', `${label}总时长不能超过 ${limit.maxTotalSeconds} 秒`);
       }
     }
@@ -343,7 +349,7 @@ function createMediaStore({ db, getRuntimeEnv, parseIntegerEnv, createHttpError,
     getKindRules,
     getLimitsForClient,
     handleUpload,
-    validateDuration,
+    validateMedia,
     serveFile,
     bindToTask,
     deleteTaskMedia,
