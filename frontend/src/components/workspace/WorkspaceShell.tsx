@@ -23,6 +23,7 @@ import { useQueueStatus } from '@/hooks/useQueueStatus';
 import { useWideMode } from '@/hooks/useWideMode';
 import { useServerTaskPolling } from '@/hooks/useServerTaskPolling';
 import { useWorkspaceJobs } from '@/hooks/useWorkspaceJobs';
+import type { AgentActivity } from '@/hooks/useProjectActivity';
 import { WorkspaceHeader } from '@/components/workspace/WorkspaceHeader';
 import { WorkspaceModeTabs } from '@/components/workspace/WorkspaceModeTabs';
 import { HistoryJobList, type GenerationHistoryFilter, type HistoryClearScope } from '@/components/workspace/results/HistoryJobList';
@@ -82,6 +83,8 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
   const [canvasRequest, setCanvasRequest] = useState<{ id: string } | null>(null);
   const [activeCanvasId, setActiveCanvasId] = useState<string | null>(null);
   const [humanJob, setHumanJob] = useState<PluginJob | null>(null);
+  const [selectedHuman, setSelectedHuman] = useState<string>();
+  const [agentActivity, setAgentActivity] = useState<AgentActivity>();
   const [humanProfile, setHumanProfile] = useState<ImageAsset | null>(null);
   // Agent 使用「占满高度、内部滚动」的对话布局
   const isChatTab = activeTab === 'agent';
@@ -162,7 +165,7 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
     : activeTab === 'image-generation' ? `image:${selectedImage}`
       : activeTab === 'video-generation' ? `video:${selectedVideo}`
         : activeTab === 'canvas' ? `canvas:${activeCanvasId}`
-          : activeTab === 'digital-human' ? `digital-human:${humanJob?.id}` : '';
+          : activeTab === 'digital-human' ? `digital-human:${selectedHuman}` : '';
   const modeSwitch = space ? <SpaceModeSwitch active={activeTab} onChange={tab => {
     if (tab === activeTab) return;
     if (tab === 'image-generation') setSelectedImage(null);
@@ -392,7 +395,7 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
                 onNavigate={navigate} onGallery={promptGallery.handlePromptGalleryEntry} onNew={newConversation}
                 onSettings={openSettings}>
                 <SpaceProjects images={generationJobs} full={activeTab === 'projects'} selected={selectedProject}
-                  activeSession={activeSessionId} onSelect={openProject} onNew={newConversation}
+                  activeSession={activeSessionId} agentActivity={agentActivity} onSelect={openProject} onNew={newConversation}
                   onShowAll={() => navigate('projects')} onRemoveImage={workspace.removeJob}
                   onLeaveSession={() => handleAgentSessionChange(createDraftAgentSessionId())} />
               </SpaceNavigation>
@@ -555,6 +558,7 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
                     />}
                     <div className="flex min-w-0 flex-1 flex-col">
                       <AgentChatWorkspace
+                        onActivityChange={setAgentActivity}
                         key={activeSessionId}
                         space={space}
                         spaceModeSwitch={modeSwitch}
@@ -606,7 +610,7 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
               </TabsContent>
 
               <TabsContent value="digital-human" keepMounted className={space ? 'flex min-h-0 flex-1 flex-col' : 'min-h-0 overflow-auto'}>
-                <DigitalHumanWorkspace active={activeTab === 'digital-human'} initialJob={humanJob} initialProfile={humanProfile}
+                <DigitalHumanWorkspace active={activeTab === 'digital-human'} initialJob={humanJob} initialProfile={humanProfile} onJobChange={setSelectedHuman}
                   onConfigureCredential={() => openSettings('plugins')} showToast={showToast} />
               </TabsContent>
 

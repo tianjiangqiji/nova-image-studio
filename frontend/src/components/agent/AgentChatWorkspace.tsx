@@ -55,6 +55,7 @@ import { generateUUID } from '@/lib/uuid';
 import { prepareUploadImage, getOptimizationBadge } from '@/lib/upload-image-cache';
 import { MAX_AGENT_VIDEO_SIZE } from '@/lib/video-upload';
 import { useAgentChat, type PendingUpload, type AgentPhase } from '@/hooks/useAgentChat';
+import type { AgentActivity } from '@/hooks/useProjectActivity';
 import { MODEL_OPTIONS, type ModelId } from '@/lib/gemini-config';
 import { addTextAsset, getAssetBlob, type ImageAsset, type TextAsset } from '@/lib/asset-store';
 import type { OutputSize, AspectRatio } from '@/lib/job-store';
@@ -121,6 +122,7 @@ interface AgentParamsSettings {
 }
 
 interface AgentChatWorkspaceProps {
+  onActivityChange?: (activity: AgentActivity) => void;
   activeSessionId: string;
   space?: boolean;
   spaceModeSwitch?: ReactNode;
@@ -146,6 +148,7 @@ function phaseLabel(phase: AgentPhase): string | null {
 }
 
 export function AgentChatWorkspace({
+  onActivityChange,
   activeSessionId,
   space = false,
   spaceModeSwitch,
@@ -161,6 +164,11 @@ export function AgentChatWorkspace({
   useModelRegistrySync(); // 模型注册表更新时重渲染（MODEL_OPTIONS 就地替换，引用不变）
   const { t: tr, locale } = useI18n();
   const agent = useAgentChat(activeSessionId);
+  const processing = agent.messageActionsDisabled && agent.phase !== 'proposal';
+  const status = processing ? 'processing' : agent.error ? 'failed' : 'completed';
+  useEffect(() => {
+    onActivityChange?.({ id: activeSessionId, status });
+  }, [activeSessionId, onActivityChange, status]);
   const [uploads, setUploads] = useState<PendingUpload[]>([]);
   const [uploading, setUploading] = useState(false);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);

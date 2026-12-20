@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { useImageLazyLoad } from '@/hooks/useImageLazyLoad';
+import { useProjectActivity, type AgentActivity } from '@/hooks/useProjectActivity';
 import { deleteAgentSessionDatabase } from '@/lib/agent-context-store';
 import {
   AGENT_SESSIONS_UPDATED_EVENT, deleteAgentSession, getAgentSessionActivity,
@@ -48,7 +49,6 @@ function ProjectCover({ project, large }: { project: SpaceProject; large: boolea
   const image = project.kind === 'image' ? project.job.images?.[0] || project.job.imageData : undefined;
   const video = project.kind === 'video' || project.kind === 'digital-human' ? primaryAsset(project.job) : undefined;
   const Icon = categories[project.kind].icon;
-  const pending = 'job' in project && project.job.status !== 'completed' && project.job.status !== 'failed';
 
   useEffect(() => {
     if (!image || !isVisible) return;
@@ -77,7 +77,7 @@ function ProjectCover({ project, large }: { project: SpaceProject; large: boolea
           ? <img alt="" src={poster} onError={() => setFailed(true)} />
           : isVisible && large && !failed && video?.kind === 'video'
             ? <video muted playsInline preload="metadata" src={video.url} onError={() => setFailed(true)} />
-            : pending ? <LoaderCircle className="animate-spin" /> : <Icon />}
+            : <Icon />}
     </span>
   );
 }
@@ -125,6 +125,7 @@ type Props = {
   full: boolean;
   selected: string;
   activeSession: string | null;
+  agentActivity?: AgentActivity;
   onSelect: (project: SpaceProject) => void;
   onNew: () => void;
   onShowAll: () => void;
@@ -132,9 +133,10 @@ type Props = {
   onLeaveSession: () => Promise<void>;
 };
 
-export function SpaceProjects({ images, full, selected, activeSession, onSelect, onNew, onShowAll, onRemoveImage, onLeaveSession }: Props) {
+export function SpaceProjects({ images, full, selected, activeSession, agentActivity, onSelect, onNew, onShowAll, onRemoveImage, onLeaveSession }: Props) {
   const { t, locale } = useI18n();
   const videos = useSyncExternalStore(subscribePluginJobs, getPluginJobsSnapshot, getPluginJobsServerSnapshot);
+  const { pending, unread, markRead } = useProjectActivity(images, videos, agentActivity, selected);
   const canvases = useCanvasStore(state => state.projects);
   const [sessions, setSessions] = useState(listAgentSessions);
   const [grouped, setGrouped] = useState(() => loadJsonFromStorage<{ grouped: boolean }>(sidebarSettings).grouped ?? true);
@@ -217,9 +219,16 @@ export function SpaceProjects({ images, full, selected, activeSession, onSelect,
     const renameable = project.kind === 'canvas' || project.kind === 'agent';
     return (
       <div key={key} className={cn('space-project group', large && 'space-project-card')} data-current={key === selected}>
-        <button type="button" className="space-project-link" onClick={() => onSelect(project)} title={project.title}>
-          <ProjectCover project={project} large={large} />
-          <span className="block min-w-0 flex-1 truncate">{project.title}</span>
+        <button type="button" className="space-project-link" onClick={() => { markRead(key); onSelect(project); }} title={project.title}>
+          {pending.has(key) ? (
+            <span className={cn('space-cover', large && 'space-cover-large')} role="status" aria-label={locale === 'en' ? 'Generating' : '生成中'}>
+              <LoaderCircle className="animate-spin text-primary" />
+            </span>
+          ) : <ProjectCover project={project} large={large} />}
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="truncate">{project.title}</span>
+            {unread.has(key) && <span role="img" aria-label={locale === 'en' ? 'Unread' : '未读'} className="size-2 shrink-0 rounded-full bg-destructive" />}
+          </span>
           {large && (
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
               {t(categories[project.kind].name)}

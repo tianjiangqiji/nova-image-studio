@@ -35,6 +35,7 @@ import styles from './digital-human-workspace.module.css';
 export interface DigitalHumanWorkspaceProps {
   active: boolean;
   initialJob?: PluginJob | null;
+  onJobChange?: (id: string | undefined) => void;
   initialProfile?: ImageAsset | null;
   onConfigureCredential: () => void;
   showToast: (message: string, type: 'success' | 'error' | 'info') => void;
@@ -88,7 +89,7 @@ function preferredVariant(plugin: VideoInstalledPlugin, variants: DigitalHumanVa
   return choices.find(variant => variant.facets.resolution === '720P') ?? choices[0];
 }
 
-export function DigitalHumanWorkspace({ active, initialJob = null, initialProfile = null, onConfigureCredential, showToast }: DigitalHumanWorkspaceProps) {
+export function DigitalHumanWorkspace({ active, initialJob = null, initialProfile = null, onJobChange, onConfigureCredential, showToast }: DigitalHumanWorkspaceProps) {
   const { locale } = useI18n();
   const line = (zh: string, en: string) => digitalHumanText(zh, en, locale);
   const registry = useSyncExternalStore(subscribePluginRegistry, getPluginRegistrySnapshot, getPluginRegistryServerSnapshot);
@@ -167,6 +168,7 @@ export function DigitalHumanWorkspace({ active, initialJob = null, initialProfil
   const currency = plugin && variant ? findModel(plugin, variant.model)?.price?.currency ?? 'CNY' : 'CNY';
   const histories = jobs.filter(job => job.digitalHuman || job.modelLabel?.startsWith('数字人 ·'));
   const currentJob = histories.find(job => job.id === jobId) ?? histories[0];
+  useEffect(() => { onJobChange?.(currentJob?.id); }, [currentJob?.id, onJobChange]);
   const output = currentJob && primaryAsset(currentJob);
   const localAssetId = currentJob?.digitalHuman?.localAssetId;
   const localVideo = localPreview?.assetId === localAssetId ? localPreview?.url ?? '' : '';
