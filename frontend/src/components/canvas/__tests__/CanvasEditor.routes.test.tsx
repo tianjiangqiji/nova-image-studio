@@ -446,7 +446,7 @@ describe("CanvasEditor prompt routes", () => {
       render(<CanvasEditor projectId={project.id} onBack={() => undefined} onRequireApiKey={() => undefined} showToast={() => undefined} />);
       await waitFor(() => {
         const resultNode = useCanvasStore.getState().openProject(project.id)?.nodes.find((node) => node.id === "result-1");
-        expect(checkExistingTaskMock).toHaveBeenCalledWith("task-1", 1);
+        expect(checkExistingTaskMock).toHaveBeenCalledWith("task-1", 1, expect.objectContaining({ signal: expect.any(AbortSignal) }));
         expect(resultNode?.metadata).toEqual(expect.objectContaining({ storageKey: "image:1", resultCacheStatus: "cached" }));
       });
     } finally {

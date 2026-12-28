@@ -25,7 +25,7 @@ export enum CanvasNodeType {
   LayoutCard = "layoutCard",
 }
 
-export type CanvasNodeStatus = "idle" | "success" | "loading" | "uploading" | "submitting" | "queued" | "processing" | "error";
+export type CanvasNodeStatus = "idle" | "success" | "loading" | "uploading" | "submitting" | "queued" | "processing" | "retrieving" | "error";
 export type CanvasInteractionMode = "select" | "pan";
 /** 生成模式：图像走宿主任务队列；视频走插件任务链路（素材上传 + 插件任务轮询），由已安装的视频插件驱动。 */
 export type CanvasGenerationMode = "image" | "video";

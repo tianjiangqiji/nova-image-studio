@@ -258,21 +258,72 @@ function ImageNodeBody({
   onOpenImage?: (node: CanvasNodeData) => void;
 }) {
   const [refreshingCache, setRefreshingCache] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string>();
   const fallbackContent = data.metadata?.content;
   // 不渲染刷新后失效的 blob: URL（避免 ERR_FILE_NOT_FOUND）；由上层 imageUrl（storageKey 解析）提供有效地址
   const url = imageUrl || (fallbackContent && !fallbackContent.startsWith("blob:") ? fallbackContent : undefined);
-  const isGenerating = status === "submitting" || status === "queued" || status === "processing";
+  const hasImageLoadError = Boolean(url && failedUrl === url);
+  const hasPendingCache = Boolean(
+    data.metadata?.generationTaskId
+    && (data.metadata?.resultCacheStatus === "pending" || data.metadata?.resultCacheStatus === "failed"),
+  );
+  // 兼容旧持久化脏状态：completed（尚无可用图片）视为取回中，排队中视为生成中
+  const isGenerating =
+    status === "submitting"
+    || status === "queued"
+    || status === "排队中"
+    || status === "processing"
+    || status === "retrieving"
+    || (status === "completed" && !url);
   const isError = status === "error";
+  const needsRecovery = Boolean(
+    !isGenerating
+    && !isError
+    && data.metadata?.generationTaskId
+    && (hasPendingCache || (!url && (status === "success" || status === "completed"))),
+  );
 
   return (
     <div className="relative h-full w-full">
       {/* 有图片时显示图片 */}
-      {url && (
-        <img src={url} alt={data.title} className="h-full w-full object-contain" draggable={false} onDoubleClick={() => onOpenImage?.(data)} />
+      {url && !hasImageLoadError && (
+        <img
+          src={url}
+          alt={data.title}
+          className="h-full w-full object-contain"
+          draggable={false}
+          onError={() => setFailedUrl(url)}
+          onDoubleClick={() => onOpenImage?.(data)}
+        />
       )}
 
-      {/* 空状态：无图片且不在生成中 */}
-      {!url && !isGenerating && !isError && (
+      {/* 结果已生成但当前无法显示（待取回 / 远端地址暂不可用）：不要误显示为空节点 */}
+      {(!url || hasImageLoadError) && needsRecovery && (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
+          <AlertCircle className="size-6 text-amber-600" />
+          <span className="line-clamp-3 text-xs text-foreground">
+            {data.metadata?.resultCacheError || translate("canvas.origUnavailableError")}
+          </span>
+          {onRefreshProgress && (
+            <button
+              type="button"
+              disabled={refreshingCache}
+              className="mt-1 inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => {
+                setFailedUrl(undefined);
+                setRefreshingCache(true);
+                void Promise.resolve(onRefreshProgress(data)).finally(() => setRefreshingCache(false));
+              }}
+            >
+              <RefreshCw className={cn("size-3.5", refreshingCache && "animate-spin")} />
+              {translate("canvas.refetchShort")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 空状态：无图片且不在生成/待取回中 */}
+      {!url && !isGenerating && !isError && !needsRecovery && (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground" data-canvas-no-zoom>
           <Images className="size-6 opacity-70" />
           <p className="max-w-[15rem] text-[11px] leading-snug">{translate("canvas.emptyImageNodeHint")}</p>
@@ -298,11 +349,11 @@ function ImageNodeBody({
         </div>
       )}
 
-      {/* 生成中 overlay（覆盖在图片上方，图片可能已有一部分） */}
+      {/* 生成中 / 取回中 overlay（覆盖在图片上方，图片可能已有一部分） */}
       {isGenerating && <NodeProgressOverlay data={data} status={status} onRefreshProgress={onRefreshProgress} />}
 
       {/* 存素材按钮（仅在有图片且非生成中时显示） */}
-      {url && !isGenerating && onSaveToAssets && (
+      {url && !hasImageLoadError && !isGenerating && onSaveToAssets && (
         <button
           type="button"
           data-canvas-no-zoom
@@ -316,26 +367,28 @@ function ImageNodeBody({
         </button>
       )}
 
-      {url && !isGenerating && data.metadata?.generationTaskId && (data.metadata?.resultCacheStatus === "pending" || data.metadata?.resultCacheStatus === "failed") && onRefreshProgress && (
+      {url && !hasImageLoadError && !isGenerating && hasPendingCache && onRefreshProgress && (
         <button
           type="button"
           data-canvas-no-zoom
           aria-label={translate("canvas.refetchOrigAria")}
           title={data.metadata?.resultCacheError || translate("canvas.refetchOrigTitle")}
           disabled={refreshingCache}
-          className="absolute right-1.5 bottom-1.5 grid size-7 place-items-center rounded-md bg-amber-600/90 text-white shadow-sm transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-md bg-amber-600/90 px-2 py-1 text-[10px] font-medium text-white shadow-sm transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => {
+            setFailedUrl(undefined);
             setRefreshingCache(true);
             void Promise.resolve(onRefreshProgress(data)).finally(() => setRefreshingCache(false));
           }}
         >
-          <RefreshCw className={cn("size-3.5", refreshingCache && "animate-spin")} />
+          <RefreshCw className={cn("size-3", refreshingCache && "animate-spin")} />
+          {translate("canvas.refetchShort")}
         </button>
       )}
 
       {/* 图片信息（尺寸/大小） */}
-      {url && !isGenerating && showImageInfo && (data.metadata?.naturalWidth || data.metadata?.bytes) && (
+      {url && !hasImageLoadError && !isGenerating && showImageInfo && (data.metadata?.naturalWidth || data.metadata?.bytes) && (
         <div className="pointer-events-none absolute bottom-1 left-1 rounded bg-black/55 px-1.5 py-0.5 text-[10px] text-white">
           {data.metadata?.naturalWidth ? `${data.metadata.naturalWidth}×${data.metadata.naturalHeight}` : ""} {data.metadata?.bytes ? formatBytes(data.metadata.bytes) : ""}
         </div>

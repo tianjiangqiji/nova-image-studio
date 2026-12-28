@@ -334,6 +334,12 @@ function storedToMetadata(stored: UploadedImage | CanvasGeneratedImage, extra?: 
   };
 }
 
+function hasValidLocalImage(node: CanvasNodeData): boolean {
+  if (node.metadata?.storageKey) return true;
+  const content = node.metadata?.content;
+  return Boolean(content && !content.startsWith("blob:"));
+}
+
 async function importPromptGalleryImage(url: string, promptContent: string) {
   try {
     const response = await fetch(url);
@@ -455,8 +461,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   const uploadTargetRef = useRef<string | null>(null);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const mediaUploadTargetRef = useRef<{ nodeId: string; kind: MediaKind } | null>(null);
-  /** 已尝试解析过的 storageKey，避免文件缺失时反复重试 */
-  const resolvedStorageKeysRef = useRef<Set<string>>(new Set());
+  /** 正在解析中 / 确认缺失的 storageKey，避免并发渲染竞态吞掉 URL，也避免缺文件死循环重试 */
+  const inFlightStorageKeysRef = useRef<Set<string>>(new Set());
+  const failedStorageKeysRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const interaction = useRef<
     | { kind: "drag"; startX: number; startY: number; origin: Map<string, Position> }
     | { kind: "connect"; handle: ConnectionHandle }
@@ -506,28 +520,48 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   useEffect(() => {
     const missing = nodes.filter((node) => {
       const key = node.metadata?.storageKey;
-      return key && !imageUrls[key] && !resolvedStorageKeysRef.current.has(key);
+      return key && !imageUrls[key] && !inFlightStorageKeysRef.current.has(key) && !failedStorageKeysRef.current.has(key);
     });
     if (!missing.length) return;
-    // 先登记「已尝试」：blob 已丢（导入缺文件 / 清过 IndexedDB）时解析结果为空，
-    // 不做标记会让本 effect 每次渲染都重试并写回新对象，陷入渲染循环
-    for (const node of missing) resolvedStorageKeysRef.current.add(node.metadata!.storageKey!);
+    const uniqueKeys = Array.from(new Set(missing.map((node) => node.metadata!.storageKey!)));
+    for (const key of uniqueKeys) inFlightStorageKeysRef.current.add(key);
+    const keyToFallback = new Map<string, string>();
+    for (const node of missing) {
+      const key = node.metadata!.storageKey!;
+      if (keyToFallback.has(key)) continue;
+      // 持久化的 blob: URL 刷新后已失效，不能作为兜底（否则写回后仍 404）；优先从 IndexedDB 重建
+      const content = node.metadata?.content;
+      keyToFallback.set(key, content && !content.startsWith("blob:") ? content : "");
+    }
     void Promise.all(
-      missing.map(async (node) => {
-        const key = node.metadata!.storageKey!;
-        // 持久化的 blob: URL 刷新后已失效，不能作为兜底（否则写回后仍 404）；优先从 IndexedDB 重建
-        const content = node.metadata?.content;
-        const fallback = content && !content.startsWith("blob:") ? content : "";
-        const url = isMediaStorageKey(key) ? await resolveMediaUrl(key) : await resolveImageUrl(key, fallback);
-        return [key, url] as const;
+      uniqueKeys.map(async (key) => {
+        const fallback = keyToFallback.get(key) ?? "";
+        try {
+          const url = isMediaStorageKey(key) ? await resolveMediaUrl(key) : await resolveImageUrl(key, fallback);
+          return [key, url] as const;
+        } catch {
+          return [key, fallback] as const;
+        }
       }),
     ).then((entries) => {
+      for (const [key, url] of entries) {
+        inFlightStorageKeysRef.current.delete(key);
+        if (!url) failedStorageKeysRef.current.add(key);
+        else failedStorageKeysRef.current.delete(key);
+      }
+      if (!mountedRef.current) return;
       const resolved = entries.filter(([, url]) => Boolean(url));
       if (!resolved.length) return;
       setImageUrls((prev) => {
+        let changed = false;
         const next = { ...prev };
-        for (const [key, url] of resolved) next[key] = url;
-        return next;
+        for (const [key, url] of resolved) {
+          if (next[key] !== url) {
+            next[key] = url;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
       });
     });
   }, [nodes, imageUrls]);
@@ -1597,10 +1631,73 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     [busyNodeIds, collectVideoMediaSlots, connections, createVideoNode, effectiveVideoConfig, nodes, pushHistory, showToast, startVideoNodeGeneration, tr, validateVideoSubmission],
   );
 
-  const applyGeneratedImages = useCallback((nodeId: string, images: CanvasGeneratedImage[], options?: { prompt?: string; sourceNodeId?: string }) => {
+  const applyGeneratedImages = useCallback((nodeId: string, images: CanvasGeneratedImage[], options?: { prompt?: string; sourceNodeId?: string; updateExistingOnly?: boolean }) => {
     const first = images[0];
     if (!first) return;
-    const baseNode = latestNodesRef.current.find((item) => item.id === nodeId);
+    const currentNodes = latestNodesRef.current;
+    const baseNode = currentNodes.find((item) => item.id === nodeId);
+    const taskId = baseNode?.metadata?.generationTaskId;
+    // 同步登记本地 objectURL，避免 storageKey 异步解析前闪退成空节点
+    const resolvedPairs = images.flatMap((img) => (img.storageKey && img.url ? [[img.storageKey, img.url] as const] : []));
+    if (resolvedPairs.length > 0) {
+      for (const [key] of resolvedPairs) failedStorageKeysRef.current.delete(key);
+      setImageUrls((prev) => {
+        const next = { ...prev };
+        for (const [key, url] of resolvedPairs) next[key] = url;
+        return next;
+      });
+    }
+
+    const isCacheRecovery = Boolean(
+      options?.updateExistingOnly
+      || baseNode?.metadata?.resultCacheStatus === "pending"
+      || baseNode?.metadata?.resultCacheStatus === "failed",
+    );
+
+    if (isCacheRecovery) {
+      const sameTaskNodes = taskId
+        ? currentNodes.filter((item) => item.type === CanvasNodeType.Image && item.metadata?.generationTaskId === taskId)
+        : baseNode
+          ? [baseNode]
+          : [];
+      const updates = new Map<string, CanvasGeneratedImage>();
+      const usedTargetIds = new Set<string>();
+      for (const img of images) {
+        const targetKey = img.sourceUrl ?? img.remoteUrl;
+        const matched = targetKey
+          ? sameTaskNodes.find((item) => !usedTargetIds.has(item.id) && item.metadata?.resultRemoteUrl === targetKey)
+          : undefined;
+        if (matched) {
+          updates.set(matched.id, img);
+          usedTargetIds.add(matched.id);
+        }
+      }
+      if (updates.size === 0 && baseNode) {
+        updates.set(baseNode.id, first);
+      } else if (baseNode && !updates.has(baseNode.id) && images.length === 1) {
+        updates.set(baseNode.id, first);
+      }
+      if (updates.size === 0) return;
+      setNodes((prev) => prev.map((node) => {
+        const img = updates.get(node.id);
+        if (!img) return node;
+        const size = fitNodeSize(img.width, img.height, 360, 360);
+        return {
+          ...node,
+          width: size.width,
+          height: size.height,
+          metadata: {
+            ...node.metadata,
+            ...storedToMetadata(img, { prompt: options?.prompt ?? node.metadata?.prompt }),
+            errorDetails: undefined,
+            generationTaskId: node.metadata?.generationTaskId,
+            generationStartedAt: node.metadata?.generationStartedAt,
+          },
+        };
+      }));
+      return;
+    }
+
     const firstSize = fitNodeSize(first.width, first.height, 360, 360);
     const upstreamSourceId = options?.sourceNodeId
       || latestConnectionsRef.current.find((conn) => conn.toNodeId === nodeId)?.fromNodeId
@@ -1641,6 +1738,7 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           metadata: {
             ...node.metadata,
             ...storedToMetadata(first, { prompt: options?.prompt ?? node.metadata?.prompt }),
+            errorDetails: undefined,
             generationTaskId: node.metadata?.generationTaskId,
             generationStartedAt: node.metadata?.generationStartedAt,
           },
@@ -1658,11 +1756,28 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     async (nodeId: string, promptText: string, referenceImages: ReferenceImage[], genConfig: CanvasGenerationConfig, sourceNodeId: string) => {
       // 取消该节点之前的任务（如有）
       activeGenerationsRef.current.get(nodeId)?.abort();
+      const previousTaskId = latestNodesRef.current.find((node) => node.id === nodeId)?.metadata?.generationTaskId;
+      if (previousTaskId) {
+        resultCacheRetriesRef.current.get(previousTaskId)?.abort();
+        resultCacheRetriesRef.current.delete(previousTaskId);
+      }
       const controller = new AbortController();
       activeGenerationsRef.current.set(nodeId, controller);
 
       // 立即标记节点为提交中状态（同步，确保 UI 即时更新）
-      setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "submitting", errorDetails: undefined, generationTaskId: undefined, generationStartedAt: Date.now() } } : node)));
+      setNodes((prev) => prev.map((node) => (node.id === nodeId ? {
+        ...node,
+        metadata: {
+          ...node.metadata,
+          status: "submitting",
+          errorDetails: undefined,
+          resultCacheStatus: undefined,
+          resultRemoteUrl: undefined,
+          resultCacheError: undefined,
+          generationTaskId: undefined,
+          generationStartedAt: Date.now(),
+        },
+      } : node)));
       setBusy(sourceNodeId, true);
 
       try {
@@ -1672,12 +1787,14 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
 
         const images = await pollNodeTask(taskId, (taskStatus) => {
           if (controller.signal.aborted) return;
-          setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: taskStatus as CanvasNodeMetadata["status"] } } : node)));
+          setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: taskStatus } } : node)));
         }, controller.signal);
 
         if (controller.signal.aborted) return;
         if (images.length > 0) {
           applyGeneratedImages(nodeId, images, { prompt: promptText, sourceNodeId });
+        } else {
+          setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "error", errorDetails: tr("canvas.emptyResultError") } } : node)));
         }
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -1689,34 +1806,28 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: "error", errorDetails: message } } : node)));
         }
       } finally {
-        activeGenerationsRef.current.delete(nodeId);
-        // 检查该编排节点是否还有其他活跃子任务
+        if (activeGenerationsRef.current.get(nodeId) === controller) {
+          activeGenerationsRef.current.delete(nodeId);
+        }
+        // 检查该编排节点是否还有其他活跃子任务（读取 latestConnectionsRef 避免闭包过期）
+        const siblingTargetIds = new Set(
+          sourceNodeId
+            ? latestConnectionsRef.current.filter((conn) => conn.fromNodeId === sourceNodeId).map((conn) => conn.toNodeId)
+            : [],
+        );
         let hasActive = false;
         for (const key of activeGenerationsRef.current.keys()) {
           if (key === nodeId) continue;
-          const n = nodes.find((item) => item.id === key);
-          if (n && n.metadata?.generationStartedAt) { hasActive = true; break; }
+          if (sourceNodeId ? siblingTargetIds.has(key) : latestNodesRef.current.some((item) => item.id === key && item.metadata?.generationStartedAt)) {
+            hasActive = true;
+            break;
+          }
         }
         if (!hasActive) setBusy(sourceNodeId, false);
       }
     },
-    [applyGeneratedImages, nodes, onRequireApiKey, setBusy, tr],
+    [applyGeneratedImages, onRequireApiKey, setBusy, tr],
   );
-
-  const applyGeneratedImage = useCallback((nodeId: string, image: CanvasGeneratedImage, prompt?: string) => {
-    const size = fitNodeSize(image.width, image.height, 360, 360);
-    patchNode(nodeId, (node) => ({
-      ...node,
-      width: size.width,
-      height: size.height,
-      metadata: {
-        ...node.metadata,
-        ...storedToMetadata(image, { prompt: prompt ?? node.metadata?.prompt }),
-        generationTaskId: node.metadata?.generationTaskId,
-        generationStartedAt: node.metadata?.generationStartedAt,
-      },
-    }));
-  }, [patchNode]);
 
   const runGeneration = useCallback(
     async (sourceNode: CanvasNodeData, confirmedVideo = false) => {
@@ -1892,21 +2003,46 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           return;
         }
 
-        const result = await checkExistingTask(taskId);
-        if (result.status === "completed" && result.images?.length) {
-          const image = result.images[0];
+        const isPendingRetry = node.metadata?.resultCacheStatus === "pending" || node.metadata?.resultCacheStatus === "failed";
+        const result = await checkExistingTask(taskId, 3, {
+          onStatus: isPendingRetry ? undefined : (taskStatus) => {
+            if (!mountedRef.current) return;
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: taskStatus } }));
+          },
+        });
+        if (!mountedRef.current) return;
+        if (result.status === "completed") {
           activeGenerationsRef.current.get(node.id)?.abort();
           activeGenerationsRef.current.delete(node.id);
-          applyGeneratedImages(node.id, result.images);
-          showToast(image.cacheStatus === "cached" ? tr("canvas.fetchedResultToast") : tr("canvas.origUnavailableRetrying"), image.cacheStatus === "cached" ? "success" : "info");
+          if (result.images?.length) {
+            const allCached = result.images.every((item) => item.cacheStatus === "cached");
+            if (allCached) {
+              resultCacheRetriesRef.current.get(taskId)?.abort();
+              resultCacheRetriesRef.current.delete(taskId);
+            }
+            applyGeneratedImages(node.id, result.images, { updateExistingOnly: isPendingRetry });
+            showToast(allCached ? tr("canvas.fetchedResultToast") : tr("canvas.origUnavailableRetrying"), allCached ? "success" : "info");
+            return;
+          }
+          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || tr("canvas.emptyResultError") } }));
+          showToast(result.error || tr("canvas.emptyResultError"), "error");
           return;
         }
         if (result.status === "failed" || result.status === "expired") {
-          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || tr("canvas.genFailed") } }));
-          showToast(tr("canvas.taskFailedToast"), "error");
+          activeGenerationsRef.current.get(node.id)?.abort();
+          activeGenerationsRef.current.delete(node.id);
+          resultCacheRetriesRef.current.get(taskId)?.abort();
+          resultCacheRetriesRef.current.delete(taskId);
+          if (isPendingRetry) {
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, resultCacheStatus: "failed", resultCacheError: result.error || tr("canvas.origUnavailableError") } }));
+          } else {
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || tr("canvas.genFailed") } }));
+          }
+          showToast(result.error || tr("canvas.taskFailedToast"), "error");
           return;
         }
-        patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: result.status as CanvasNodeMetadata["status"] } }));
+        const nextStatus = result.status;
+        patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: nextStatus } }));
         showToast(tr("canvas.fetchedProgressToast"), "info");
       } catch {
         showToast(tr("canvas.fetchProgressFailedToast"), "error");
@@ -1915,72 +2051,101 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     [applyGeneratedImages, patchNode, showToast, tr],
   );
 
-  // 已完成任务的图片缓存失败时，在后台按递增间隔继续取回；刷新页面后 pending 节点也会进入这里。
-  useEffect(() => {
-    const pendingNodes = nodes.filter((node) =>
-      node.type === CanvasNodeType.Image
-      && node.metadata?.generationTaskId
-      && node.metadata?.status === "success"
-      && node.metadata?.resultCacheStatus === "pending",
-    );
-    const pendingIds = new Set(pendingNodes.map((node) => node.id));
+  // 已完成任务的图片缓存失败时，在后台按 taskId 去重并按递增间隔继续取回；刷新页面后 pending 节点也会进入这里。
+  const pendingCacheTasksKey = useMemo(() => {
+    const taskLeadIds = new Map<string, string>();
+    for (const node of nodes) {
+      if (node.type !== CanvasNodeType.Image) continue;
+      const taskId = node.metadata?.generationTaskId;
+      const cacheStatus = node.metadata?.resultCacheStatus;
+      if (taskId && (cacheStatus === "pending" || cacheStatus === "failed") && !taskLeadIds.has(taskId)) {
+        taskLeadIds.set(taskId, node.id);
+      }
+    }
+    return Array.from(taskLeadIds, ([taskId, nodeId]) => `${taskId}:${nodeId}`).join("|");
+  }, [nodes]);
 
-    for (const [nodeId, controller] of resultCacheRetriesRef.current) {
-      if (!pendingIds.has(nodeId)) {
-        controller.abort();
-        resultCacheRetriesRef.current.delete(nodeId);
+  useEffect(() => {
+    const activeTasks = new Map<string, string>();
+    if (pendingCacheTasksKey) {
+      for (const entry of pendingCacheTasksKey.split("|")) {
+        const sep = entry.indexOf(":");
+        if (sep > 0) activeTasks.set(entry.slice(0, sep), entry.slice(sep + 1));
       }
     }
 
-    for (const node of pendingNodes) {
-      if (resultCacheRetriesRef.current.has(node.id)) continue;
-      const taskId = node.metadata!.generationTaskId!;
+    for (const [taskId, controller] of resultCacheRetriesRef.current) {
+      if (!activeTasks.has(taskId)) {
+        controller.abort();
+        resultCacheRetriesRef.current.delete(taskId);
+      }
+    }
+
+    for (const [taskId, leadNodeId] of activeTasks) {
+      if (resultCacheRetriesRef.current.has(taskId)) continue;
+      if (activeGenerationsRef.current.has(leadNodeId)) continue;
       const controller = new AbortController();
-      resultCacheRetriesRef.current.set(node.id, controller);
+      resultCacheRetriesRef.current.set(taskId, controller);
 
       void (async () => {
         try {
           for (const retryDelay of RESULT_CACHE_RETRY_DELAYS) {
             await waitForResultCacheRetry(retryDelay, controller.signal);
-            const result = await checkExistingTask(taskId, 1);
+            const result = await checkExistingTask(taskId, 1, { signal: controller.signal });
             if (controller.signal.aborted) return;
             if (result.status === "completed" && result.images?.length) {
-              const image = result.images[0];
-              applyGeneratedImage(node.id, image);
-              if (image.cacheStatus === "cached") return;
+              applyGeneratedImages(leadNodeId, result.images, { updateExistingOnly: true });
+              if (result.images.every((item) => item.cacheStatus === "cached")) return;
               continue;
             }
             if (result.status === "failed" || result.status === "expired") {
-              patchNode(node.id, (current) => ({
-                ...current,
-                metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: result.error || t("canvas.origUnavailableError") },
-              }));
+              setNodes((prev) => prev.map((current) => (
+                current.type === CanvasNodeType.Image
+                && current.metadata?.generationTaskId === taskId
+                && (current.metadata?.resultCacheStatus === "pending" || current.metadata?.resultCacheStatus === "failed")
+                  ? { ...current, metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: result.error || t("canvas.origUnavailableError") } }
+                  : current
+              )));
               return;
             }
           }
-          patchNode(node.id, (current) => ({
-            ...current,
-            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: current.metadata?.resultCacheError || t("canvas.autoFetchFailed") },
-          }));
+          setNodes((prev) => prev.map((current) => (
+            current.type === CanvasNodeType.Image
+            && current.metadata?.generationTaskId === taskId
+            && current.metadata?.resultCacheStatus === "pending"
+              ? { ...current, metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: current.metadata?.resultCacheError || t("canvas.autoFetchFailed") } }
+              : current
+          )));
         } catch (error) {
           if (controller.signal.aborted) return;
-          patchNode(node.id, (current) => ({
-            ...current,
-            metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: error instanceof Error ? error.message : t("canvas.autoFetchFailed") },
-          }));
+          setNodes((prev) => prev.map((current) => (
+            current.type === CanvasNodeType.Image
+            && current.metadata?.generationTaskId === taskId
+            && current.metadata?.resultCacheStatus === "pending"
+              ? { ...current, metadata: { ...current.metadata, resultCacheStatus: "failed", resultCacheError: error instanceof Error ? error.message : t("canvas.autoFetchFailed") } }
+              : current
+          )));
         } finally {
-          resultCacheRetriesRef.current.delete(node.id);
+          if (resultCacheRetriesRef.current.get(taskId) === controller) {
+            resultCacheRetriesRef.current.delete(taskId);
+          }
         }
       })();
     }
-  }, [applyGeneratedImage, nodes, patchNode]);
+  }, [applyGeneratedImages, pendingCacheTasksKey]);
 
-  useEffect(() => () => {
-    for (const controller of resultCacheRetriesRef.current.values()) controller.abort();
-    resultCacheRetriesRef.current.clear();
+  useEffect(() => {
+    const activeGenerations = activeGenerationsRef.current;
+    const resultCacheRetries = resultCacheRetriesRef.current;
+    return () => {
+      for (const controller of activeGenerations.values()) controller.abort();
+      activeGenerations.clear();
+      for (const controller of resultCacheRetries.values()) controller.abort();
+      resultCacheRetries.clear();
+    };
   }, []);
 
-  // 刷新页面后恢复进行中的生成任务（检查已有 taskId 的状态）
+  // 刷新页面后恢复进行中 / 取回中的生成任务（含兼容旧版遗留的 "排队中" 与无图 "completed" 脏状态）
   useEffect(() => {
     // 视频节点卡在上传阶段（无 taskId）：素材 File 只在内存里，刷新后已丢，只能置错让用户重新提交
     for (const node of nodes) {
@@ -1990,12 +2155,16 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
     }
 
     const activeNodes = nodes.filter((node) => {
-      const s = node.metadata?.status;
-      return node.metadata?.generationTaskId && (s === "submitting" || s === "queued" || s === "processing");
+      const s = node.metadata?.status as string | undefined;
+      if (!node.metadata?.generationTaskId) return false;
+      if (s === "submitting" || s === "queued" || s === "排队中" || s === "processing" || s === "retrieving") return true;
+      if (node.type === CanvasNodeType.Image && s === "completed" && !hasValidLocalImage(node)) return true;
+      return false;
     });
     if (!activeNodes.length) return;
 
     for (const node of activeNodes) {
+      if (activeGenerationsRef.current.has(node.id)) continue;
       const taskId = node.metadata!.generationTaskId!;
       const controller = new AbortController();
       activeGenerationsRef.current.set(node.id, controller);
@@ -2030,7 +2199,9 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
             if (controller.signal.aborted) return;
             patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.recoverStateFailed") } }));
           } finally {
-            activeGenerationsRef.current.delete(node.id);
+            if (activeGenerationsRef.current.get(node.id) === controller) {
+              activeGenerationsRef.current.delete(node.id);
+            }
           }
         })();
         continue;
@@ -2039,11 +2210,21 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
       void (async () => {
         try {
           // 先检查当前状态
-          const result = await checkExistingTask(taskId);
+          const result = await checkExistingTask(taskId, 3, {
+            signal: controller.signal,
+            onStatus: (taskStatus) => {
+              if (controller.signal.aborted) return;
+              patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: taskStatus } }));
+            },
+          });
           if (controller.signal.aborted) return;
 
-          if (result.status === "completed" && result.images?.length) {
-            applyGeneratedImages(node.id, result.images);
+          if (result.status === "completed") {
+            if (result.images?.length) {
+              applyGeneratedImages(node.id, result.images);
+              return;
+            }
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: result.error || t("canvas.emptyResultError") } }));
             return;
           }
           if (result.status === "failed" || result.status === "expired") {
@@ -2052,19 +2233,26 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
           }
 
           // 仍在进行中 → 继续轮询
-          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: result.status as CanvasNodeMetadata["status"] } }));
+          const nextStatus = result.status;
+          patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: nextStatus } }));
           const images = await pollNodeTask(taskId, (taskStatus) => {
             if (controller.signal.aborted) return;
-            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: taskStatus as CanvasNodeMetadata["status"] } }));
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: taskStatus } }));
           }, controller.signal);
 
           if (controller.signal.aborted) return;
-          if (images.length > 0) applyGeneratedImages(node.id, images);
+          if (images.length > 0) {
+            applyGeneratedImages(node.id, images);
+          } else {
+            patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.emptyResultError") } }));
+          }
         } catch {
           if (controller.signal.aborted) return;
           patchNode(node.id, (n) => ({ ...n, metadata: { ...n.metadata, status: "error", errorDetails: t("canvas.recoverStateFailed") } }));
         } finally {
-          activeGenerationsRef.current.delete(node.id);
+          if (activeGenerationsRef.current.get(node.id) === controller) {
+            activeGenerationsRef.current.delete(node.id);
+          }
         }
       })();
     }

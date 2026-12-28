@@ -5,7 +5,7 @@
  * 仅使用 host 的 nova-task-client（createNovaTask / getNovaTask / ackNovaTask）。
  * 视频/音频不在范围内；图生图无 mask（队列不支持）。
  */
-import { ackNovaTask, createNovaTask, getNovaTask, resolveImageTaskProvider, type NovaTaskResponse, type NovaTaskStatus, type ImageReference } from "@/lib/ccode-task-client";
+import { ackNovaTask, createNovaTask, getNovaTask, resolveImageTaskProvider, type NovaTaskStatus, type ImageReference } from "@/lib/ccode-task-client";
 import type { ModelId } from "@/lib/gemini-config";
 import { fetchImageAsBlob } from "@/lib/image-downloader";
 import {
@@ -25,6 +25,8 @@ import { t } from "@/lib/i18n";
 
 export type { CanvasGenerationConfig };
 
+export type CanvasImageTaskProgressStatus = "queued" | "processing" | "retrieving";
+
 export type CanvasGeneratedImage = {
   storageKey?: string;
   url: string;
@@ -33,9 +35,24 @@ export type CanvasGeneratedImage = {
   mimeType: string;
   bytes: number;
   cacheStatus: "cached" | "pending";
+  /** 仅用于内存匹配已有待取回节点（不随节点持久化）。 */
+  sourceUrl?: string;
   remoteUrl?: string;
   cacheError?: string;
 };
+
+export type CheckExistingTaskOptions = {
+  signal?: AbortSignal;
+  onStatus?: (status: CanvasImageTaskProgressStatus) => void;
+};
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+}
+
+function normalizeImageTaskStatus(status: NovaTaskStatus): "queued" | "processing" | "completed" | "failed" | "expired" {
+  return status === "排队中" ? "queued" : status;
+}
 
 export class CanvasApiKeyMissingError extends Error {
   constructor() {
@@ -117,25 +134,32 @@ export async function submitNodeGeneration(args: {
   return taskId;
 }
 
-/** 轮询单个任务直到终态；通过 onStatus 回调实时通知调用方。 */
+/** 轮询单个任务直到终态；通过 onStatus 回调实时通知调用方（不会透传未归一化的排队中/completed/failed/expired）。 */
 export async function pollNodeTask(
   taskId: string,
-  onStatus: (status: NovaTaskStatus) => void,
+  onStatus: (status: CanvasImageTaskProgressStatus) => void,
   signal?: AbortSignal,
 ): Promise<CanvasGeneratedImage[]> {
   const deadline = Date.now() + MAX_WAIT_MS;
   for (;;) {
-    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    throwIfAborted(signal);
     const task = await getNovaTask(taskId);
-    onStatus(task.status);
-    if (task.status === "completed" || task.status === "failed" || task.status === "expired") {
+    throwIfAborted(signal);
+    const status = normalizeImageTaskStatus(task.status);
+    if (status === "queued" || status === "processing") {
+      onStatus(status);
+    } else if (status === "completed") {
       const images = task.result?.images || [];
-      if (task.status !== "completed" || images.length === 0) {
-        throw new Error(task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")));
+      if (images.length === 0) {
+        throw new Error(task.error || t("canvas.emptyResultError"));
       }
-      const stored = await Promise.all(images.map((image) => storeResultImage(image)));
+      onStatus("retrieving");
+      const stored = await Promise.all(images.map((image) => storeResultImage(image, 3)));
+      throwIfAborted(signal);
       if (stored.every((item) => item.cacheStatus === "cached")) void ackNovaTask(taskId);
       return stored;
+    } else {
+      throw new Error(task.error || (status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")));
     }
     if (Date.now() > deadline) throw new Error(t("canvas.genTimeout"));
     await delay(POLL_INTERVAL, signal);
@@ -143,17 +167,30 @@ export async function pollNodeTask(
 }
 
 /** 检查已有任务的当前状态（用于刷新页面后恢复进行中的任务）。 */
-export async function checkExistingTask(taskId: string, maxDownloadRetries = 3): Promise<{ status: NovaTaskResponse["status"]; images?: CanvasGeneratedImage[]; error?: string }> {
+export async function checkExistingTask(
+  taskId: string,
+  maxDownloadRetries = 3,
+  options?: CheckExistingTaskOptions,
+): Promise<{ status: "queued" | "processing" | "completed" | "failed" | "expired"; images?: CanvasGeneratedImage[]; error?: string }> {
+  throwIfAborted(options?.signal);
   const task = await getNovaTask(taskId);
-  if (task.status === "completed" && task.result?.images?.length) {
-    const stored = await Promise.all(task.result.images.map((image) => storeResultImage(image, maxDownloadRetries)));
+  throwIfAborted(options?.signal);
+  const status = normalizeImageTaskStatus(task.status);
+  if (status === "completed") {
+    const images = task.result?.images || [];
+    if (images.length === 0) {
+      return { status: "completed", images: [], error: task.error || t("canvas.emptyResultError") };
+    }
+    options?.onStatus?.("retrieving");
+    const stored = await Promise.all(images.map((image) => storeResultImage(image, maxDownloadRetries)));
+    throwIfAborted(options?.signal);
     if (stored.every((item) => item.cacheStatus === "cached")) void ackNovaTask(taskId);
     return { status: "completed", images: stored };
   }
-  if (task.status === "failed" || task.status === "expired") {
-    return { status: task.status, error: task.error || (task.status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")) };
+  if (status === "failed" || status === "expired") {
+    return { status, error: task.error || (status === "expired" ? t("workspace.taskExpired") : t("canvas.genFailed")) };
   }
-  return { status: task.status };
+  return { status };
 }
 
 /**
@@ -164,7 +201,7 @@ export async function generateCanvasImages(args: {
   prompt: string;
   referenceImages: ReferenceImage[];
   config: CanvasGenerationConfig;
-  onStatus?: (status: NovaTaskStatus) => void;
+  onStatus?: (status: CanvasImageTaskProgressStatus) => void;
   signal?: AbortSignal;
 }): Promise<CanvasGeneratedImage[]> {
   const taskModel = resolveTaskModel(args.config);
@@ -215,10 +252,12 @@ async function storeResultImage(image: string, maxDownloadRetries = 3): Promise<
       mimeType: stored.mimeType,
       bytes: stored.bytes,
       cacheStatus: "cached",
+      sourceUrl: realUrl,
     };
   } catch (error) {
     return {
       url: realUrl,
+      sourceUrl: realUrl,
       remoteUrl: realUrl,
       width: 1024,
       height: 1024,

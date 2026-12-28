@@ -18,11 +18,14 @@ const UPLOAD_WEIGHT = 0.4;
 const EMPTY_ITEMS: CanvasUploadItemProgress[] = [];
 
 /** 兜底状态文案：各生成态在遮罩里有专属文案（带计数/上游状态），这里只兜未列举的状态。 */
-function getStatusLabel(status: string): string {
+function getStatusLabel(status: string, isVideo = false): string {
   switch (status) {
     case "uploading": return translate("canvas.progressUploading");
     case "submitting": return translate("canvas.progressSubmitting");
-    case "queued": return translate("canvas.progressQueued");
+    case "queued":
+    case "排队中": return translate("canvas.progressQueued");
+    case "retrieving":
+    case "completed": return translate(isVideo ? "canvas.progressRetrievingVideo" : "canvas.progressRetrieving");
     case "processing": return translate("canvas.progressProcessing");
     case "loading": return translate("canvas.progressLoading");
     default: return translate("canvas.progressProcessing");
@@ -145,6 +148,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
   useI18n();
   const uploadingCount = items.filter((item) => item.status === "uploading").length;
   const failedCount = items.filter((item) => item.status === "failed").length;
+  const isRetrieving = status === "retrieving" || status === "completed";
   // 状态行：视频优先展示上游感知的细节；图片保持原有简洁文案
   const statusText =
     isVideo && items.length > 0
@@ -152,8 +156,8 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
         ? translate("canvas.uploadingRatio", { done: uploadingCount, total: items.length })
         : summary.uploadDoneCount < summary.uploadTotalCount
           ? translate("canvas.uploadedRatio", { done: summary.uploadDoneCount, total: summary.uploadTotalCount })
-          : getStatusLabel(status)
-      : getStatusLabel(status);
+          : getStatusLabel(status, isVideo)
+      : getStatusLabel(status, isVideo);
 
   const [refreshing, setRefreshing] = useState(false);
 
@@ -185,7 +189,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
       )}
 
       {/* 上传明细：只在视频节点上传期间展示（done 条目在上传结束后仍有参考价值，保留到终态清理前） */}
-      {isVideo && items.length > 0 && status !== "queued" && status !== "processing" && (
+      {isVideo && items.length > 0 && status !== "queued" && status !== "排队中" && status !== "processing" && !isRetrieving && (
         <ul className="w-full max-w-[16rem] space-y-0.5">
           {items.map((item) => (
             <li key={item.id} className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -225,7 +229,7 @@ export function NodeProgressOverlay({ data, status, onRefreshProgress }: NodePro
           }}
         >
           <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-          {translate("canvas.checkCurrentProgress")}
+          {translate(isRetrieving ? "canvas.refetchShort" : "canvas.checkCurrentProgress")}
         </button>
       )}
     </div>
