@@ -46,7 +46,8 @@ backend/plugins/*
 .trae/
 .codex/
 .agents/
-# docs/ 随仓库分发（README 截图 + 插件开发文档），不再忽略
+# docs/ 默认忽略（已跟踪的 README 截图与插件开发文档不受影响，新增文件不再提交）
+docs/
 
 data/
 # Docker Compose 运行时在根目录复制的配置（勿提交）
