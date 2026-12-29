@@ -406,7 +406,11 @@ function normalizeConfidence(value: unknown): number | null {
 
 /** 截断字符串到最大长度 */
 function truncateString(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
+  if (value.length <= max) return value;
+  // 不在代理对中间切开：末尾是高代理项时退一位，避免留下半个 emoji
+  const last = value.charCodeAt(max - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
+  return value.slice(0, end);
 }
 
 /** 提取字符串数组，丢弃非字符串元素 */
