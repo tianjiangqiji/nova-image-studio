@@ -288,7 +288,8 @@ export function TextToImageForm({ onSubmit, disabled = false, onDraftConsumed, o
   }, [prompt]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && e.shiftKey) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       handleSubmit();
     }

@@ -995,7 +995,7 @@ function TextFieldControl({
         references={references}
         onChange={onChange}
         onSubmit={onSubmit}
-        submitShortcut="shift-enter"
+        submitShortcut="enter"
         ariaLabel={field.label || field.key}
         maxLength={maxLength || undefined}
         placeholder={field.placeholder || (compactPrompt ? field.label : undefined)}

@@ -988,7 +988,7 @@ export function ImageGenerationWorkbench({
                 references={promptReferences}
                 onChange={setPrompt}
                 onSubmit={handleSubmit}
-                submitShortcut="shift-enter"
+                submitShortcut="enter"
                 disabled={isBanana3Upscale}
                 placeholder={isBanana3Upscale
                   ? t('imageGen.banana3UpscalePlaceholder')

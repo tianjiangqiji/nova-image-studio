@@ -8,19 +8,12 @@ const GEMINI_NATIVE_ASPECT_RATIOS = new Set([
 
 /**
  * 标准 Google Gemini / Banana (1 ~ 2.1) 协议调用器。
- * 默认走 responseModalities: ['TEXT'] 以获取 R2/CDN URL；仅官方 generativelanguage.googleapis.com 自动切 ['IMAGE']。
+ * 统一使用 responseModalities: ['IMAGE'] 请求图片产物，避免中转渠道仅返回空 text 与 thoughtSignature 却照常计费；
+ * 响应提取同时兼容 inlineData、fileData URL、文本 URL 与 SVG。
  */
 class GoogleGeminiProvider extends BaseImageProvider {
-  static isOfficialGoogleHost(baseUrl) {
-    try {
-      return new URL(String(baseUrl || '')).hostname.toLowerCase() === 'generativelanguage.googleapis.com';
-    } catch {
-      return false;
-    }
-  }
-
-  getResponseModalities(baseUrl) {
-    return GoogleGeminiProvider.isOfficialGoogleHost(baseUrl) ? ['IMAGE'] : ['TEXT'];
+  getResponseModalities() {
+    return ['IMAGE'];
   }
 
   inferAspectRatioFromPrompt(prompt) {

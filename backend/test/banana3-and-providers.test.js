@@ -36,9 +36,9 @@ async function waitFor(predicate, timeoutMs = 15000) {
   throw new Error('Timed out waiting for condition');
 }
 
-test('OSS GoogleGeminiProvider distinguishes official host vs relay modalities and parses URL parts', () => {
+test('OSS GoogleGeminiProvider uses IMAGE modalities for relay and official hosts and parses URL parts', () => {
   const provider = new GoogleGeminiProvider();
-  assert.deepEqual(provider.getResponseModalities('https://relay.example.com'), ['TEXT']);
+  assert.deepEqual(provider.getResponseModalities('https://relay.example.com'), ['IMAGE']);
   assert.deepEqual(provider.getResponseModalities('https://generativelanguage.googleapis.com'), ['IMAGE']);
   assert.equal(
     provider.extractGeminiPayloads({
@@ -259,7 +259,7 @@ test('OSS Banana 3 matches IDs and handles 8K, thinkingLevel, upscale, multi-lay
     gptImageQuality: 'medium',
     banana3Feature: 'transparent',
   });
-  assert.deepEqual(std.upstream.body.generationConfig.responseModalities, ['TEXT']);
+  assert.deepEqual(std.upstream.body.generationConfig.responseModalities, ['IMAGE']);
   assert.equal(std.upstream.body.generationConfig.imageConfig.imageSize, '8K');
   assert.equal(std.upstream.body.generationConfig.imageConfig.background, 'TRANSPARENT');
   assert.equal(std.upstream.body.generationConfig.thinkingConfig.thinkingLevel, 'MEDIUM');

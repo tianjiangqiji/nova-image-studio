@@ -509,11 +509,21 @@ export function CanvasEditor({ projectId, onBack, onRequireApiKey, showToast, sh
   }, [viewport, backgroundMode, showImageInfo, project, projectId, updateProject]);
 
   useEffect(() => {
+    const flushNow = () => {
+      void flushPendingCanvasSave();
+    };
     const flushWhenHidden = () => {
-      if (document.visibilityState === "hidden") void flushPendingCanvasSave();
+      if (document.visibilityState === "hidden") flushNow();
     };
     document.addEventListener("visibilitychange", flushWhenHidden);
-    return () => document.removeEventListener("visibilitychange", flushWhenHidden);
+    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("beforeunload", flushNow);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("beforeunload", flushNow);
+      flushNow();
+    };
   }, []);
 
   // ---- resolve blob URLs for nodes that only have a storageKey（图片 image: / 音视频 media:）----

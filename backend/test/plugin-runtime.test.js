@@ -759,12 +759,12 @@ test('文本/图像插件缺少 defaultBaseUrl、主机未申报或 modelRules �
   assert.match(badRule.message, /正则表达式/);
 });
 
-test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 14 个视频模型', () => {
+test('内置 ccode 插件完整加载并声明 text/image/video 三重能力与 15 个视频模型', () => {
   const plugin = registry.getPlugin('ccode');
   assert.ok(plugin, `ccode 应加载成功: ${JSON.stringify(registry.listFailures())}`);
   assert.deepEqual(plugin.capabilities, ['text', 'image', 'video']);
   assert.deepEqual(plugin.manifest.models.map(model => model.id).sort(), [
-    'gemini-omni-1.2-flash', 'grok-imagine-video-1.5', 'kling-4.5', 'magi2', 'minimax-h3', 'muse-video', 'pixverse-v7',
+    'gemini-omni-1.2-flash', 'grok-imagine-video-1.5', 'kling-4.5', 'magi2', 'magi2.5', 'minimax-h3', 'muse-video', 'pixverse-v7',
     'seedance-2.0', 'seedance-2.0-fast', 'seedance-2.0-mini', 'seedance-2.5', 'seedance-2.5-flash', 'wan-3', 'wan-4',
   ]);
   assert.ok(plugin.manifest.models.every(model => model.price == null));
@@ -828,6 +828,11 @@ test('Ccode 高级选项只传递本次可见参数，续写和转正沿用上�
   assert.throws(() => request('muse-video', '720P', { mode: 'edit' }), InputError);
   assert.equal(request('minimax-h3', '768P', { seed: 0 }).seed, 0);
   assert.throws(() => request('minimax-h3', '768P', { seed: 2147483648 }), InputError);
+  const magi25 = request('magi2.5', '1080P', { aspectRatio: 'auto', seconds: 30, mode: 'first-last-frame', seed: 7 }, { firstFrame: ['/api/nova/plugin-media/a.png'], lastFrame: ['/api/nova/plugin-media/b.png'] });
+  assert.equal(magi25.aspect_ratio, 'auto');
+  assert.equal(magi25.first_frame, '/api/nova/plugin-media/a.png');
+  assert.equal(magi25.last_frame, '/api/nova/plugin-media/b.png');
+  assert.equal(magi25.seed, 7);
   assert.throws(() => request('grok-imagine-video-1.5', '1080P', {}, refs), InputError);
   assert.throws(() => request('kling-4.5', '480P', { draftTaskId: 'kd_sample' }), InputError);
   assert.deepEqual(request('kling-4.5', '1080P', { draftTaskId: 'kd_sample', watermark: true, returnLastFrame: true }), {

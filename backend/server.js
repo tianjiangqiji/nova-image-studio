@@ -2231,12 +2231,12 @@ function registerShutdownHandlers() {
 
 /**
  * 前端已收妥结果，把 TTL 收到一个短宽限期即可回收。
- * 内置任务与插件任务共用同一段逻辑。
+ * 插件任务（视频等）产物未落盘且不入浏览器 IndexedDB，保留完整的 TASK_TTL_MS。
  */
 function ackTask(res, taskId) {
   const ACK_GRACE_MS = 120 * 1000;
-  const existing = db.prepare('SELECT id FROM tasks WHERE id = ?').get(taskId);
-  if (existing) {
+  const existing = db.prepare('SELECT id, mode FROM tasks WHERE id = ?').get(taskId);
+  if (existing && existing.mode !== 'plugin') {
     db.prepare('UPDATE tasks SET expires_at = ? WHERE id = ?').run(
       new Date(Date.now() + ACK_GRACE_MS).toISOString(), taskId,
     );

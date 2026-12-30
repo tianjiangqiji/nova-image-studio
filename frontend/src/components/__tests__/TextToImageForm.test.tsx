@@ -84,13 +84,13 @@ describe('TextToImageForm', () => {
     expect(submitButton).not.toBeDisabled()
   })
 
-  it('calls onSubmit with prompt when Shift+Enter is pressed', async () => {
+  it('calls onSubmit with prompt when Enter is pressed', async () => {
     const onSubmit = vi.fn()
     await renderForm({ onSubmit })
 
     const textarea = screen.getByPlaceholderText('描述你想要生成的图像...')
     fireEvent.change(textarea, { target: { value: 'A beautiful sunset' } })
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
 
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       prompts: ['A beautiful sunset'],
@@ -121,7 +121,7 @@ describe('TextToImageForm', () => {
 
     const textarea = screen.getByPlaceholderText('描述你想要生成的图像...')
     await screen.findByTitle('图像参数')
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
 
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
       model: 'gpt-image-2',
@@ -131,13 +131,14 @@ describe('TextToImageForm', () => {
     }))
   })
 
-  it('does NOT submit when plain Enter is pressed', async () => {
+  it('does NOT submit when Shift+Enter is pressed or IME is confirming', async () => {
     const onSubmit = vi.fn()
     await renderForm({ onSubmit })
 
     const textarea = screen.getByPlaceholderText('描述你想要生成的图像...')
     fireEvent.change(textarea, { target: { value: 'A beautiful sunset' } })
-    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false, isComposing: true })
 
     expect(onSubmit).not.toHaveBeenCalled()
   })
