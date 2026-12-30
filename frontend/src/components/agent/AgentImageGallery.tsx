@@ -266,7 +266,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 overflow-y-auto py-3 sm:grid-cols-3 md:grid-cols-4">
+            <div className="grid min-h-0 auto-rows-max grid-cols-2 gap-3 overflow-y-auto py-3 sm:grid-cols-3 md:grid-cols-4">
               {filteredImages.map((img, index) => (
                 <div
                   key={img.imgId}
@@ -278,7 +278,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                   )}
                 >
                   {/* 缩略图 */}
-                  <div className="relative aspect-square w-full overflow-hidden bg-muted">
+                  <div className="relative aspect-square w-full shrink-0 overflow-hidden bg-muted">
                     <button
                       type="button"
                       onClick={() => void openPreview(filteredImages, index)}
@@ -287,7 +287,7 @@ export function AgentImageGallery({ images, sessionId, onRedescribe }: AgentImag
                       <img
                         src={img.thumbnail}
                         alt={img.imgId}
-                        className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                        className="h-full w-full object-cover"
                       />
                       {/* imgId 角标 */}
                       <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1 text-[9px] text-white">
