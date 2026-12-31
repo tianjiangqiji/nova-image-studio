@@ -70,7 +70,7 @@ import { syncDynamicModelExports } from '@/lib/gemini-config';
 import { exportAllData, importAllData, downloadBlob, generateBackupFilename, type BackupProgress as BackupProgressType } from '@/lib/backup-utils';
 import { checkModelsAvailability, type ModelStatus } from '@/lib/ccode-task-client';
 import { hasAnyApiKey, type UiMode } from '@/lib/settings-storage';
-import { PROMPT_DATA_SOURCES, getPromptSourceLabel } from '@/lib/prompt-gallery-data';
+import { PROMPT_SOURCE_CREDITS } from '@/lib/prompt-gallery-data';
 import { useI18n } from '@/lib/i18n';
 
 /** 设置弹层的页签。调用方可以指定打开时落在哪一页。 */
@@ -726,14 +726,18 @@ export function SettingsModal({ isOpen, onClose, onApiKeyChange, initialTab = 'm
                   <li>
                     <span className="text-foreground">{t('tabs.promptGallery')}</span> - {t('settings.aboutPromptSources')}
                     <ul className="mt-1 ml-5 list-disc list-inside space-y-1">
-                      {PROMPT_DATA_SOURCES.map((source) => (
-                        <li key={source.name}>
+                      {PROMPT_SOURCE_CREDITS.map((source) => (
+                        <li key={source.id}>
                           <a href={source.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-                            {getPromptSourceLabel(source.sourceUrl)} <ExternalLink className="w-3 h-3" />
+                            {source.label} <ExternalLink className="w-3 h-3" />
                           </a>
+                          {source.note && (
+                            <span className="ml-1 text-xs text-muted-foreground">（{source.note}）</span>
+                          )}
                         </li>
                       ))}
                     </ul>
+                    <p className="mt-1.5 ml-5 text-xs text-muted-foreground">{t('promptGallery.sfwNotice')}</p>
                   </li>
                 </ul>
               </details>

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useI18n } from "@/lib/i18n";
-import { ALL_CATEGORY, DEFAULT_CATEGORIES, PROMPT_DATA_SOURCES, fetchAllPromptSources, getPromptSourceLabel, type PromptWithKey } from "@/lib/prompt-gallery-data";
+import { ALL_CATEGORY, DEFAULT_CATEGORIES, PROMPT_SOURCE_CREDITS, fetchAllPromptSources, type PromptWithKey } from "@/lib/prompt-gallery-data";
 import { cn } from "@/lib/utils";
 
 type CanvasPromptGalleryImportDialogProps = {
@@ -265,22 +265,28 @@ export function CanvasPromptGalleryImportDialog({ open, importing, onOpenChange,
               <span>{t("canvas.promptSources")}</span>
               <ExternalLink className="h-3 w-3" />
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-72 p-2">
-              <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">{t("canvas.promptSourcesWithCount", { count: PROMPT_DATA_SOURCES.length })}</p>
+            <PopoverContent align="end" className="w-80 p-2 max-h-96 overflow-y-auto">
+              <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">{t("canvas.promptSourcesWithCount", { count: PROMPT_SOURCE_CREDITS.length })}</p>
               <div className="space-y-0.5">
-                {PROMPT_DATA_SOURCES.map((source) => (
+                {PROMPT_SOURCE_CREDITS.map((source) => (
                   <a
-                    key={source.name}
+                    key={source.id}
                     href={source.sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                    className="block rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
                   >
-                    <span className="truncate">{getPromptSourceLabel(source.sourceUrl)}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">{source.label}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    </div>
+                    {source.note && (
+                      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{source.note}</p>
+                    )}
                   </a>
                 ))}
               </div>
+              <p className="mt-1.5 border-t px-2 pt-1.5 text-[11px] text-muted-foreground">{t("promptGallery.sfwNotice")}</p>
             </PopoverContent>
           </Popover>
         </div>
@@ -303,7 +309,7 @@ function PromptImportCard({
   onConfirm: () => void;
 }) {
   const { t } = useI18n();
-  const image = prompt.images[0];
+  const image = prompt.thumbnail || prompt.images[0];
 
   return (
     <div

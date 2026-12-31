@@ -10,82 +10,250 @@ export interface PromptDataSource {
   modelTag?: string;
 }
 
+export interface PromptSourceCredit {
+  id: string;
+  label: string;
+  sourceUrl: string;
+  note?: string;
+}
+
 export type PromptWithKey = PromptGalleryItem & { uniqueKey: string };
 
+const AI_POSE_GALLERY_REPO = 'https://github.com/anhao/ai-pose-gallery-zh';
+const AI_POSE_GALLERY_RAW_BASE = 'https://raw.githubusercontent.com/anhao/ai-pose-gallery-zh/main';
+const NVZHUANG_REPO = 'https://github.com/gpt-img-2/ai-nvzhuang-prompt-cookbook';
+const SHISEI_REPO = 'https://github.com/wquguru/shisei';
+const CHARADB_REPO = 'https://github.com/taki-ttt/charadb';
+
+// 严格对齐 ai-pose-gallery-zh 原项目的 SFW 过滤集合，默认排除所有 18+ / 敏感内容
+const NSFW_POSE_SYSTEMS = new Set(['全身单人・性感系', '双人缠绵']);
+const NSFW_COSTUME_CATEGORIES = new Set(['内衣・睡衣', '性感穿搭']);
+
+// 匹配古装/国风/历代服饰时，提前剔除“复古风/复古装”避免误命中现代复古穿搭
+const ANCIENT_COSTUME_RE =
+  /古装|古风|汉服|马面裙|旗袍|新中式|国风|国韵|唐装|宋制|明制|清代|魏晋|商代|曲裾|直裾|深衣|大袖衫|上衣下裳|仙侠|武侠|hanfu|qipao|cheongsam|traditional chinese|ancient chinese|shang-dynasty|han-dynasty|wei-jin|tang-dynasty|song-dynasty|ming-dynasty|qing-dynasty/i;
+
+function isAncientCostumeText(text: string): boolean {
+  const cleaned = text.replace(/复古[风装]/g, '');
+  return ANCIENT_COSTUME_RE.test(cleaned);
+}
+
+// 开源版直接使用各仓库原始直连链接，不经过私有代理域名
 export const PROMPT_DATA_SOURCES: PromptDataSource[] = [
   {
     name: 'nanobanana',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/unknowlei/nanobanana-website/refs/heads/main/public/data.json',
+    url: 'https://raw.githubusercontent.com/unknowlei/nanobanana-website/refs/heads/main/public/data.json',
     sourceUrl: 'https://github.com/unknowlei/nanobanana-website',
     type: 'nanobanana',
   },
   {
     name: 'gpt-image-2-prompts',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main/data/ingested_tweets.json',
+    url: 'https://raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main/data/ingested_tweets.json',
     sourceUrl: 'https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main',
+    baseUrl: 'https://raw.githubusercontent.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts/main',
     type: 'gpt-image-2',
     caseFiles: ['README.md', 'cases/ad-creative.md', 'cases/character.md', 'cases/comparison.md', 'cases/ecommerce.md', 'cases/portrait.md', 'cases/poster.md', 'cases/ui.md'],
   },
   {
     name: 'awesome-gpt-image',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/ZeroLu/awesome-gpt-image/main/README.zh-CN.md',
+    url: 'https://raw.githubusercontent.com/ZeroLu/awesome-gpt-image/main/README.zh-CN.md',
     sourceUrl: 'https://github.com/ZeroLu/awesome-gpt-image',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/ZeroLu/awesome-gpt-image/main',
+    baseUrl: 'https://raw.githubusercontent.com/ZeroLu/awesome-gpt-image/main',
     type: 'markdown-awesome',
   },
   {
     name: 'awesome-gpt4o-image-prompts',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/ImgEdify/Awesome-GPT4o-Image-Prompts/main/README.zh-CN.md',
+    url: 'https://raw.githubusercontent.com/ImgEdify/Awesome-GPT4o-Image-Prompts/main/README.zh-CN.md',
     sourceUrl: 'https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/ImgEdify/Awesome-GPT4o-Image-Prompts/main',
+    baseUrl: 'https://raw.githubusercontent.com/ImgEdify/Awesome-GPT4o-Image-Prompts/main',
     type: 'markdown-gpt4o',
   },
   {
     name: 'youmind-gpt-image-2',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/YouMind-OpenLab/awesome-gpt-image-2/main/README_zh.md',
+    url: 'https://raw.githubusercontent.com/YouMind-OpenLab/awesome-gpt-image-2/main/README_zh.md',
     sourceUrl: 'https://github.com/YouMind-OpenLab/awesome-gpt-image-2',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/YouMind-OpenLab/awesome-gpt-image-2/main',
+    baseUrl: 'https://raw.githubusercontent.com/YouMind-OpenLab/awesome-gpt-image-2/main',
     type: 'markdown-youmind',
     modelTag: 'gpt-image-2',
   },
   {
     name: 'youmind-nano-banana-pro',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main/README_zh.md',
+    url: 'https://raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main/README_zh.md',
     sourceUrl: 'https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main',
+    baseUrl: 'https://raw.githubusercontent.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts/main',
     type: 'markdown-youmind',
     modelTag: 'nano-banana-pro',
   },
   {
     name: 'davidwu-gpt-image2-prompts',
-    url: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/davidwuw0811-boop/awesome-gpt-image2-prompts/main/prompts.json',
+    url: 'https://raw.githubusercontent.com/davidwuw0811-boop/awesome-gpt-image2-prompts/main/prompts.json',
     sourceUrl: 'https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts',
-    baseUrl: 'https://proxy.ccode.vip/https/raw.githubusercontent.com/davidwuw0811-boop/awesome-gpt-image2-prompts/main',
+    baseUrl: 'https://raw.githubusercontent.com/davidwuw0811-boop/awesome-gpt-image2-prompts/main',
     type: 'davidwu-json',
   },
+  {
+    name: 'ai-nvzhuang-prompt-cookbook',
+    url: 'https://raw.githubusercontent.com/gpt-img-2/ai-nvzhuang-prompt-cookbook/main/data/prompts.zh.json',
+    sourceUrl: NVZHUANG_REPO,
+    type: 'nvzhuang-json',
+  },
+  {
+    name: 'ai-pose-gallery-character',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/character-zh.json`,
+    sourceUrl: AI_POSE_GALLERY_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-character',
+  },
+  {
+    name: 'ai-pose-gallery-shisei',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/costume-shisei-zh.json`,
+    sourceUrl: SHISEI_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-shisei',
+  },
+  {
+    name: 'ai-pose-gallery-portrait',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/portrait-zh.json`,
+    sourceUrl: AI_POSE_GALLERY_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-portrait',
+  },
+  {
+    name: 'ai-pose-gallery-costume',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/costume-zh.json`,
+    sourceUrl: AI_POSE_GALLERY_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-costume',
+  },
+  {
+    name: 'ai-pose-gallery-pose',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/pose-zh.json`,
+    sourceUrl: AI_POSE_GALLERY_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-pose',
+  },
+  {
+    name: 'ai-pose-gallery-charadb',
+    url: `${AI_POSE_GALLERY_RAW_BASE}/data/costume-anime-zh.json`,
+    sourceUrl: CHARADB_REPO,
+    baseUrl: AI_POSE_GALLERY_RAW_BASE,
+    type: 'pose-gallery-charadb',
+  },
 ];
-
-export const DEFAULT_CATEGORIES = ['全部', '海报', '角色', '电商', 'UI', '风格转换', 'gpt-image-2', 'gpt4o', '其他'];
-
-export const ALL_CATEGORY = '全部';
 
 /** 从 GitHub 来源链接推导展示名（owner/repo），用于来源列表展示 */
 export function getPromptSourceLabel(sourceUrl: string): string {
   return sourceUrl.replace(/^https?:\/\/github\.com\//, '').replace(/\/$/, '');
 }
 
+/** 去重后的软件内来源声明列表（含第三方上游署名与许可信息） */
+export const PROMPT_SOURCE_CREDITS: PromptSourceCredit[] = [
+  { id: 'nanobanana', label: getPromptSourceLabel('https://github.com/unknowlei/nanobanana-website'), sourceUrl: 'https://github.com/unknowlei/nanobanana-website' },
+  { id: 'gpt-image-2-prompts', label: getPromptSourceLabel('https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts'), sourceUrl: 'https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts' },
+  { id: 'awesome-gpt-image', label: getPromptSourceLabel('https://github.com/ZeroLu/awesome-gpt-image'), sourceUrl: 'https://github.com/ZeroLu/awesome-gpt-image' },
+  { id: 'awesome-gpt4o-image-prompts', label: getPromptSourceLabel('https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts'), sourceUrl: 'https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts' },
+  { id: 'youmind-gpt-image-2', label: getPromptSourceLabel('https://github.com/YouMind-OpenLab/awesome-gpt-image-2'), sourceUrl: 'https://github.com/YouMind-OpenLab/awesome-gpt-image-2' },
+  { id: 'youmind-nano-banana-pro', label: getPromptSourceLabel('https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts'), sourceUrl: 'https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts' },
+  { id: 'davidwu-gpt-image2-prompts', label: getPromptSourceLabel('https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts'), sourceUrl: 'https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts' },
+  { id: 'ai-nvzhuang-prompt-cookbook', label: getPromptSourceLabel(NVZHUANG_REPO), sourceUrl: NVZHUANG_REPO, note: 'AI 女装提示词库（含电商与新中式穿搭）' },
+  { id: 'ai-pose-gallery-zh', label: getPromptSourceLabel(AI_POSE_GALLERY_REPO), sourceUrl: AI_POSE_GALLERY_REPO, note: '原创角色卡及中文整理；姿势/写实服装/人像原图版权归 ギア (@giaaibusi)' },
+  { id: 'shisei', label: getPromptSourceLabel(SHISEI_REPO), sourceUrl: SHISEI_REPO, note: '中国历代服装参考（CC0-1.0）' },
+  { id: 'charadb', label: getPromptSourceLabel(CHARADB_REPO), sourceUrl: CHARADB_REPO, note: '二次元服装参考 · たき AI (@taki_auto)' },
+];
+
+export const ALL_CATEGORY = '全部';
+export const DEFAULT_CATEGORIES = ['全部', '电商', '角色', '海报', '角色卡', '古装', '穿搭', '发型', '其他'];
+
 // --- Parsing utilities ---
 
 export function inferCategory(title: string, content: string, tags: string[]): string {
-  const text = `${title} ${content} ${tags.join(' ')}`.toLowerCase();
-  if (text.includes('海报') || text.includes('poster')) return '海报';
-  if (text.includes('角色') || text.includes('character') || text.includes('oc')) return '角色';
-  if (text.includes('电商') || text.includes('商品') || text.includes('product')) return '电商';
-  if (text.includes('ui') || text.includes('界面') || text.includes('设计')) return 'UI';
-  if (text.includes('风格') || text.includes('转换') || text.includes('style')) return '风格转换';
-  if (text.includes('gpt4o')) return 'gpt4o';
-  if (text.includes('gpt-image-2')) return 'gpt-image-2';
+  const metaText = `${title} ${tags.join(' ')}`;
+  const fullText = `${metaText} ${content}`.toLowerCase();
+
+  if (isAncientCostumeText(metaText) || isAncientCostumeText(content)) return '古装';
+  if (
+    fullText.includes('角色卡') ||
+    fullText.includes('三视图') ||
+    fullText.includes('设定卡') ||
+    fullText.includes('设定集') ||
+    fullText.includes('设定表') ||
+    fullText.includes('character sheet') ||
+    fullText.includes('character card') ||
+    fullText.includes('turnaround') ||
+    fullText.includes('model sheet')
+  ) {
+    return '角色卡';
+  }
+  if (
+    fullText.includes('电商') ||
+    fullText.includes('商品') ||
+    fullText.includes('product') ||
+    fullText.includes('ecommerce') ||
+    fullText.includes('e-commerce') ||
+    fullText.includes('主图') ||
+    fullText.includes('带货')
+  ) {
+    return '电商';
+  }
+  if (fullText.includes('海报') || fullText.includes('poster') || fullText.includes('封面') || fullText.includes('宣传图') || fullText.includes('flyer')) {
+    return '海报';
+  }
+  if (
+    fullText.includes('发型') ||
+    fullText.includes('短发') ||
+    fullText.includes('中发') ||
+    fullText.includes('中长发') ||
+    fullText.includes('长发') ||
+    fullText.includes('刘海') ||
+    fullText.includes('卷发') ||
+    fullText.includes('编发') ||
+    fullText.includes('马尾') ||
+    fullText.includes('发髻') ||
+    fullText.includes('丸子头') ||
+    fullText.includes('波波头') ||
+    fullText.includes('hairstyle') ||
+    fullText.includes('haircut')
+  ) {
+    return '发型';
+  }
+  if (
+    fullText.includes('穿搭') ||
+    fullText.includes('女装') ||
+    fullText.includes('服装') ||
+    fullText.includes('服饰') ||
+    fullText.includes('搭配') ||
+    fullText.includes('外套') ||
+    fullText.includes('连衣裙') ||
+    fullText.includes('半身裙') ||
+    fullText.includes('针织衫') ||
+    fullText.includes('卫衣') ||
+    fullText.includes('西装') ||
+    fullText.includes('大衣') ||
+    fullText.includes('风衣') ||
+    fullText.includes('礼服') ||
+    fullText.includes('制服') ||
+    fullText.includes('洛丽塔') ||
+    fullText.includes('outfit') ||
+    fullText.includes('costume') ||
+    fullText.includes('wardrobe') ||
+    fullText.includes('lookbook') ||
+    fullText.includes('fashion')
+  ) {
+    return '穿搭';
+  }
+  if (
+    fullText.includes('角色') ||
+    fullText.includes('人物') ||
+    fullText.includes('人像') ||
+    fullText.includes('肖像') ||
+    fullText.includes('模特') ||
+    fullText.includes('立绘') ||
+    fullText.includes('character') ||
+    fullText.includes('portrait') ||
+    /\boc\b/.test(fullText)
+  ) {
+    return '角色';
+  }
   return '其他';
 }
 
@@ -174,7 +342,7 @@ function parseNanobanana(json: unknown, source: PromptDataSource): PromptWithKey
         source: source.name,
         sourceUrl: source.sourceUrl,
         category,
-        uniqueKey: `${source.name}-${section.id}-${prompt.id}-${sectionIdx}-${promptIdx}`
+        uniqueKey: `${source.name}-${section.id}-${prompt.id}-${sectionIdx}-${promptIdx}`,
       });
     });
   });
@@ -205,18 +373,20 @@ async function parseGptImage2(source: PromptDataSource): Promise<PromptWithKey[]
       const promptText = cases[record.tweet_url || ''];
       if (!promptText) return;
       const imageUrl = `${source.baseUrl}/${record.image_dir}/output.jpg`;
+      const tags = tagsFromCategory(record.category);
+      const category = inferCategory(record.title, promptText, tags);
       results.push({
         id: `gpt-image-2-${idx}`,
         title: record.title,
         content: promptText,
         images: [imageUrl],
-        tags: tagsFromCategory(record.category),
+        tags,
         contributor: '',
         notes: '',
         source: source.name,
         sourceUrl: source.sourceUrl,
-        category: 'gpt-image-2',
-        uniqueKey: `${source.name}-${idx}`
+        category,
+        uniqueKey: `${source.name}-${idx}`,
       });
     });
   }
@@ -269,18 +439,20 @@ async function parseMarkdownGpt4o(source: PromptDataSource): Promise<PromptWithK
     const title = firstMatch(block, /^###\s+(.+)$/m).trim();
     const prompt = firstMatch(block, /- \*\*提示词文本：\*\*\s*`([\s\S]*?)`/);
     if (!title || !prompt) continue;
+    const tags = ['gpt4o'];
+    const category = inferCategory(title, prompt, tags);
     const idx = prompts.length;
     prompts.push({
       id: `${source.name}-${idx}`,
       title,
       content: prompt.trim(),
       images: extractMarkdownImages(baseURL, block),
-      tags: ['gpt4o'],
+      tags,
       contributor: '',
       notes: '',
       source: source.name,
       sourceUrl: source.sourceUrl,
-      category: 'gpt4o',
+      category,
       uniqueKey: `${source.name}-${idx}`,
     });
   }
@@ -371,6 +543,356 @@ async function parseDavidWuJson(source: PromptDataSource): Promise<PromptWithKey
   return prompts;
 }
 
+interface NvzhuangItem {
+  id?: string;
+  title?: string;
+  description?: string;
+  prompt?: string;
+  tags?: string[];
+  media?: Array<{ type?: string; url?: string; thumbnail?: string }>;
+}
+
+async function parseNvzhuangJson(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json() as { prompts?: NvzhuangItem[] };
+  if (!Array.isArray(json.prompts)) return [];
+  const prompts: PromptWithKey[] = [];
+  for (const item of json.prompts) {
+    const title = item.title?.trim();
+    const content = item.prompt?.trim();
+    if (!title || !content) continue;
+    const tags = Array.isArray(item.tags) ? item.tags.filter(Boolean) : [];
+    const mediaImages = (item.media || [])
+      .filter(m => m.type === 'image' && m.url)
+      .map(m => m.url!);
+    const thumbnail = item.media?.[0]?.thumbnail || undefined;
+    // 仅基于标题和标签识别古装，避免正文描写“复古风格”误判现代女装
+    const category = isAncientCostumeText(`${title} ${tags.join(' ')}`) ? '古装' : '电商';
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: mediaImages,
+      thumbnail,
+      tags,
+      contributor: '',
+      notes: item.description?.trim() || '',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category,
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+interface PoseGalleryCharacterItem {
+  id?: string;
+  姓名?: string;
+  性别?: string;
+  年龄?: string;
+  身高?: string;
+  画风?: string;
+  分类?: string;
+  发型?: string;
+  标题?: string;
+  标签?: string[];
+  穿搭摘要?: string;
+  色卡?: string[];
+  缩略图?: string;
+  原图?: string;
+}
+
+async function parsePoseGalleryCharacter(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const baseURL = source.baseUrl || '';
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryCharacterItem[]) {
+    const title = item.标题?.trim();
+    if (!title) continue;
+    const tags = [item.分类, item.画风, ...(Array.isArray(item.标签) ? item.标签 : [])].filter(Boolean) as string[];
+    const palette = Array.isArray(item.色卡) && item.色卡.length ? `配色：${item.色卡.join('、')}。` : '';
+    const content = [
+      `角色设定卡（3:2 横版，左侧正/侧/背全身三视图 + 右侧服装拆解与 5 色色卡）`,
+      item.画风 ? `${item.画风}画风` : '',
+      item.性别 ? `${item.性别}性` : '',
+      item.年龄 ? `${item.年龄}岁` : '',
+      item.身高 ? `身高${item.身高}` : '',
+      item.发型 ? `发型：${item.发型}` : '',
+    ].filter(Boolean).join('，')
+      + `。造型主题：${title}。`
+      + (item.穿搭摘要 ? `穿搭：${item.穿搭摘要}。` : '')
+      + palette;
+    const orig = absoluteImage(baseURL, item.原图 || item.缩略图 || '');
+    const thumb = item.缩略图 ? absoluteImage(baseURL, item.缩略图) : undefined;
+    const category = item.分类 === '国风雅韵' || isAncientCostumeText(`${title} ${tags.join(' ')}`) ? '古装' : '角色卡';
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: orig ? [orig] : [],
+      thumbnail: thumb,
+      tags,
+      contributor: 'Anhao (@anhao_ai)',
+      notes: item.姓名 ? `角色名：${item.姓名}` : '',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category,
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+interface PoseGalleryShiseiItem {
+  id?: string;
+  分类?: string;
+  服装名称?: string;
+  标签?: string[];
+  关键词?: string;
+  缩略图?: string;
+  原图?: string;
+  views?: Array<{ 缩略图?: string; 原图?: string }>;
+}
+
+async function parsePoseGalleryShisei(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const baseURL = source.baseUrl || '';
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryShiseiItem[]) {
+    const title = item.服装名称?.trim();
+    if (!title) continue;
+    const tags = [item.分类, ...(Array.isArray(item.标签) ? item.标签 : [])].filter(Boolean) as string[];
+    const content = item.关键词?.trim()
+      ? `${title}（中国历代服装参考）。\n${item.关键词.trim()}`
+      : `${title}（中国历代服装参考）。`;
+    const images: string[] = [];
+    const seen = new Set<string>();
+    if (Array.isArray(item.views) && item.views.length > 0) {
+      for (const view of item.views) {
+        const url = absoluteImage(baseURL, view.原图 || view.缩略图 || '');
+        if (url && !seen.has(url)) {
+          seen.add(url);
+          images.push(url);
+        }
+      }
+    }
+    if (!images.length) {
+      const orig = absoluteImage(baseURL, item.原图 || item.缩略图 || '');
+      if (orig) images.push(orig);
+    }
+    const thumb = item.缩略图 ? absoluteImage(baseURL, item.缩略图) : undefined;
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images,
+      thumbnail: thumb,
+      tags,
+      contributor: 'Shisei · wquguru (CC0-1.0)',
+      notes: '多视角中国历代服装参考',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category: '古装',
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+interface PoseGalleryPortraitItem {
+  id?: string;
+  分区?: string;
+  发长?: string;
+  发型名称?: string;
+  标题?: string;
+  缩略图?: string;
+  原图?: string;
+}
+
+async function parsePoseGalleryPortrait(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const baseURL = source.baseUrl || '';
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryPortraitItem[]) {
+    const title = item.标题?.trim();
+    if (!title) continue;
+    const tags = [item.分区, item.发长, item.发型名称].filter(Boolean) as string[];
+    const content = [
+      '人像参考',
+      item.分区 || '',
+      item.发长 || '',
+      item.发型名称 ? `发型：${item.发型名称}` : '',
+    ].filter(Boolean).join('，') + '。';
+    const orig = absoluteImage(baseURL, item.原图 || item.缩略图 || '');
+    const thumb = item.缩略图 ? absoluteImage(baseURL, item.缩略图) : undefined;
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: orig ? [orig] : [],
+      thumbnail: thumb,
+      tags,
+      contributor: 'ギア (@giaaibusi)',
+      notes: '经 ai-pose-gallery-zh 中文整理',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category: '发型',
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+interface PoseGalleryCostumeItem {
+  id?: string;
+  分类?: string;
+  服装名称?: string;
+  标签?: string[];
+  关键词?: string;
+  缩略图?: string;
+  原图?: string;
+  敏感?: boolean;
+}
+
+async function parsePoseGalleryCostume(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const baseURL = source.baseUrl || '';
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryCostumeItem[]) {
+    if (item.敏感 || (item.分类 && NSFW_COSTUME_CATEGORIES.has(item.分类))) continue;
+    const title = item.服装名称?.trim();
+    if (!title) continue;
+    const tags = [item.分类, ...(Array.isArray(item.标签) ? item.标签 : [])].filter(Boolean) as string[];
+    const content = item.关键词?.trim()
+      ? `${item.分类 || '服装'}穿搭参考：${title}。\n关键词：${item.关键词.trim()}`
+      : `${item.分类 || '服装'}穿搭参考：${title}。`;
+    const orig = absoluteImage(baseURL, item.原图 || item.缩略图 || '');
+    const thumb = item.缩略图 ? absoluteImage(baseURL, item.缩略图) : undefined;
+    const category = isAncientCostumeText(`${title} ${tags.join(' ')}`) ? '古装' : '穿搭';
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: orig ? [orig] : [],
+      thumbnail: thumb,
+      tags,
+      contributor: 'ギア (@giaaibusi)',
+      notes: '经 ai-pose-gallery-zh 中文整理',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category,
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+interface PoseGalleryPoseItem {
+  id?: string;
+  体系?: string;
+  分类?: string;
+  姿势名称?: string;
+  角度?: string;
+  缩略图?: string;
+  原图?: string;
+}
+
+async function parsePoseGalleryPose(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const baseURL = source.baseUrl || '';
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryPoseItem[]) {
+    if (item.体系 && NSFW_POSE_SYSTEMS.has(item.体系)) continue;
+    const name = item.姿势名称?.trim();
+    if (!name) continue;
+    const title = item.角度 ? `${name}（${item.角度}）` : name;
+    const tags = [item.体系, item.分类, item.角度].filter(Boolean) as string[];
+    const content = [
+      '人体姿势参考（素体白模）',
+      item.体系 || '',
+      item.分类 ? `分类：${item.分类}` : '',
+      `动作：${name}`,
+      item.角度 ? `视角：${item.角度}` : '',
+    ].filter(Boolean).join('，') + '。';
+    const orig = absoluteImage(baseURL, item.原图 || item.缩略图 || '');
+    const thumb = item.缩略图 ? absoluteImage(baseURL, item.缩略图) : undefined;
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: orig ? [orig] : [],
+      thumbnail: thumb,
+      tags,
+      contributor: 'ギア (@giaaibusi)',
+      notes: '经 ai-pose-gallery-zh 中文整理',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category: '角色',
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
+async function parsePoseGalleryCharadb(source: PromptDataSource): Promise<PromptWithKey[]> {
+  const res = await fetch(source.url);
+  if (!res.ok) return [];
+  const json = await res.json();
+  if (!Array.isArray(json)) return [];
+  const prompts: PromptWithKey[] = [];
+  for (const item of json as PoseGalleryCostumeItem[]) {
+    if (item.敏感 || (item.分类 && NSFW_COSTUME_CATEGORIES.has(item.分类))) continue;
+    const title = item.服装名称?.trim();
+    if (!title) continue;
+    const tags = [item.分类, ...(Array.isArray(item.标签) ? item.标签 : [])].filter(Boolean) as string[];
+    const content = item.关键词?.trim()
+      ? `二次元服装参考（${item.分类 || '穿搭'}）：${title}。\n关键词：${item.关键词.trim()}`
+      : `二次元服装参考（${item.分类 || '穿搭'}）：${title}。`;
+    const orig = item.原图 || item.缩略图 || '';
+    const thumb = item.缩略图 || undefined;
+    const category = isAncientCostumeText(`${title} ${tags.join(' ')}`) ? '古装' : '穿搭';
+    const idx = prompts.length;
+    prompts.push({
+      id: `${source.name}-${item.id || idx}`,
+      title,
+      content,
+      images: orig ? [orig] : [],
+      thumbnail: thumb,
+      tags,
+      contributor: 'たき AI (@taki_auto) · CharaDB',
+      notes: '经 ai-pose-gallery-zh 中文整理',
+      source: source.name,
+      sourceUrl: source.sourceUrl,
+      category,
+      uniqueKey: `${source.name}-${idx}`,
+    });
+  }
+  return prompts;
+}
+
 // --- Fetch all sources in parallel ---
 
 function fetchSource(source: PromptDataSource): Promise<PromptWithKey[]> {
@@ -389,6 +911,20 @@ function fetchSource(source: PromptDataSource): Promise<PromptWithKey[]> {
       return parseMarkdownYouMind(source);
     case 'davidwu-json':
       return parseDavidWuJson(source);
+    case 'nvzhuang-json':
+      return parseNvzhuangJson(source);
+    case 'pose-gallery-character':
+      return parsePoseGalleryCharacter(source);
+    case 'pose-gallery-shisei':
+      return parsePoseGalleryShisei(source);
+    case 'pose-gallery-portrait':
+      return parsePoseGalleryPortrait(source);
+    case 'pose-gallery-costume':
+      return parsePoseGalleryCostume(source);
+    case 'pose-gallery-pose':
+      return parsePoseGalleryPose(source);
+    case 'pose-gallery-charadb':
+      return parsePoseGalleryCharadb(source);
     default:
       return Promise.resolve([]);
   }

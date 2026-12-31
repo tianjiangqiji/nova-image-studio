@@ -1,7 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from 'react';
 import { Search, Loader2, AlertCircle, ExternalLink, ChevronUp } from 'lucide-react';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import {
   PromptCard,
   PromptDetailModal,
@@ -10,9 +8,8 @@ import {
 import {
   ALL_CATEGORY,
   DEFAULT_CATEGORIES,
-  PROMPT_DATA_SOURCES,
+  PROMPT_SOURCE_CREDITS,
   fetchAllPromptSources,
-  getPromptSourceLabel,
   type PromptWithKey,
 } from '@/lib/prompt-gallery-data';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -30,16 +27,18 @@ import {
 import { Button } from '@/components/ui/button';
 
 const runningRecommendations = new Set<string>();
-const PROMPT_GALLERY_STEP = 20;
+const PROMPT_GALLERY_STEP = 24;
 const PROMPT_GALLERY_WIDE_STEP = 30;
 
 const CATEGORY_LABEL_KEYS: Record<string, string> = {
   '全部': 'promptGallery.categories.全部',
-  '海报': 'promptGallery.categories.海报',
-  '角色': 'promptGallery.categories.角色',
   '电商': 'promptGallery.categories.电商',
-  UI: 'promptGallery.categories.UI',
-  '风格转换': 'promptGallery.categories.风格转换',
+  '角色': 'promptGallery.categories.角色',
+  '海报': 'promptGallery.categories.海报',
+  '角色卡': 'promptGallery.categories.角色卡',
+  '古装': 'promptGallery.categories.古装',
+  '穿搭': 'promptGallery.categories.穿搭',
+  '发型': 'promptGallery.categories.发型',
   '其他': 'promptGallery.categories.其他',
 };
 
@@ -160,6 +159,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
     const seed = `${searchQuery}\0${blacklist.join('\0')}\0${baseFilteredPrompts.map((prompt) => prompt.uniqueKey).join('\0')}`;
     return seededShuffle(baseFilteredPrompts, seed);
   }, [baseFilteredPrompts, blacklist, searchQuery]);
+
   // Agent 检索任务：数据就绪后自动用文本模型挑选与 query 最相似的最多 3 条，
   // 写入任务 result（随 agentMessageText 进入后续模型上下文），失败退回本地关键词匹配。
   const recommendQuery = agentTask?.task.query?.trim() || '';
@@ -242,8 +242,16 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
+      <div className={`nova-gallery-grid ${wideMode ? 'nova-gallery-wide' : ''}`} aria-busy="true">
+        {Array.from({ length: 12 }, (_, i) => (
+          <div key={i} className="nova-gallery-card">
+            <div className="nova-shimmer aspect-[4/5]" />
+            <div className="grid gap-2 p-3">
+              <div className="nova-shimmer h-3 w-3/4 rounded" />
+              <div className="nova-shimmer h-3 w-1/2 rounded" />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -260,29 +268,30 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
   return (
     <>
       <div className="space-y-6">
-        <div className="space-y-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder={t('promptGallery.searchPlaceholder')}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              className="pl-9"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-2">
+        <div className="nova-library-toolbar !mb-0">
+          <div className="nova-library-filters" role="group" aria-label={t('promptGallery.searchPlaceholder')}>
             {categories.map((category) => (
-              <Badge
+              <button
                 key={category}
-                variant={selectedCategory === category ? 'default' : 'secondary'}
-                className="cursor-pointer px-3 py-1 transition-colors hover:bg-primary/80"
+                type="button"
+                aria-pressed={selectedCategory === category}
+                className="nova-skill-category"
                 onClick={() => setSelectedCategory(category)}
               >
                 {CATEGORY_LABEL_KEYS[category] ? t(CATEGORY_LABEL_KEYS[category] as 'promptGallery.categories.全部') : category}
-              </Badge>
+              </button>
             ))}
           </div>
+          <label className="nova-library-search !w-56">
+            <Search size={16} />
+            <input
+              type="search"
+              aria-label={t('promptGallery.searchPlaceholder')}
+              placeholder={t('promptGallery.searchPlaceholder')}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </label>
         </div>
 
         <div className="flex items-center justify-between text-sm">
@@ -295,28 +304,36 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
             })}
           </span>
           <Popover>
-            <PopoverTrigger className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
+            <PopoverTrigger className="flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground cursor-pointer">
               <span>{t('promptGallery.sourcesBtn')}</span>
               <ExternalLink className="w-3 h-3" />
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-72 p-2">
+            <PopoverContent align="end" className="w-80 p-2 max-h-96 overflow-y-auto">
               <p className="px-2 pb-1.5 text-xs font-medium text-muted-foreground">
-                {t('promptGallery.sourcesHeader', { count: PROMPT_DATA_SOURCES.length })}
+                {t('promptGallery.sourcesHeader', { count: PROMPT_SOURCE_CREDITS.length })}
               </p>
               <div className="space-y-0.5">
-                {PROMPT_DATA_SOURCES.map((source) => (
+                {PROMPT_SOURCE_CREDITS.map((source) => (
                   <a
-                    key={source.name}
+                    key={source.id}
                     href={source.sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
+                    className="block rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted"
                   >
-                    <span className="truncate">{getPromptSourceLabel(source.sourceUrl)}</span>
-                    <ExternalLink className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">{source.label}</span>
+                      <ExternalLink className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
+                    </div>
+                    {source.note && (
+                      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{source.note}</p>
+                    )}
                   </a>
                 ))}
               </div>
+              <p className="mt-1.5 border-t px-2 pt-1.5 text-[11px] text-muted-foreground">
+                {t('promptGallery.sfwNotice')}
+              </p>
             </PopoverContent>
           </Popover>
         </div>
@@ -354,7 +371,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
           </div>
         )}
 
-        <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 ${wideMode ? '2xl:grid-cols-5' : ''}`}>
+        <div className={`nova-gallery-grid ${wideMode ? 'nova-gallery-wide' : ''}`}>
           {displayedPrompts.map((prompt) => (
             <PromptCard
               key={prompt.uniqueKey}
@@ -405,6 +422,7 @@ const PromptGallery = memo(function PromptGallery({ wideMode = false, agentTask,
           title={imagePreview.prompt.title}
           prompt={imagePreview.prompt}
           initialIndex={imagePreview.initialIndex}
+          onDetail={() => { setImagePreview(null); handleShowDetail(imagePreview.prompt); }}
           onClose={() => setImagePreview(null)}
         />
       )}

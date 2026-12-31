@@ -705,6 +705,20 @@ NOVA_ACCEPT_NEW_TASKS=false
 
 切图的本地 SVG 矢量化基于 [imagetracerjs](https://github.com/jankovicsandras/imagetracerjs)。
 
+提示词广场直接从以下公开 GitHub 仓库实时拉取（使用原始直连链接，不经过私有代理；版权归各原作者所有，仅供学习与合法创作参考）：
+
+- [unknowlei/nanobanana-website](https://github.com/unknowlei/nanobanana-website)
+- [EvoLinkAI/awesome-gpt-image-2-API-and-Prompts](https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts)
+- [ZeroLu/awesome-gpt-image](https://github.com/ZeroLu/awesome-gpt-image)
+- [ImgEdify/Awesome-GPT4o-Image-Prompts](https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts)
+- [YouMind-OpenLab/awesome-gpt-image-2](https://github.com/YouMind-OpenLab/awesome-gpt-image-2)
+- [YouMind-OpenLab/awesome-nano-banana-pro-prompts](https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts)
+- [davidwuw0811-boop/awesome-gpt-image2-prompts](https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts)
+- [gpt-img-2/ai-nvzhuang-prompt-cookbook](https://github.com/gpt-img-2/ai-nvzhuang-prompt-cookbook)（AI 女装提示词库，含电商与新中式穿搭）
+- [anhao/ai-pose-gallery-zh](https://github.com/anhao/ai-pose-gallery-zh)（原创角色卡与中文元数据整理；姿势、写实服装与人像参考原图版权归 **ギア (@giaaibusi)**）
+- [wquguru/shisei](https://github.com/wquguru/shisei)（中国历代服装参考，CC0-1.0）
+- [taki-ttt/charadb](https://github.com/taki-ttt/charadb)（二次元服装参考，原作者 **たき AI (@taki_auto)**）
+
 感谢 [Linux.do](https://linux.do/) 社区的支持。
 
 ---

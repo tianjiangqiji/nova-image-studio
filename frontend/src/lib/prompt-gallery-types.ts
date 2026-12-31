@@ -3,6 +3,7 @@ export interface PromptGalleryItem {
   title: string;
   content: string;
   images: string[];
+  thumbnail?: string;    // 列表卡片缩略图（缺省时使用 images[0]）
   tags: string[];
   contributor: string;
   notes: string;

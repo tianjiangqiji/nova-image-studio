@@ -17,6 +17,18 @@ interface PromptSelectDialogProps {
   onSelect: (prompt: string) => void;
 }
 
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  '全部': 'promptGallery.categories.全部',
+  '电商': 'promptGallery.categories.电商',
+  '角色': 'promptGallery.categories.角色',
+  '海报': 'promptGallery.categories.海报',
+  '角色卡': 'promptGallery.categories.角色卡',
+  '古装': 'promptGallery.categories.古装',
+  '穿搭': 'promptGallery.categories.穿搭',
+  '发型': 'promptGallery.categories.发型',
+  '其他': 'promptGallery.categories.其他',
+};
+
 export const PromptSelectDialog = memo(function PromptSelectDialog({
   open,
   onOpenChange,
@@ -136,7 +148,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
                 className="cursor-pointer px-3 py-1 transition-colors hover:bg-primary/80"
                 onClick={() => setSelectedCategory(category)}
               >
-                {category}
+                {CATEGORY_LABEL_KEYS[category] ? t(CATEGORY_LABEL_KEYS[category] as 'promptGallery.categories.全部') : category}
               </Badge>
             ))}
           </div>
@@ -161,11 +173,12 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-medium text-sm line-clamp-1">{prompt.title}</h3>
-                    {prompt.images[0] && (
+                    {(prompt.thumbnail || prompt.images[0]) && (
                       <img
-                        src={prompt.images[0]}
+                        src={prompt.thumbnail || prompt.images[0]}
                         alt={prompt.title}
                         className="w-12 h-12 rounded object-cover flex-shrink-0"
+                        loading="lazy"
                       />
                     )}
                   </div>
@@ -176,7 +189,7 @@ export const PromptSelectDialog = memo(function PromptSelectDialog({
                     <div className="flex items-center gap-1">
                       {prompt.category && (
                         <Badge variant="outline" className="text-xs px-1.5 py-0">
-                          {prompt.category}
+                          {CATEGORY_LABEL_KEYS[prompt.category] ? t(CATEGORY_LABEL_KEYS[prompt.category] as 'promptGallery.categories.全部') : prompt.category}
                         </Badge>
                       )}
                       {prompt.sourceUrl && (

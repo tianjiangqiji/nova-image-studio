@@ -762,6 +762,20 @@ The UI design mode (image slicing) draws on [image-to-slice](https://github.com/
 
 Local SVG vectorization uses [imagetracerjs](https://github.com/jankovicsandras/imagetracerjs).
 
+The Prompt Gallery fetches directly from the following public GitHub repositories (original upstream links, no private proxy; copyright belongs to each original author, for study and creative reference only):
+
+- [unknowlei/nanobanana-website](https://github.com/unknowlei/nanobanana-website)
+- [EvoLinkAI/awesome-gpt-image-2-API-and-Prompts](https://github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts)
+- [ZeroLu/awesome-gpt-image](https://github.com/ZeroLu/awesome-gpt-image)
+- [ImgEdify/Awesome-GPT4o-Image-Prompts](https://github.com/ImgEdify/Awesome-GPT4o-Image-Prompts)
+- [YouMind-OpenLab/awesome-gpt-image-2](https://github.com/YouMind-OpenLab/awesome-gpt-image-2)
+- [YouMind-OpenLab/awesome-nano-banana-pro-prompts](https://github.com/YouMind-OpenLab/awesome-nano-banana-pro-prompts)
+- [davidwuw0811-boop/awesome-gpt-image2-prompts](https://github.com/davidwuw0811-boop/awesome-gpt-image2-prompts)
+- [gpt-img-2/ai-nvzhuang-prompt-cookbook](https://github.com/gpt-img-2/ai-nvzhuang-prompt-cookbook) (AI womenswear prompts, e-commerce & New Chinese styles)
+- [anhao/ai-pose-gallery-zh](https://github.com/anhao/ai-pose-gallery-zh) (original character cards & Chinese metadata; original pose/costume/portrait reference images by **ギア (@giaaibusi)**)
+- [wquguru/shisei](https://github.com/wquguru/shisei) (historical Chinese costumes, CC0-1.0)
+- [taki-ttt/charadb](https://github.com/taki-ttt/charadb) (anime costume references by **たき AI (@taki_auto)**)
+
 Thanks to the [Linux.do](https://linux.do/) community for their support.
 
 ---

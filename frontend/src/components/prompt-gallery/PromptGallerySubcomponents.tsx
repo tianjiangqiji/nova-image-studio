@@ -2,10 +2,9 @@
 
 import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, ExternalLink, Copy, Check, ChevronLeft, ChevronRight, Maximize2, X, Tag, Download, ImagePlus, Wand2, Save } from 'lucide-react';
+import { ExternalLink, Copy, Check, ChevronLeft, ChevronRight, Maximize2, X, Tag, Download, ImagePlus, Wand2, Save, ImageOff, ScanText, ArrowUpRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { ImageHoverActions } from '@/components/workspace/results/ImageHoverActions';
 import { runImageAction, dispatchImageActionToast, type ImageActionPayload } from '@/lib/image-actions';
 import { addTextAsset } from '@/lib/asset-store';
 import { useBodyScrollLock } from '@/lib/scroll-lock';
@@ -34,13 +33,13 @@ function makePromptGalleryImagePayload(
   };
 }
 
-export const PromptCard = memo(function PromptCard({ 
-  prompt, 
+export const PromptCard = memo(function PromptCard({
+  prompt,
   onShowDetail,
   onShowImages,
   imageCache,
-  onImageLoad
-}: { 
+  onImageLoad,
+}: {
   prompt: PromptGalleryItem & { uniqueKey: string };
   onShowDetail: () => void;
   onShowImages: (initialIndex?: number) => void;
@@ -49,201 +48,175 @@ export const PromptCard = memo(function PromptCard({
 }) {
   const [imageIndex, setImageIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [failedSrc, setFailedSrc] = useState('');
   const [isVisible, setIsVisible] = useState(false);
-  const cardRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
 
-  const hasMultipleImages = prompt.images.length > 1;
+  const total = prompt.images.length;
   const currentImageUrl = prompt.images[imageIndex];
-  const isCached = imageCache.has(currentImageUrl);
-  const imageLoaded = isCached;
-  const currentPayload = makePromptGalleryImagePayload(prompt, currentImageUrl, imageIndex);
+  const cardImageUrl = imageIndex === 0 && prompt.thumbnail ? prompt.thumbnail : currentImageUrl;
+  const imageLoaded = Boolean(cardImageUrl) && imageCache.has(cardImageUrl);
 
-  // Intersection Observer for lazy rendering
   useEffect(() => {
-    if (!cardRef.current) return;
+    const el = cardRef.current;
+    if (!el) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setIsVisible(true);
-          }
-        });
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
       },
-      {
-        rootMargin: '200px', // Start loading 200px before entering viewport
-        threshold: 0.01
-      }
+      { rootMargin: '200px', threshold: 0.01 },
     );
 
-    observer.observe(cardRef.current);
-
-    return () => {
-      observer.disconnect();
-    };
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
-  const handleImageLoaded = () => {
-    onImageLoad(currentImageUrl);
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(prompt.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      dispatchImageActionToast(t('promptGallery.copyFailed'), 'error');
+    }
   };
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleSave = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard.writeText(prompt.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (saving) return;
+    setSaving(true);
+    try {
+      await addTextAsset({
+        content: prompt.content,
+        sourceKind: 'prompt-gallery',
+        sourceLabel: t('promptGallery.sourceLabel'),
+        sourceRef: prompt.uniqueKey,
+      });
+      setSaved(true);
+      dispatchImageActionToast(t('promptGallery.saveAssetToast'), 'success');
+      setTimeout(() => setSaved(false), 1800);
+    } catch (error) {
+      dispatchImageActionToast(error instanceof Error ? error.message : t('promptGallery.saveAssetFailedToast'), 'error');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const nextImage = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setImageIndex((prev) => (prev + 1) % prompt.images.length);
-  };
-
-  const prevImage = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setImageIndex((prev) => (prev - 1 + prompt.images.length) % prompt.images.length);
-  };
+  const categoryLabel = prompt.category && ['全部', '电商', '角色', '海报', '角色卡', '古装', '穿搭', '发型', '其他'].includes(prompt.category)
+    ? t(`promptGallery.categories.${prompt.category}` as 'promptGallery.categories.全部')
+    : prompt.category;
 
   return (
-    <div ref={cardRef} className="bg-card border border-border rounded-xl overflow-hidden hover:shadow-lg transition-shadow">
-      {/* Image */}
-      {prompt.images.length > 0 && (
-        <div 
-          className="relative aspect-square bg-muted cursor-pointer group"
-          onClick={() => onShowImages(imageIndex)}
-        >
-          {isVisible ? (
-            <>
-              {!imageLoaded && (
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-                </div>
-              )}
-              <img
-                src={currentImageUrl}
-                alt={prompt.title}
-                className={`w-full h-full object-cover transition-opacity ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
-                loading="lazy"
-                onLoad={handleImageLoaded}
-              />
-            </>
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-12 h-12 bg-muted-foreground/10 rounded-lg" />
+    <article ref={cardRef} className="nova-gallery-card nova-reveal-in">
+      {cardImageUrl && (
+        <div className="nova-gallery-image relative bg-muted">
+          <button
+            type="button"
+            className="absolute inset-0 grid place-items-center cursor-pointer"
+            title={prompt.title}
+            onClick={() => onShowImages(imageIndex)}
+          >
+            {isVisible ? (
+              failedSrc === cardImageUrl ? (
+                <ImageOff size={24} className="text-muted-foreground" />
+              ) : (
+                <img
+                  src={cardImageUrl}
+                  alt={prompt.title}
+                  loading="lazy"
+                  className={`absolute inset-0 size-full object-cover ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
+                  onLoad={() => onImageLoad(cardImageUrl)}
+                  onError={() => setFailedSrc(cardImageUrl)}
+                />
+              )
+            ) : (
+              <div className="nova-shimmer absolute inset-0" />
+            )}
+          </button>
+
+          {total > 1 && (
+            <div className="gallery-pager">
+              <button
+                type="button"
+                title={t('promptGallery.prevImage')}
+                onClick={(e) => { e.stopPropagation(); setImageIndex((imageIndex + total - 1) % total); }}
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <span>{imageIndex + 1} / {total}</span>
+              <button
+                type="button"
+                title={t('promptGallery.nextImage')}
+                onClick={(e) => { e.stopPropagation(); setImageIndex((imageIndex + 1) % total); }}
+              >
+                <ChevronRight size={15} />
+              </button>
             </div>
           )}
-          
-          <ImageHoverActions
-            payload={currentPayload}
-            onPreview={() => onShowImages(imageIndex)}
-            showDownload
-            showAddToAssets
-            showUseAsReference
-          />
 
-          {/* Image navigation */}
-          {hasMultipleImages && (
-            <>
-              <button
-                onClick={prevImage}
-                className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition-colors opacity-0 group-hover:opacity-100"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                onClick={nextImage}
-                className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition-colors opacity-0 group-hover:opacity-100"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 bg-black/70 rounded-full px-2 py-0.5">
-                <span className="text-white text-xs">{imageIndex + 1} / {prompt.images.length}</span>
-              </div>
-            </>
-          )}
-
-          {/* External link */}
-          <a
-            href={currentImageUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 flex items-center justify-center text-white transition-colors opacity-0 group-hover:opacity-100"
-            title={t('promptGallery.openInNewTabTitle')}
+          <button
+            type="button"
+            className="gallery-peek"
+            onClick={(e) => { e.stopPropagation(); onShowDetail(); }}
           >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+            <ScanText size={15} />
+            {t('promptGallery.viewPrompt')}
+          </button>
         </div>
       )}
 
-      {/* Content */}
-      <div className="p-3 space-y-2">
-        {/* Title */}
-        <h3 
-          className="font-semibold text-sm line-clamp-1 cursor-pointer hover:text-primary transition-colors"
-          onClick={onShowDetail}
-          title={prompt.title}
-        >
-          {prompt.title}
-        </h3>
+      <div className="nova-gallery-caption">
+        <button type="button" className="grid min-w-0 gap-1 text-left cursor-pointer" onClick={onShowDetail}>
+          <span className="truncate text-sm font-medium" title={prompt.title}>
+            {prompt.title}
+          </span>
+          <span className="line-clamp-2 break-all text-xs leading-5 text-muted-foreground">
+            {prompt.content}
+          </span>
+        </button>
 
-        {/* Tags */}
-        <div className="flex flex-wrap gap-1">
-          {prompt.tags.slice(0, 3).map(tag => (
-            <Badge key={tag} variant="secondary" className="text-xs px-1.5 py-0">
-              {translateGalleryTag(tag)}
-            </Badge>
-          ))}
-          {prompt.tags.length > 3 && (
-            <Badge variant="secondary" className="text-xs px-1.5 py-0">
-              +{prompt.tags.length - 3}
-            </Badge>
-          )}
-        </div>
-
-        {/* Prompt preview */}
-        <p 
-          className="text-xs text-muted-foreground line-clamp-2 cursor-pointer hover:text-foreground transition-colors"
-          onClick={onShowDetail}
-        >
-          {prompt.content}
-        </p>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between pt-1">
-          <div className="flex items-center gap-2 flex-1 mr-2 min-w-0">
-            <span className="text-xs text-muted-foreground truncate">
-              {prompt.contributor || t('promptGallery.unknownAuthor')}
-            </span>
-            {prompt.sourceUrl && (
-              <a
-                href={prompt.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0"
-                title={t('promptGallery.sourceTitle')}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
+        <div className="flex items-center justify-between gap-1">
+          <span className="gallery-meta-label min-w-0 truncate text-xs text-muted-foreground">
+            {prompt.contributor || categoryLabel || t('promptGallery.unknownAuthor')}
+          </span>
+          <div className="gallery-actions">
+            <button
+              type="button"
+              className="nova-icon-btn"
+              title={saved ? t('promptGallery.savedBtn') : t('promptGallery.saveAssetBtn')}
+              disabled={saving}
+              onClick={(e) => void handleSave(e)}
+            >
+              {saved ? <Check size={15} /> : <Save size={15} />}
+            </button>
+            <button
+              type="button"
+              className="nova-icon-btn"
+              title={copied ? t('promptGallery.copied') : t('promptGallery.copyPromptTitle')}
+              onClick={(e) => void handleCopy(e)}
+            >
+              {copied ? <Check size={15} /> : <Copy size={15} />}
+            </button>
+            <button
+              type="button"
+              className="nova-pill nova-primary"
+              title={t('promptGallery.viewPrompt')}
+              onClick={onShowDetail}
+            >
+              {t('promptGallery.viewDetailBtn')}
+              <ArrowUpRight size={14} />
+            </button>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleCopy}
-            className="h-7 px-2 flex-shrink-0"
-            title={t('promptGallery.copyPromptTitle')}
-          >
-            {copied ? (
-              <Check className="w-3.5 h-3.5 text-success" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-          </Button>
         </div>
       </div>
-    </div>
+    </article>
   );
 });
 
@@ -440,7 +413,7 @@ export function PromptDetailModal({
           {prompt.category && (
             <div className="text-sm text-muted-foreground">
               {tr('promptGallery.categoryLine', {
-                name: (['全部', '海报', '角色', '电商', 'UI', '风格转换', '其他'].includes(prompt.category)
+                name: (['全部', '电商', '角色', '海报', '角色卡', '古装', '穿搭', '发型', '其他'].includes(prompt.category)
                   ? tr(`promptGallery.categories.${prompt.category}` as 'promptGallery.categories.全部')
                   : prompt.category),
               })}
@@ -457,12 +430,14 @@ export function PromptGalleryImagePreviewModal({
   title,
   prompt,
   initialIndex = 0,
+  onDetail,
   onClose
 }: {
   images: string[];
   title: string;
   prompt: PromptGalleryItem & { uniqueKey: string };
   initialIndex?: number;
+  onDetail?: () => void;
   onClose: () => void;
 }) {
   const [currentIndex, setCurrentIndex] = useState(() => (
@@ -671,6 +646,15 @@ export function PromptGalleryImagePreviewModal({
         <button onClick={() => void runImageAction('use-as-reference', currentPayload)} className="w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/10 transition-colors" title={t('assets.useAsRefTitle')}>
           <Wand2 className="w-4 h-4" />
         </button>
+        {onDetail && (
+          <>
+            <div className="w-px h-4 bg-white/20 mx-1" />
+            <button onClick={onDetail} className="h-8 rounded-full px-3 flex items-center gap-1.5 text-xs text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer" title={t('promptGallery.viewPrompt')}>
+              <ScanText className="w-3.5 h-3.5" />
+              {t('promptGallery.viewDetailBtn')}
+            </button>
+          </>
+        )}
       </div>
 
       {/* Image container */}

@@ -865,3 +865,71 @@
   .studio-model-trigger > svg:first-child { display: none; }
   .studio-settings-body .studio-settings-grid > button { padding-inline: 8px; gap: 4px; }
 }
+
+/* 提示词广场（对齐 Nova Space 新版图廊 UI） */
+@keyframes nova-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+.nova-shimmer { position: relative; overflow: hidden; background: var(--muted); }
+.nova-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--foreground) 6%, transparent), transparent);
+  animation: nova-shimmer 1.6s ease-in-out infinite;
+}
+.nova-gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.nova-gallery-card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--card);
+  container-type: inline-size;
+  transition: border-color .15s;
+}
+.nova-gallery-card:hover { border-color: color-mix(in srgb, var(--foreground) 24%, var(--border)); }
+.nova-gallery-image { aspect-ratio: 4/5; overflow: hidden; }
+.nova-gallery-image img { transition: opacity .25s, scale .35s var(--nova-ease-out); }
+.nova-gallery-card:hover .nova-gallery-image img { scale: 1.035; }
+.nova-gallery-caption { padding: 12px; display: flex; flex-direction: column; gap: 7px; }
+.gallery-actions, .gallery-dock, .gallery-pager, .gallery-peek, .gallery-arrow {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+}
+.gallery-actions { position: relative; flex-shrink: 0; }
+.nova-gallery-caption .nova-pill { height: 32px; min-height: 32px; padding: 0 10px; font-size: 12px; }
+.nova-gallery-caption .nova-icon-btn { width: 32px; height: 32px; }
+.gallery-peek, .gallery-pager, .gallery-arrow {
+  position: absolute; border-radius: 999px; background: rgb(12 12 14 / 74%); color: white;
+  backdrop-filter: blur(12px); font-size: 12px; cursor: pointer;
+}
+.gallery-pager { top: 10px; right: 10px; font-variant-numeric: tabular-nums; padding-inline: 2px; }
+.gallery-pager button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; cursor: pointer; }
+.gallery-pager button:hover { background: rgb(255 255 255 / 14%); }
+.gallery-peek { bottom: 12px; left: 50%; translate: -50% 0; padding: 8px 14px; white-space: nowrap; }
+.gallery-arrow { width: 40px; height: 40px; }
+.gallery-dock {
+  justify-self: center; max-width: calc(100% - 20px); padding: 6px; flex-wrap: wrap;
+  border: 1px solid var(--border); border-radius: 24px; background: var(--card); gap: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .gallery-peek { opacity: 0; pointer-events: none; }
+  .nova-gallery-image:hover .gallery-peek, .gallery-peek:focus-visible { opacity: 1; pointer-events: auto; }
+}
+@media (prefers-reduced-motion: no-preference) { .gallery-peek { transition: opacity .15s; } }
+@media (prefers-reduced-motion: reduce) {
+  .nova-shimmer::after { animation: none; }
+  .nova-gallery-image img { transition: none; }
+  .nova-gallery-card:hover .nova-gallery-image img { scale: 1; }
+}
+@container (max-width: 210px) {
+  .nova-gallery-caption .gallery-actions { justify-content: space-between; width: 100%; gap: 0; }
+  .nova-gallery-caption .gallery-actions .nova-pill { padding: 0 8px; }
+  .nova-gallery-caption .gallery-actions .nova-pill svg,
+  .nova-gallery-caption .gallery-meta-label { display: none; }
+}
+@media (min-width: 1024px) { .nova-gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .nova-gallery-wide { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1700px) { .nova-gallery-wide { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 450px) { .nova-gallery-grid { gap: 10px; } .nova-gallery-caption { padding: 10px; } }

@@ -669,8 +669,8 @@ export function WorkspaceShell({ space = false, onUiModeChange }: { space?: bool
 
               {promptGallery.showPromptGallery && (
                 <TabsContent value="prompt-gallery" keepMounted>
-                  <div className={cn('bg-transparent p-0 shadow-none sm:rounded-2xl sm:bg-card sm:p-4 sm:shadow-sm sm:border sm:border-border', wideMode && 'sm:p-5')}>
-                    <PromptGallery wideMode={wideMode} />
+                  <div className={space ? 'nova-library-page nova-page-enter min-w-0' : cn('bg-transparent p-0 shadow-none sm:rounded-2xl sm:bg-card sm:p-4 sm:shadow-sm sm:border sm:border-border', wideMode && 'sm:p-5')}>
+                    <PromptGallery wideMode={wideMode || space} />
                   </div>
                 </TabsContent>
               )}
