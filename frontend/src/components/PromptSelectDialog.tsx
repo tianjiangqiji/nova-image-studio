@@ -26,6 +26,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   '古装': 'promptGallery.categories.古装',
   '穿搭': 'promptGallery.categories.穿搭',
   '发型': 'promptGallery.categories.发型',
+  '姿势': 'promptGallery.categories.姿势',
   '其他': 'promptGallery.categories.其他',
 };
 

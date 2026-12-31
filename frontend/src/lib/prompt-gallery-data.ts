@@ -25,9 +25,19 @@ const NVZHUANG_REPO = 'https://github.com/gpt-img-2/ai-nvzhuang-prompt-cookbook'
 const SHISEI_REPO = 'https://github.com/wquguru/shisei';
 const CHARADB_REPO = 'https://github.com/taki-ttt/charadb';
 
-// 严格对齐 ai-pose-gallery-zh 原项目的 SFW 过滤集合，默认排除所有 18+ / 敏感内容
+// 严格对齐 ai-pose-gallery-zh 原项目的 SFW 过滤集合，并补充细分敏感分类与内置关键词兜底
 const NSFW_POSE_SYSTEMS = new Set(['全身单人・性感系', '双人缠绵']);
-const NSFW_COSTUME_CATEGORIES = new Set(['内衣・睡衣', '性感穿搭']);
+const NSFW_POSE_CATEGORIES = new Set(['性感・大胆系', '挤胸・强调事业线系']);
+const NSFW_COSTUME_CATEGORIES = new Set(['内衣・睡衣', '性感穿搭', '泳装・度假', '泳装', '居家与睡衣']);
+const NSFW_CHARACTER_CATEGORIES = new Set(['纯欲辣妹', '泳装度假']);
+
+// 内置敏感词兜底过滤（避免远端黑名单未同步或加载失败时漏出）
+const NSFW_TEXT_RE =
+  /性感|纯欲|诱惑|情趣|色诱|撩人|挑逗|擦边|大尺度|大胆系|事业线|挤胸|捧胸|托胸|乳沟|露沟|深v|低胸|走光|真空|巨乳|爆乳|丰乳|翘臀|比基尼|泳装|泳衣|死库水|丁字裤|内衣|内裤|胸罩|文胸|睡衣|睡裙|浴巾|湿身|黑丝袜|白丝袜|肉丝袜|丝袜|吊带袜|网袜|渔网袜|透视装|超短裙|热裤|兔女郎|缠绵|娇喘|艳照|色情|情色|淫秽|露点|裸体|裸露|工口|里番|r18|18\+|nsfw|sexy|seductive|sultry|lingerie|bikini|swimsuit|swimwear|nude|naked|nudity|topless|bottomless|erotic|hentai|ecchi|ahegao|bunny girl|underboob|sideboob|cleavage/i;
+
+function isSensitivePromptText(text: string): boolean {
+  return NSFW_TEXT_RE.test(text);
+}
 
 // 匹配古装/国风/历代服饰时，提前剔除“复古风/复古装”避免误命中现代复古穿搭
 const ANCIENT_COSTUME_RE =
@@ -162,7 +172,7 @@ export const PROMPT_SOURCE_CREDITS: PromptSourceCredit[] = [
 ];
 
 export const ALL_CATEGORY = '全部';
-export const DEFAULT_CATEGORIES = ['全部', '电商', '角色', '海报', '角色卡', '古装', '穿搭', '发型', '其他'];
+export const DEFAULT_CATEGORIES = ['全部', '电商', '角色', '海报', '角色卡', '古装', '穿搭', '发型', '姿势', '其他'];
 
 // --- Parsing utilities ---
 
@@ -240,6 +250,19 @@ export function inferCategory(title: string, content: string, tags: string[]): s
     fullText.includes('fashion')
   ) {
     return '穿搭';
+  }
+  if (
+    fullText.includes('姿势') ||
+    fullText.includes('动作参考') ||
+    fullText.includes('站姿') ||
+    fullText.includes('坐姿') ||
+    fullText.includes('跪姿') ||
+    fullText.includes('蹲姿') ||
+    fullText.includes('卧姿') ||
+    fullText.includes('pose') ||
+    fullText.includes('posture')
+  ) {
+    return '姿势';
   }
   if (
     fullText.includes('角色') ||
@@ -613,6 +636,7 @@ async function parsePoseGalleryCharacter(source: PromptDataSource): Promise<Prom
   const baseURL = source.baseUrl || '';
   const prompts: PromptWithKey[] = [];
   for (const item of json as PoseGalleryCharacterItem[]) {
+    if (item.分类 && NSFW_CHARACTER_CATEGORIES.has(item.分类)) continue;
     const title = item.标题?.trim();
     if (!title) continue;
     const tags = [item.分类, item.画风, ...(Array.isArray(item.标签) ? item.标签 : [])].filter(Boolean) as string[];
@@ -824,7 +848,7 @@ async function parsePoseGalleryPose(source: PromptDataSource): Promise<PromptWit
   const baseURL = source.baseUrl || '';
   const prompts: PromptWithKey[] = [];
   for (const item of json as PoseGalleryPoseItem[]) {
-    if (item.体系 && NSFW_POSE_SYSTEMS.has(item.体系)) continue;
+    if ((item.体系 && NSFW_POSE_SYSTEMS.has(item.体系)) || (item.分类 && NSFW_POSE_CATEGORIES.has(item.分类))) continue;
     const name = item.姿势名称?.trim();
     if (!name) continue;
     const title = item.角度 ? `${name}（${item.角度}）` : name;
@@ -850,7 +874,7 @@ async function parsePoseGalleryPose(source: PromptDataSource): Promise<PromptWit
       notes: '经 ai-pose-gallery-zh 中文整理',
       source: source.name,
       sourceUrl: source.sourceUrl,
-      category: '角色',
+      category: '姿势',
       uniqueKey: `${source.name}-${idx}`,
     });
   }
@@ -946,6 +970,7 @@ export async function fetchAllPromptSources(): Promise<FetchResult> {
   for (const result of settled) {
     if (result.status === 'fulfilled') {
       for (const p of result.value) {
+        if (isSensitivePromptText([p.title, p.content, p.notes || '', ...p.tags].join(' '))) continue;
         if (p.category) categorySet.add(p.category);
         prompts.push(p);
       }
