@@ -12,6 +12,7 @@ import {
   guessTextProtocol,
   imageProtocolForKind,
   inferImagePreset,
+  isImagineArtImageModel,
   isMiniMaxH3Image,
   migrateLegacyProviders,
   normalizeProviderBaseUrl,
@@ -32,6 +33,7 @@ export type BuiltinImagePresetId =
   | 'gpt-image-2.6-sunburst'
   | 'gpt-image-2.6-pro'
   | 'minimax-h3-image'
+  | 'imagineart-image'
   | 'grok-imagine-image'
   | 'grok-imagine-image-quality'
   | 'grok-imagine-image-edit'
@@ -238,6 +240,16 @@ export const BUILTIN_IMAGE_PRESETS: Record<BuiltinImagePresetId, BuiltinImagePre
     maxOutputSize: '4K',
     supportsAdvancedParams: false,
   },
+  'imagineart-image': {
+    id: 'imagineart-image',
+    protocol: 'openai',
+    name: 'ImagineArt 2.0',
+    modelId: 'imagineart-2.0',
+    baseUrl: 'https://api.imagine.art',
+    maxRefImages: 0,
+    maxOutputSize: '2K',
+    supportsAdvancedParams: false,
+  },
   'grok-imagine-image': {
     id: 'grok-imagine-image',
     protocol: 'grok',
@@ -387,6 +399,7 @@ function normalizeImageOutputSize(value: unknown, fallback: ImageOutputSize): Im
 
 function inferBuiltinPresetId(raw: Partial<ImageModelConfig>): BuiltinImagePresetId {
   if (isMiniMaxH3Image(raw.modelId || '')) return 'minimax-h3-image';
+  if (isImagineArtImageModel(raw.modelId || '')) return 'imagineart-image';
   const candidate = raw.builtinPreset || raw.id || raw.modelId;
   if (isBuiltinImagePresetId(candidate)) return candidate;
   const rawModelId = String(raw.modelId || '');
@@ -532,7 +545,7 @@ function ensureDefaults(raw: Partial<DefaultModels> | undefined, imageModels: Im
  */
 export function isSliceCapableImageModel(model: ImageModelConfig): boolean {
   if (model.protocol !== 'openai') return false;
-  if (isMiniMaxH3Image(model.modelId) || model.builtinPreset === 'antigravity-gemini-image') return false;
+  if (isMiniMaxH3Image(model.modelId) || isImagineArtImageModel(model.modelId) || model.builtinPreset === 'antigravity-gemini-image') return false;
   const modelId = String(model.modelId || '').toLowerCase();
   if (modelId.includes('gemini') && modelId.includes('image')) return false;
   return true;
@@ -568,6 +581,7 @@ export function resolveDerivedImagePreset(
   stored?: BuiltinImagePresetId,
 ): BuiltinImagePresetId {
   if (isMiniMaxH3Image(modelId)) return 'minimax-h3-image';
+  if (isImagineArtImageModel(modelId)) return 'imagineart-image';
   const inferred = inferImagePreset(kind, modelId);
   const storedOk = stored && stored in BUILTIN_IMAGE_PRESETS ? stored : undefined;
   if (isGeminiImageModelId(modelId) && (!storedOk || storedOk.startsWith('gpt-image') || storedOk.startsWith('grok-') || storedOk.startsWith('doubao') || storedOk.startsWith('alibaba'))) {
@@ -584,7 +598,7 @@ export function resolveDerivedImageProtocol(
   explicitProtocol?: ProviderProtocol,
 ): ProviderProtocol {
   if (explicitProtocol) return explicitProtocol;
-  if (presetId === 'minimax-h3-image') return 'openai';
+  if (presetId === 'minimax-h3-image' || presetId === 'imagineart-image') return 'openai';
   if (presetId === 'gemini-nano-banana-3' || /^(?:gemini-)?nano-banana-3/i.test(modelId)) return 'google';
   if (presetId.startsWith('grok-') || /grok-imagine-image|grok-imagine-edit/.test(modelId.toLowerCase())) return 'grok';
   if (presetId.startsWith('doubao') || modelId.toLowerCase().includes('seedream')) return 'doubao';

@@ -287,6 +287,7 @@ Nova Studio is built around **user-defined models**:
 
 - **Per-model configuration**: every image and text model stores its own protocol, display name, model ID, API key and base URL
 - For MiniMax H3 text-to-image, add an image model in Settings with the compatible image protocol, a MiniMax API key, and the regional base URL (`https://api.minimax.io` or `https://api.minimax.cn`). Enter `MiniMax-H3-Image` or `MiniMax-H3-Image-Highspeed` as the model ID.
+- For ImagineArt text-to-image, pick the ImagineArt 2.0 preset (or add an image model with the compatible image protocol, an ImagineArt API key, and base URL `https://api.imagine.art`). `imagineart-2.0`, `imagineart-1.5-pro`, and `imagineart-1.5` work; generation is submit-and-poll, and reference-image editing is not wired up yet.
 - **Image models**: add, edit and delete freely; set protocol, display name, model ID, max reference images and max resolution
 - **Image 2 extra parameters**: shown for OpenAI image models only — transparent background, quality and style controls are on by default and can be turned off
 - **Text models**: freely extensible, compatible with Gemini and OpenAI Responses

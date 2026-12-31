@@ -464,7 +464,7 @@ export function supportsAutoLayout(model: ModelId): boolean {
   const modelConfig = getModelConfig(model);
   if (isAntigravityGeminiModel(model, modelConfig)) return false;
   const presetId = getBuiltinPresetId(model);
-  if (presetId === 'minimax-h3-image') return true;
+  if (presetId === 'minimax-h3-image' || presetId === 'imagineart-image') return true;
   if (isGrokImagePreset(presetId) || isSeedreamPreset(presetId)) return false;
   if (String(presetId).startsWith('gemini') || String(presetId).startsWith('alibaba')) return false;
   const upstreamId = String(modelConfig?.modelId || model).toLowerCase();
@@ -521,6 +521,10 @@ export function getSizeOptions(model: ModelId): { value: OutputSize; label: stri
       const values: OutputSize[] = modelConfig.maxOutputSize === '4K' ? ['2K', '4K'] : ['2K'];
       return values.map(value => ({ value, label: value }));
     }
+    if (modelConfig.builtinPreset === 'imagineart-image') {
+      // ImagineArt takes no size field; output is model-determined, up to 2K.
+      return [{ value: '2K', label: '2K' }];
+    }
     if (isGrokImagePreset(modelConfig.builtinPreset)) {
       const values: OutputSize[] = modelConfig.maxOutputSize === '2K' || modelConfig.maxOutputSize === '4K'
         ? ['1K', '2K']
@@ -553,6 +557,9 @@ export function getSizeOptions(model: ModelId): { value: OutputSize; label: stri
       { value: '2K', label: '2K' },
       { value: '4K', label: '4K' },
     ];
+  }
+  if (presetId === 'imagineart-image') {
+    return [{ value: '2K', label: '2K' }];
   }
   if (presetId === 'grok-imagine-image') {
     return [{ value: '1K', label: '1K' }];
@@ -620,6 +627,19 @@ function getRawAspectRatioOptions(model: ModelId, outputSize: OutputSize): Aspec
     return [{ value: 'auto', label: t('modelCapabilities.auto'), resolution: t('modelCapabilities.auto') }];
   }
 
+  if (presetId === 'imagineart-image') {
+    // imagineart-2.0 accepts exactly the BANANA ratio set; auto omits the field.
+    // The 1.5 models drop 21:9 / 4:5 / 5:4 (their 1:3 / 3:1 are not Nova ratios),
+    // so offering those here would only fail in the backend check.
+    const upstreamId = String(getModelConfig(model)?.modelId || model).toLowerCase();
+    const ratios = upstreamId.startsWith('imagineart-1.5')
+      ? BANANA_ASPECT_RATIOS.filter(({ value }) => !['21:9', '4:5', '5:4'].includes(value))
+      : BANANA_ASPECT_RATIOS;
+    return [
+      { value: 'auto', label: t('modelCapabilities.auto'), resolution: outputSize },
+      ...ratios.map(({ value, label }) => ({ value, label, resolution: outputSize })),
+    ];
+  }
   if (presetId === 'minimax-h3-image') {
     // H3 chooses the exact pixel dimensions from the area and ratio.
     return [
@@ -782,7 +802,7 @@ export function sanitizeLayoutForModel(
   // 用户显式选择的比例在档位不支持时，降档保比例（如 gpt-image-2 4K 档无 1:1，
   // 用户选 1:1 时应降到 2K/1K，而不是偷偷改成 16:9）。
   const sizeRank = { '8K': 4, '4K': 3, '2K': 2, '1K': 1, '512': 0 } as Record<string, number>;
-  const allowAutoRatio = supportsBanana3Features(model) || getBuiltinPresetId(model) === 'minimax-h3-image';
+  const allowAutoRatio = supportsBanana3Features(model) || getBuiltinPresetId(model) === 'minimax-h3-image' || getBuiltinPresetId(model) === 'imagineart-image';
   let ratioOptions = getAspectRatioOptions(model, nextSize)
     .map(option => option.value)
     .filter((value): value is Exclude<AspectRatio, 'auto'> => value !== 'auto');

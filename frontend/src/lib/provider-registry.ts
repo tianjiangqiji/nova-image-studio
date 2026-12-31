@@ -136,9 +136,14 @@ export function isMiniMaxH3Image(modelId: string): boolean {
   return /^minimax-h3-image(?:-highspeed)?$/i.test(modelId);
 }
 
+export function isImagineArtImageModel(modelId: string): boolean {
+  return /^imagineart-(?:2\.0|1\.5(?:-pro)?)$/i.test(modelId);
+}
+
 export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinImagePresetId {
   const id = String(modelId || '').toLowerCase();
   if (isMiniMaxH3Image(id)) return 'minimax-h3-image';
+  if (isImagineArtImageModel(id)) return 'imagineart-image';
   if (/^(?:gemini-)?nano-banana-3(?:-c|-tokens)?$/.test(id)) {
     return 'gemini-nano-banana-3';
   }
@@ -174,6 +179,10 @@ export function inferImagePreset(kind: ProviderKind, modelId: string): BuiltinIm
 export function guessModelUses(modelId: string): ModelUse[] {
   const id = String(modelId || '').toLowerCase();
   if (isMiniMaxH3Image(id)) return ['image'];
+  // ImagineArt has no text model; frame is its video model, the rest of the
+  // imagineart-* catalog (2.0, 1.5, edit, enhance) is image work.
+  if (/^imagineart-frame/.test(id)) return ['video'];
+  if (/^imagineart-/.test(id)) return ['image'];
   const uses: ModelUse[] = [];
   const isVideo = /sora|kling|runway|luma|\bveo\b|imagine-video|[-_/]video|seedance|minimax-h3/.test(id);
   const isAudio = /\btts\b|whisper|speech|\baudio\b/.test(id);
